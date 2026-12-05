@@ -1,7 +1,7 @@
 // Which mxl2012-core runs, from where, for which mod (docs/bugs.md #53; mxl2012_core.cpp, unit test plugin/tests/env_guard_test.cpp).
 // D2RLoader loads the plugins of the mod it starts (<game>\mods\<mod>\d2rloader\plugins) and then the game-wide ones
 // (<game>\d2rloader\plugins). An old mxl2012-core.dll in the game-wide folder, or D2RLoader's default_mod naming another mod
-// folder, made the game run another build than the one the downloader installed. No Windows headers here.
+// folder, made the game run another build than the one the launcher installed. No Windows headers here.
 #pragma once
 
 #include <cstddef>
@@ -87,7 +87,7 @@ inline auto Check(const char* selfPath, const char* gameDir, const char* activeM
 	return v;
 }
 
-// The full line for the log and `mxl` ("" when ok): "WARNING: ... Run the D2R-XL 2012 Downloader ...".
+// The full line for the log and `mxl` ("" when ok): "WARNING: ... Run the D2R-XL 2012 Launcher ...".
 inline void Detail(char* out, size_t n, const Verdict& v, const char* selfPath, const char* activeMod, const char* otherPath) noexcept {
 	if (out == nullptr || n == 0) {
 		return;
@@ -113,7 +113,7 @@ inline void Detail(char* out, size_t n, const Verdict& v, const char* selfPath, 
 	if (v.duplicate) {
 		put(" a second copy of the D2R-XL 2012 plugin is loaded (%s);", otherPath);
 	}
-	put("%s", " this may be another or an old build. Run the D2R-XL 2012 Downloader: it shows and fixes this.");
+	put("%s", " this may be another or an old build. Run the D2R-XL 2012 Launcher: it shows and fixes this.");
 }
 
 // The short line for the screen ("" when ok).
@@ -132,7 +132,7 @@ inline void Notice(char* out, size_t n, const Verdict& v, const char* pluginVers
 	if (v.otherMod) {
 		std::snprintf(mod, sizeof(mod), " (mod %.40s)", activeMod != nullptr ? activeMod : "?");
 	}
-	std::snprintf(out, n, "D2R-XL 2012 %s: %s%s. Run the D2R-XL 2012 Downloader to fix it.", pluginVersion != nullptr ? pluginVersion : "?", what, mod);
+	std::snprintf(out, n, "D2R-XL 2012 %s: %s%s. Run the D2R-XL 2012 Launcher to fix it.", pluginVersion != nullptr ? pluginVersion : "?", what, mod);
 }
 
 }  // namespace env_guard

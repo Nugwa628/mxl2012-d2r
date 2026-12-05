@@ -1,4 +1,4 @@
-// Where the downloader writes (docs/launcher.md "Where it writes"): the mod folder <D2R>\mods\<modFolder> and nothing
+// Where the launcher writes (docs/launcher.md "Where it writes"): the mod folder <D2R>\mods\<modFolder> and nothing
 // else in the D2R folder, its own data in %LOCALAPPDATA%\mxl2012, never the official Median XL's folders. The marker that
 // proves a mod folder is ours, the D2RLoader version check, the TOML edits for D2RLoader's config. Testable without
 // Windows (Windows paths as UTF-8 strings).
@@ -14,6 +14,8 @@ namespace mxl {
 constexpr const char* ProductFolder = "mxl2012";
 // The marker file at the top of the mod folder: {"made_by": MarkerMadeBy, "id": ..., "version": ...}.
 constexpr const char* InstallMarkerName = "mxl2012-install.json";
+// Kept from the "Downloader" days (renamed to Launcher 2026-12-04): installs made by older versions carry it, and an
+// older downloader must still accept a folder this version wrote. Never change it.
 constexpr const char* MarkerMadeBy = "D2R-XL 2012 Downloader";
 // Downloads in progress, inside the mod folder (same volume: a finished object is renamed into place).
 constexpr const char* DownloadFolderName = "mxl2012-download";
@@ -23,7 +25,7 @@ std::string DefaultDataDir(const std::string& localAppData);
 
 // A mod folder name from a release manifest: one plain path segment ("mxl2012"), nothing that could leave <D2R>\mods.
 bool SafeModFolderName(const std::string& name);
-// <d2rDir>\mods\mxl2012 ("" for any other modFolder). The only mod folder the downloader writes.
+// <d2rDir>\mods\mxl2012 ("" for any other modFolder). The only mod folder the launcher writes.
 std::string ModTargetDir(const std::string& d2rDir, const std::string& modFolder);
 // True when `path` is `dir` itself or inside it (case-insensitive, '\' or '/', no ".." tricks: a path with a ".."
 // segment is never inside).
@@ -31,9 +33,9 @@ bool PathIsOrUnder(const std::string& path, const std::string& dir);
 
 // What a mod folder's marker says about who made it.
 enum class MarkerVerdict {
-	None,      // no marker: not made by the downloader (a manual or tools/install_mod.py install): ask before replacing
-	Ours,      // made by the downloader, and its id is the one in the state (or the state has none)
-	OtherId,   // made by the downloader, another id (e.g. the state was deleted, or another Windows user installed it)
+	None,      // no marker: not made by the launcher (a manual or tools/install_mod.py install): ask before replacing
+	Ours,      // made by the launcher, and its id is the one in the state (or the state has none)
+	OtherId,   // made by the launcher, another id (e.g. the state was deleted, or another Windows user installed it)
 	Unreadable // a marker that is not ours (damaged, or another made_by)
 };
 // `text`: the marker file ("" when missing), `stateId`: the id the state recorded ("" when none).
@@ -54,7 +56,7 @@ std::string GetTomlKey(const std::string& text, const std::string& section, cons
 
 // ---- D2RLoader's save format (docs/bugs.md #512). D2R-XL 2012 needs `[d2rcore.save_format] mode = "extended"` in the
 // mod's own d2rloader.toml: in retail format D2R cannot write Median's stats 511+ and every save is cancelled. The release
-// ships the key, but the file is a `preserve` file: the downloader keeps the one a player already has.
+// ships the key, but the file is a `preserve` file: the launcher keeps the one a player already has.
 
 // The mod's config, relative to the mod folder (the manifest path). Its backup is <file>.retail-backup (SaveFormatBackupSuffix,
 // manifest.h).
@@ -85,7 +87,7 @@ std::string ForceTomlKey(const std::string& text, const std::string& section, co
 std::string TableKeyValue(const std::string& text, const std::string& section, const std::string& key);
 
 // ---- The keys every install leaves in the mod's own d2rloader.toml (docs/launcher.md "Keys in the mod's config"). The
-// mod's file overrides D2RLoader's game-wide one, which the downloader never writes. A fresh install ships them
+// mod's file overrides D2RLoader's game-wide one, which the launcher never writes. A fresh install ships them
 // (tools/install_mod.py TOML_KEYS); a kept (`preserve`) file of an older install gets them after each install, update and
 // repair (ApplyModConfigKey).
 struct ModConfigKey {
@@ -117,24 +119,24 @@ bool IsSaveCopyFile(const std::string& name);
 // "none" for a first install.
 std::string SaveCopyFolderName(const std::string& stamp, const std::string& from, const std::string& to);
 // The copy folders to remove so that `keep` stay: the oldest by their stamp. Names that do not start with a stamp are not
-// the downloader's and are never listed.
+// the launcher's and are never listed.
 std::vector<std::string> SaveCopiesToRemove(const std::vector<std::string>& folders, size_t keep = SaveCopiesKept);
 
 // docs/launcher.md "Uninstall and cleanup": the entries of the data folder that the cleanup keeps (the player's save copies
-// and the plugin copies Move plugin put aside, "removed"; case-insensitive). Everything else there is the downloader's own.
+// and the plugin copies Move plugin put aside, "removed"; case-insensitive). Everything else there is the launcher's own.
 bool KeptOnCleanup(const std::string& name);
 
-// True for a path the official Median XL owns or this downloader must never use: <localAppData>\mxl-launcher (its
+// True for a path the official Median XL owns or this launcher must never use: <localAppData>\mxl-launcher (its
 // launcher), <roamingAppData>\MedianXL (its saves), <localAppData>\MedianXL, and a classic Diablo II folder (any path
 // segment named "Diablo II"). Case-insensitive, '\' or '/'.
 bool OfficialMedianXLPath(const std::string& path, const std::string& localAppData, const std::string& roamingAppData);
 
 // True for the game's own processes, which hold the mod's files: D2R.exe and D2RLoader*.exe (case-insensitive, file name
-// or full path). Not the downloader, Battle.net's "Diablo II Resurrected Launcher.exe" or BlizzardError.exe.
+// or full path). Not the launcher, Battle.net's "Diablo II Resurrected Launcher.exe" or BlizzardError.exe.
 bool IsGameProcessName(const std::string& exe);
 
 // ---- The player's D2R around the mod folder (docs/bugs.md #53): D2RLoader can start another build than the one the
-// downloader installed. Its game-wide config names the mod it starts, and a copy of our plugin in another plugins
+// launcher installed. Its game-wide config names the mod it starts, and a copy of our plugin in another plugins
 // folder loads too.
 
 // The game-wide config D2RLoader reads at start, relative to the D2R folder.
@@ -154,7 +156,7 @@ std::string DefaultModWarning(const DefaultModCheck& c, const std::string& ourMo
 // The config with default_mod set to `ourMod`; every other line stays as it is.
 std::string SetDefaultMod(const std::string& text, const std::string& ourMod);
 
-// ---- Play (docs/launcher.md "Play"): the downloader starts `<D2R>\D2RLoader.exe -mod mxl2012` in the D2R folder.
+// ---- Play (docs/launcher.md "Play"): the launcher starts `<D2R>\D2RLoader.exe -mod mxl2012` in the D2R folder.
 // D2RLoader passes its own command line on to D2R after the game-wide launch_arguments, and a -mod there wins over the
 // game-wide default_mod, so Play starts D2R-XL 2012 whatever default_mod says and never writes it.
 
@@ -164,7 +166,7 @@ struct PlayInputs {
 	bool loaderOk = false;         // D2RLoader.exe at the required version
 	bool loaderFound = false;      // a D2RLoader.exe, of any version
 	bool installed = false;        // our install (the marker) of some release
-	bool foreignMod = false;       // mods\mxl2012 was not made by the downloader
+	bool foreignMod = false;       // mods\mxl2012 was not made by the launcher
 	bool updateAvailable = false;  // the channel has another release than the installed one
 	bool pending = false;          // an install, update or repair stopped before it finished
 	bool gameRunning = false;      // D2R or D2RLoader runs from the D2R folder
@@ -181,15 +183,15 @@ std::string PlayCommandLine(const std::string& loaderExe, const std::string& mod
 // from outside: another program ended the process (Task Manager, a script's process tree, Windows signing out).
 enum class WindowClose {
 	Closed,      // WM_CLOSE: the title bar's X, Alt+F4 or another program's WM_CLOSE
-	AfterPlay,   // Play started the game and "close the downloader when the game starts" is on
-	SelfUpdate,  // the updated downloader was started
+	AfterPlay,   // Play started the game and "close the launcher when the game starts" is on
+	SelfUpdate,  // the updated launcher was started
 	Snapshot,    // --snapshot wrote its PNG
 	SessionEnd   // Windows signs out or shuts down
 };
 std::string WindowCloseLine(WindowClose why);
 // After an action ended: close the window only when Play started the game and close_after_play is on.
 bool CloseAfterAction(bool play, bool ok, bool closeAfterPlay);
-// The 3-second game timer: look again when the game started or ended outside the downloader (never while an action runs).
+// The 3-second game timer: look again when the game started or ended outside the launcher (never while an action runs).
 bool GameStateChanged(bool busy, bool d2rFound, bool runningNow, bool runningShown);
 // The log line of an unhandled exception (code and address in hex).
 std::string CrashLine(uint32_t code, uint64_t address);

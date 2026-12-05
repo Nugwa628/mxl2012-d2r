@@ -1,0 +1,20 @@
+{
+ "about": "4x atlases of the classic-art maps (tools/maps_upscale.py, docs/maps-hd.md 'Classic maps at 4K'); objects in the art store, `maps_upscale.py fetch OUT` puts them back",
+ "origin": {
+  "map": "belial",
+  "slots": 36,
+  "scale": 4
+ },
+ "files": [
+  {
+   "path": "act2-arcane-sanctuary-a2-belial_atlas.png",
+   "sha256": "50910de51868d10a203bc41cdad80d57c5bee3d83f216f579dc1f28c993d3e79",
+   "size": 4125172
+  },
+  {
+   "path": "belial_floor_variants_atlas.png",
+   "sha256": "b7f7e94f452e5ec2d1f53d5dda1e5db376be67b4c23ec097b3bfd11c99f2c5a7",
+   "size": 3377707
+  }
+ ]
+}

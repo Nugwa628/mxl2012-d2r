@@ -1,10 +1,10 @@
 # Player releases
 
-Owner decision 2026-10-27: the supported install path is the **D2R-XL 2012 Downloader** (`D2R-XL-2012-Downloader.exe`,
-docs/launcher.md). It puts the mod into `<D2R folder>\mods\mxl2012` of the player's own D2R install and nothing else;
-the player installs D2RLoader 1.3.1 from d2rloader.net and starts the game with `D2RLoader.exe` (default mod D2R-XL 2012).
+Owner decision 2026-10-27: the supported install path is the **D2R-XL 2012 Launcher** (`D2R-XL-2012-Launcher.exe`,
+docs/launcher.md; called the Downloader until 2026-12-04, and still published under that file name, see "Hosting layout"). It puts the mod into `<D2R folder>\mods\mxl2012` of the player's own D2R install and nothing else;
+the player installs D2RLoader 1.3.1 (the launcher's Install D2RLoader, from our copy on the download host) and starts the game with `D2RLoader.exe` (default mod D2R-XL 2012).
 (The 0.1.x launcher's private game copy is gone.) Mod managers (D2RMM and others) and Nexus are not supported. For a
-manual / offline install the release has a `.7z`. Owner decision 2026-10-26: **no zip files**, 7z only. The downloader
+manual / offline install the release has a `.7z`. Owner decision 2026-10-26: **no zip files**, 7z only. The launcher
 installs a fresh copy from that 7z and small updates and repairs from single-file objects ("Hosting layout").
 
 ## What a release is
@@ -13,9 +13,9 @@ installs a fresh copy from that 7z and small updates and repairs from single-fil
 
 | File | What |
 |---|---|
-| `release-manifest.json` | the downloader's feed (format below). `tools/publish_release.py` sends it to the download host ("Hosting layout") |
+| `release-manifest.json` | the launcher's feed (format below). `tools/publish_release.py` sends it to the download host ("Hosting layout") |
 | `D2R-XL-2012-<version>.7z` | top folder `mxl2012/`, unpacked into `<D2R>\mods\` it is the folder `tools/install_mod.py` writes. One solid LZMA2 7z (`-mx7`, multithreaded): the manual download for players. (This port's size is in its release notes.) Needs 7-Zip (`C:\Program Files\7-Zip\7z.exe`, else `7z` / `7zz` / `7za` / `7zr` on PATH): without it the packager stops with an error before doing anything. `--no-data` (CI) writes `D2R-XL-2012-<version>-nodata.7z` |
-| `RELEASE_NOTES-<version>.md` | default: skeleton for a downloader release (requirements, install steps; fill in Changes / Known issues by hand). `--notes TEMPLATE` writes a template's text instead (`tools/data/release_notes_alpha.md`: the hand-copied alpha, "Alpha for hand copying") |
+| `RELEASE_NOTES-<version>.md` | default: skeleton for a launcher release (requirements, install steps; fill in Changes / Known issues by hand). `--notes TEMPLATE` writes a template's text instead (`tools/data/release_notes_alpha.md`: the hand-copied alpha, "Alpha for hand copying") |
 | `SHA256SUMS` | sha256 of the 7z, the manifest and the notes (`sha256sum -c` format) |
 
 `-mx9` is no smaller than `-mx7` on this data and takes longer. The download host builds its own copy of this 7z from
@@ -65,10 +65,10 @@ The default dev build is unchanged (`tools/build_plugin.ps1` -> `build/plugin/Re
 
 ## Release manifest (schemaVersion 2)
 
-Simple JSON, one object. The downloader must reject a `schemaVersion` it does not know. New fields may be added within
+Simple JSON, one object. The launcher must reject a `schemaVersion` it does not know. New fields may be added within
 schemaVersion 2 (ignore unknown fields); a change of meaning or a removed field raises schemaVersion. 2 (2026-10-26)
 removed `zip` (and with it the launcher's zip fallback) and added `archive` (the 7z) and `emptyDirs`; a schema 1 manifest
-is refused by this downloader ("too new for the release"), a schema 3 one by a downloader of today ("too old": it offers the
+is refused by this launcher ("too new for the release"), a schema 3 one by a launcher of today ("too old": it offers the
 manifest's `launcher` as a self-update). `package_release.py` writes the fields below except `objectsBase` and `launcher`
 (added by `publish_release.py`) and `archive.path` (the server's ingest, which also replaces `archive` by the 7z it built).
 
@@ -81,7 +81,7 @@ manifest's `launcher` as a self-update). `package_release.py` writes the fields 
  "released": "2026-10-26",
  "complete": true,
  "d2r": {"build": "93847", "version": "3.3.0", "imageTimestamp": "0x6ab3782c"},
- "d2rloader": {"version": "1.3.1-beta", "url": "https://d2rloader.net/download/D2RLoader-1.3.1-beta.zip",
+ "d2rloader": {"version": "1.3.1-beta", "url": "https://files.wyrd.games/mxl2012/launcher/d2rloader/D2RLoader-1.3.1-beta.zip",
                "size": 47652455, "sha256": "9286c6b5bff7f1043658411dbea305faa9698b6a455e6441668fc6d02c22aad7",
                "signerThumbprint": "8001082E968FADAA58BF2F73EFA1810A11D0C28F"},
  "launch": {"default_mod": "mxl2012", "launch_arguments": ""},
@@ -111,40 +111,41 @@ manifest's `launcher` as a self-update). `package_release.py` writes the fields 
 }
 ```
 
-| Field | Meaning for the downloader |
+| Field | Meaning for the launcher |
 |---|---|
 | `version` | the release (tag `v<version>`); `pluginVersion` is the plugin's own PluginVersion (normally equal) |
 | `complete` | `false` only for a CI `--no-data` package (no `mxl2012.mpq/data`): never install it for a player |
-| `d2r` | information only since 2026-11-12, kept so that older downloaders still read the manifest: `build` and `version` are the D2R build the release's data was made from, `imageTimestamp` is the PE TimeDateStamp of the game image the plugin's fixed addresses are for (`plugin/src/image_guard_logic.h`). The downloader shows the D2R version it finds and never blocks for it; a manifest without `d2r` is read as well |
-| `d2rloader` | the D2RLoader the release needs. The downloader compares `version` with `<D2R folder>\D2RLoader.exe` and, when it is missing or another version, shows "D2R-XL 2012 needs D2RLoader <version>" with **Install D2RLoader**: after the player confirms, it downloads `url` (https on d2rloader.net only), checks `size` and `sha256`, and puts the ZIP's files into the D2R folder (docs/launcher.md "Install D2RLoader"). Without a usable block, or after a failed install, the button opens https://d2rloader.net/download.html. D2RLoader is never in the package |
-| `launch` | what the game folder's own `d2rloader/config/d2rloader.toml` (section `[d2rloader]`) needs: `default_mod` = `mxl2012`. The player sets it in the game (gear on the character screen, Default Mod); the downloader does not write that file. `-txt` is not needed: D2RLoader 1.3.1 compiles the mod's `.txt` tables itself at each start (tested 2026-10-27, docs/launcher.md), except on the start that builds its base compiler snapshot (first start after installing or updating D2RLoader or D2R): that start has D2R's own sounds table with or without `-txt`, the plugin says so on screen and the next start is right (docs/bugs.md #46) |
+| `d2r` | information only since 2026-11-12, kept so that older launchers still read the manifest: `build` and `version` are the D2R build the release's data was made from, `imageTimestamp` is the PE TimeDateStamp of the game image the plugin's fixed addresses are for (`plugin/src/image_guard_logic.h`). The launcher shows the D2R version it finds and never blocks for it; a manifest without `d2r` is read as well |
+| `d2rloader` | the D2RLoader the release needs. The launcher compares `version` with `<D2R folder>\D2RLoader.exe` and, when it is missing or another version, shows "D2R-XL 2012 needs D2RLoader <version>" with **Install D2RLoader**: after the player confirms, it downloads `url` (https on d2rloader.net, or exactly files.wyrd.games / dl.wyrd.games: our unmodified copy, uploaded with `publish_release.py loader`), checks `size` and `sha256`, and puts the ZIP's files into the D2R folder (docs/launcher.md "Install D2RLoader"). Without a usable block, or after a failed install, the button opens https://d2rloader.net/download.html. D2RLoader is never in the package |
+| `launch` | what the game folder's own `d2rloader/config/d2rloader.toml` (section `[d2rloader]`) needs: `default_mod` = `mxl2012`. The player sets it in the game (gear on the character screen, Default Mod); the launcher does not write that file. `-txt` is not needed: D2RLoader 1.3.1 compiles the mod's `.txt` tables itself at each start (tested 2026-10-27, docs/launcher.md), except on the start that builds its base compiler snapshot (first start after installing or updating D2RLoader or D2R): that start has D2R's own sounds table with or without `-txt`, the plugin says so on screen and the next start is right (docs/bugs.md #46) |
 | `modFolder` | every `files[].path` is relative to `<game>/mods/<modFolder>/`, with `/` separators |
-| `saveFolder` | characters live in `Saved Games/Diablo II Resurrected/mods/<saveFolder>` (modinfo.json `savepath`); the downloader never writes there |
+| `saveFolder` | characters live in `Saved Games/Diablo II Resurrected/mods/<saveFolder>` (modinfo.json `savepath`); the launcher never writes there |
 | `preserve` | files the player may edit: write them only when missing, never overwrite (`legacy169.toml` and `buff-panel.toml` from 0.1.12: the bundled plugins' settings, docs/bundled-plugins.md; `mxl2012-core.toml`, our plugin's settings, from the release after 0.1.14) |
-| `bundledPlugins` | (information, from 0.1.12) our other plugins in the mod folder: name, version, repository, source commit and their files (which are also in `files`); the downloader does not read it |
+| `bundledPlugins` | (information, from 0.1.12) our other plugins in the mod folder: name, version, repository, source commit and their files (which are also in `files`); the launcher does not read it |
 | `files` | the complete mod folder, sorted by path. Update = for each entry, download when the local file is missing or its size / sha256 differ; then delete local files under the mod folder that are not listed (except `preserve` entries and their `.retail-backup` copies (bug #512), and `d2rloader/logs/`, which D2RLoader writes). Under `d2rloader/` only files that are ours are deleted: listed by the release installed before, or a name our releases shipped; the player's own plugins and configs there stay (docs/launcher.md "The player's own plugins stay"). A plugin we rename or drop therefore keeps its old name in `KnownBundledFile` (launcher/src/core/manifest.cpp) or is listed by the previous release |
-| `emptyDirs` | folders of the mod folder that hold no file (`d2rloader/patches`): the downloader creates them, the 7z has them |
-| `archive` | the same content as a solid `.7z`: `format` `"7z"`, `name`, `size`, `sha256`; `archive.path` is where the host has it. The downloader uses it when the objects it would fetch add up to more than `size` (a fresh install): download resumable, check sha256, unpack with the built-in decoder, check every file (docs/launcher.md). Manual installs use it too |
-| `objectsBase` | (published manifests, required by the downloader) where the file bytes are, relative to the site root: `objects/`. The bytes of `files[i]` are at `<root>/<objectsBase><sha256[0:2]>/<sha256>` |
-| `launcher` | (published manifests, optional) the downloader build published with this release: `version`, `path` relative to the site root, `size`, `sha256` |
-| `launcherMin` | (optional, `package_release.py --launcher-min x.y.z`) the oldest downloader that may install this release. An older one refuses it with "needs downloader x.y.z or newer" and offers the manifest's `launcher` as its self-update first; publish that downloader with the release (`--launcher`) |
+| `emptyDirs` | folders of the mod folder that hold no file (`d2rloader/patches`): the launcher creates them, the 7z has them |
+| `archive` | the same content as a solid `.7z`: `format` `"7z"`, `name`, `size`, `sha256`; `archive.path` is where the host has it. The launcher uses it when the objects it would fetch add up to more than `size` (a fresh install): download resumable, check sha256, unpack with the built-in decoder, check every file (docs/launcher.md). Manual installs use it too |
+| `objectsBase` | (published manifests, required by the launcher) where the file bytes are, relative to the site root: `objects/`. The bytes of `files[i]` are at `<root>/<objectsBase><sha256[0:2]>/<sha256>` |
+| `launcher` | (published manifests, optional) the launcher build published with this release: `version`, `path` relative to the site root, `size`, `sha256` |
+| `launcherMin` | (optional, `package_release.py --launcher-min x.y.z`) the oldest launcher that may install this release. An older one refuses it with "needs launcher x.y.z or newer" and offers the manifest's `launcher` as its self-update first; publish that launcher with the release (`--launcher`) |
 
 ## Hosting layout (tools/publish_release.py, tools/dl_ingest.py)
 
 Owner decision 2026-10-26: the release files live on our own server, not on GitHub (the forge needs a sign-in for
 everything). A static HTTPS host serves one folder; the root URL is `https://dl.wyrd.games/mxl2012/` ("the site root"
-below; the downloader takes it as its one setting). Setting it up: docs/hosting.md. Players get the same layout from the DigitalOcean Space
+below; the launcher takes it as its one setting). Setting it up: docs/hosting.md. Players get the same layout from the DigitalOcean Space
 mirror behind Cloudflare, `https://files.wyrd.games/mxl2012/`: the server copies the site there after every ingest,
 promote and gc (tools/dl_sync.py, channel files last; docs/hosting.md section 7).
 
 ```
-channels/<channel>.json                   what a channel (stable, test) points to; the only file the downloader polls
+channels/<channel>.json                   what a channel (stable, test) points to; the only file the launcher polls
 releases/<v>/release-manifest.json        the packager's manifest + objectsBase, launcher, and the server's archive entry
 releases/<v>/D2R-XL-2012-<v>.7z          the manual download for players, built on the server (-nodata.7z for a CI package)
 releases/<v>/SHA256SUMS                   sha256 of the 7z, the manifest, the notes (sha256sum -c format)
 releases/<v>/RELEASE_NOTES-<v>.md
 objects/<sha256[0:2]>/<sha256>            the raw bytes of a file, named by its sha256; shared by every version
-launcher/<v>/D2R-XL-2012-Downloader.exe     and D2R-XL-2012-Downloader.exe.sha256 (0.1.x: D2R-XL-2012-Launcher.exe)
+launcher/<v>/D2R-XL-2012-Downloader.exe     and D2R-XL-2012-Downloader.exe.sha256: the launcher, built as D2R-XL-2012-Launcher.exe and
+                                          published under this name until the host's ingest accepts the new one (docs/launcher.md "Name")
 assets/<files>                            the asset pack (lane pub-assets)
 ```
 
@@ -159,7 +160,7 @@ Channel file (`schemaVersion` 1, rules as for the manifest):
  "manifestSha256": "...", "publishedAt": "2026-10-26T12:00:00Z"}
 ```
 
-What the downloader does (all URLs are `<root>/` + the relative path):
+What the launcher does (all URLs are `<root>/` + the relative path):
 
 1. `GET channels/<channel>.json` (the host sends `Cache-Control: no-cache`); reject an unknown `schemaVersion`.
 2. `GET <manifest>`; its sha256 must equal `manifestSha256` (this also detects a half-updated host or a stale cache);
@@ -175,7 +176,7 @@ What the downloader does (all URLs are `<root>/` + the relative path):
    and what was installed so far stays (the next Update continues from there). There is no other source.
 4. Files under the mod folder that the release does not list are removed (except `preserve` and D2RLoader's logs);
    `emptyDirs` are created; the state file records the release.
-5. Downloader self-update: `launcher.version` / `.path` / `.sha256` of the channel's manifest.
+5. Launcher self-update: `launcher.version` / `.path` / `.sha256` of the channel's manifest.
 
 ### Publishing: a delta upload, checked and finished on the server
 
@@ -186,7 +187,7 @@ lacks, packed, in as few logins as possible, and the server does everything else
 2. The objects the host lacks (or has with another size) go into one solid 7z (`-mx7`), entries named by their sha256:
    `objects-<sha256 of the 7z, 16 hex>.7z`. It is kept in `dist/upload/<v>/` so a re-run sends the same bytes.
 3. One login uploads, into `incoming-mxl2012/<v>.uploading/`: that 7z, the manifest (without `archive`, plus `objectsBase` and
-   `launcher`), the notes and the downloader exe. Each under a temp name and renamed; the 7z under the fixed name
+   `launcher`), the notes and the launcher exe. Each under a temp name and renamed; the 7z under the fixed name
    `<name>.part-0`, continued with `reput` when a dropped connection left part of it. Then `READY` (JSON: version, channel,
    size and sha256 of every file, the 7z's name, `force`), **last**, and the folder is renamed to `incoming-mxl2012/<v>/`. When the
    connection drops, the upload is retried (5 times, a growing pause), each time resuming the 7z; when all fail, running
@@ -203,7 +204,7 @@ lacks, packed, in as few logins as possible, and the server does everything else
    `incoming-mxl2012/<v>/REFUSED`, the folder stays for a look, and the next `publish` of that version says why
    (`publish --force` deletes it and uploads again). `dl_ingest.py --retry <v>` tries a refused upload again.
 
-Rules the downloader can rely on:
+Rules the launcher can rely on:
 
 - The channel file is written last, after the objects, the 7z and the manifest are in place; a half-finished publish is
   never visible. Every file is written under a temp name and renamed.
@@ -276,7 +277,7 @@ not tested in game: no other D2RLoader image is installed here; the decision is 
    - `--version` must equal it. Otherwise the packager stops; only `--no-data` builds may differ.
    - Publishing a version that is already on the host is refused (without `--force`).
 
-   The downloader has its own version (`MXL_LAUNCHER_VERSION` in `launcher/src/win/app.h`), because it updates separately.
+   The launcher has its own version (`MXL_LAUNCHER_VERSION` in `launcher/src/win/app.h`), because it updates separately.
 3. Fill in `RELEASE_NOTES-<version>.md`, tag `v<version>`.
 
    **Or run all of it at once:** `bash tools/release.sh <version>` (Git Bash on the game PC, from `main` at the release
@@ -286,15 +287,15 @@ not tested in game: no other D2RLoader image is installed here; the decision is 
    the checks; `--channel test` is for a first run; settings (`MXL_PUBLISH_TARGET`, `MXL_PUBLISH_IDENTITY`) are environment
    variables, listed in the script's header. Publish output is never piped through `tail`: the upload takes minutes and a
    pipe would hide its exit status.
-4. `py -3 tools/publish_release.py publish --version <version> --channel test --target sftp://...` (when a downloader or asset
-   pack goes along: `--launcher`, `--assets`), look at it with the downloader on the test channel, then
+4. `py -3 tools/publish_release.py publish --version <version> --channel test --target sftp://...` (when a launcher or asset
+   pack goes along: `--launcher`, `--assets`), look at it with the launcher on the test channel, then
    `promote <version> --channel stable`. "Hosting layout" above; server setup in docs/hosting.md.
 5. **Changelog and GitHub release.**
-   1. Add a `### <version>` section to `CHANGELOG.md`, written for players. Downloader versions get their own section
-      under "D2R-XL 2012 Downloader".
+   1. Add a `### <version>` section to `CHANGELOG.md`, written for players. Launcher versions get their own section
+      under "D2R-XL 2012 Launcher".
    2. Mirror main to GitHub with the scrub script (outside the repo).
    3. Run `py -3 tools/github_release.py <version> --commit <full sha of that commit on GitHub main> --latest`, plus
-      `--downloader <exe>` when a new downloader ships. The release notes are the CHANGELOG section and the download
+      `--downloader <exe>` (the launcher exe) when a new launcher ships. The release notes are the CHANGELOG section and the download
       links. The 7z stays on files.wyrd.games and is not attached.
    4. Make the **forge** release the same way: `py -3 tools/github_release.py <version>
       --forge --commit <full sha of the forge's own commit> [--downloader <exe>]` (token: ~/.mxl2012-d2r/forge_token or MXL_FORGE_TOKEN). The forge's history is not scrubbed,
@@ -349,7 +350,7 @@ No GitHub workflow uses a self-hosted runner.
 ## Alpha for hand copying
 
 Owner request 2026-10-28: an alpha the owner copies by hand (USB stick, own cloud) to another PC; no upload, no channel, no
-downloader. One command on the build PC, from a lane worktree or the main checkout:
+launcher. One command on the build PC, from a lane worktree or the main checkout:
 
 ```
 pwsh -NoProfile -File tools\cut_alpha.ps1 [-SkipBuild] [-Tests] [-Out DIR] [-Scratch DIR] [-NoReference]
@@ -368,7 +369,7 @@ pwsh -NoProfile -File tools\cut_alpha.ps1 [-SkipBuild] [-Tests] [-Out DIR] [-Scr
 `<Out>` defaults to `<runs>\dist-alpha` (never inside the checkout), `<Scratch>` to `<runs>\alpha-verify`. The version is
 PluginVersion (no bump for the alpha; "alpha" is in the notes' title only). What the owner copies: the 7z and
 `RELEASE_NOTES-<v>.md` (SHA256SUMS to check the copy). The notes are written for a player on a fresh PC: D2R build 93847,
-D2RLoader 1.3.1-beta from d2rloader.net, unpack into `<D2R>\mods\`, Default Mod, where saves go, the alpha's limits, what to
+D2RLoader 1.3.1-beta (our unmodified copy of the official zip), unpack into `<D2R>\mods\`, Default Mod, where saves go, the alpha's limits, what to
 send with a bug report.
 
 ## Manual install (fallback)

@@ -89,9 +89,12 @@ REPO_URL = "https://github.com/Nugwa628/mxl2012-d2r"
 EXTRACT = fxpaths.D2R  # D2R 93847's extraction (MXL_D2R_EXTRACT > extract/d2r/93847 > the machine's extract_dir, read-only)
 RELEASE_BUILD = ROOT / "build" / "plugin-release"
 D2R = {"build": install_mod.D2R_BUILD, "version": "3.3.0", "imageTimestamp": "0x6ab3782c"}  # plugin/src/image_guard_logic.h
-# The pinned D2RLoader (docs/setup.md step 10). The downloader's Install D2RLoader fetches `url` (https on d2rloader.net
-# only) when the player asks and installs it only when `size` and `sha256` match (docs/launcher.md "Install D2RLoader").
-D2RLOADER = {"version": "1.3.1-beta", "url": "https://d2rloader.net/download/D2RLoader-1.3.1-beta.zip", "size": 47652455,
+# The pinned D2RLoader (docs/setup.md step 10). The launcher's Install D2RLoader fetches `url` (https on d2rloader.net or
+# exactly one of our download hosts, LOADER_MIRRORS) when the player asks and installs it only when `size` and `sha256`
+# match (docs/launcher.md "Install D2RLoader"). d2rloader.net dropped 1.3.1 (owner 2026-12-04): `url` is our unmodified
+# copy of the official zip, uploaded with `publish_release.py loader`.
+D2RLOADER = {"version": "1.3.1-beta", "url": "https://files.wyrd.games/mxl2012/launcher/d2rloader/D2RLoader-1.3.1-beta.zip",
+             "size": 47652455,
              "sha256": "9286c6b5bff7f1043658411dbea305faa9698b6a455e6441668fc6d02c22aad7",
              "signerThumbprint": "8001082E968FADAA58BF2F73EFA1810A11D0C28F"}
 # What the game folder's own d2rloader/config/d2rloader.toml needs for this mod ([d2rloader] section of D2RLoader's config):
@@ -1236,11 +1239,13 @@ def write_7z(mod: Path, out: Path, sevenzip=None) -> None:
 
 
 LOADER_HOST = "d2rloader.net"
+LOADER_MIRRORS = ("files.wyrd.games", "dl.wyrd.games")  # launcher/src/core/loaderpkg.h LoaderMirrorHosts: exact names only
 
 
 def loader_problems(block: dict) -> list:
     """What keeps the downloader from installing the manifest's d2rloader block (the same rules as
-    launcher/src/core/loaderpkg.cpp LoaderPackageUsable): a version, an https url on d2rloader.net ending in a .zip name,
+    launcher/src/core/loaderpkg.cpp LoaderPackageUsable): a version, an https url on d2rloader.net (or a subdomain) or on
+    one of LOADER_MIRRORS, ending in a .zip name,
     a size, a 64-digit sha256."""
     out = []
     if not block.get("version"):
@@ -1249,8 +1254,8 @@ def loader_problems(block: dict) -> list:
     host = (url.hostname or "").lower()
     if url.scheme != "https":
         out.append("d2rloader.url is not https://")
-    elif host != LOADER_HOST and not host.endswith("." + LOADER_HOST):
-        out.append(f"d2rloader.url is not on {LOADER_HOST}")
+    elif host != LOADER_HOST and not host.endswith("." + LOADER_HOST) and host not in LOADER_MIRRORS:
+        out.append(f"d2rloader.url is not on {' or '.join((LOADER_HOST,) + LOADER_MIRRORS)}")
     elif not url.path.lower().endswith(".zip") or url.path.endswith("/.zip"):
         out.append("d2rloader.url does not name a .zip")
     size = block.get("size")
@@ -1306,7 +1311,8 @@ D2R-XL 2012 is Median XL 2012 (v005, by Brother Laz) ported to Diablo II: Resurr
 
 ## Install
 
-1. Install D2RLoader {loader} from https://d2rloader.net/ into your D2R folder.
+1. Install D2RLoader {loader}: the launcher (step 2) offers **Install D2RLoader** and does it for you, or unzip {loader_url}
+   (an unmodified copy of the official release, kept on our download host) into your D2R folder.
 2. Run `D2R-XL-2012-Downloader.exe` (downloads from https://files.wyrd.games/mxl2012/) and press **Install** (or **Update**). It puts the mod
    in `<D2R folder>\\mods\\mxl2012` and changes nothing else.
 3. How to play: press **Play** in the downloader (it starts `D2RLoader.exe -mod mxl2012` in your D2R folder). Or start

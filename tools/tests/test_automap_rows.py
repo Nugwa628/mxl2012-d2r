@@ -55,6 +55,30 @@ class Write(unittest.TestCase):
             rows = ar.read_rows(out, "2 Tomb")
             self.assertEqual(ar.lookup(rows, "wl", 31, 0), [241])
 
+    def test_both_banks_share_the_same_generated_cels(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            stock, stock_lod = root / "stock/automap.txt", root / "stock/base/automap.txt"
+            out, lod = root / "mod/automap.txt", root / "mod/base/automap.txt"
+            stock_lod.parent.mkdir(parents=True)
+            write_automap(stock, [("2 Tomb", "wr", 0, [240])])
+            stock_lod.write_bytes(stock.read_bytes())
+            automap_rows.write(stock, [("2 Tomb", "wl", 31, 0, 1176)], out, both_banks=True)
+            self.assertEqual(out.read_bytes(), lod.read_bytes())
+            self.assertEqual(ar.lookup(ar.read_rows(lod, "2 Tomb"), "wl", 31, 0), [1176])
+
+    def test_different_stock_banks_do_not_share_assignments(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            stock, stock_lod = root / "stock/automap.txt", root / "stock/base/automap.txt"
+            out = root / "mod/automap.txt"
+            stock_lod.parent.mkdir(parents=True)
+            write_automap(stock, [("2 Tomb", "wr", 0, [240])])
+            write_automap(stock_lod, [("2 Tomb", "wr", 0, [1176])])
+            with self.assertRaisesRegex(SystemExit, "stock automap banks differ"):
+                automap_rows.write(stock, [("2 Tomb", "wl", 31, 0, 1176)], out, both_banks=True)
+            self.assertFalse(out.exists())
+
 
 def write_automap(path, rows):
     path.write_text(HEAD + "\n" + "".join("%s\t%s\t%d\t-1\t-1\tx\t%s\n" % (lt, code, st, "\t\t".join(

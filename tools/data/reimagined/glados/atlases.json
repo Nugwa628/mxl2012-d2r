@@ -1,0 +1,55 @@
+{
+ "about": "4x atlases of the classic-art maps (tools/maps_upscale.py, docs/maps-hd.md 'Classic maps at 4K'); objects in the art store, `maps_upscale.py fetch OUT` puts them back",
+ "origin": {
+  "map": "glados",
+  "slots": 129,
+  "scale": 4
+ },
+ "files": [
+  {
+   "path": "act3-jungle-trees-a3-glados_atlas.png",
+   "sha256": "5a9103fc3abadbfc8ff0718c2897b32bb163c5696a61669a1b6f6a1017392d7d",
+   "size": 5340351
+  },
+  {
+   "path": "act3-kurast-huts-a3-glados_atlas.png",
+   "sha256": "a89802a9f0a3bb3c5fab2c0b71d046084e41cf8122e8d895550d20824969a7e8",
+   "size": 4243768
+  },
+  {
+   "path": "act3-kurast-interior-a3-glados_atlas.png",
+   "sha256": "7cb6ce87d8990f628cd4908ea2afd41d4f796f7894ec4e0abb8f28ca419a4bd6",
+   "size": 1822868
+  },
+  {
+   "path": "act3-kurast-walls-a3-glados_atlas.png",
+   "sha256": "0e3535688eda8fbc59b515ddb4b20d5e5da0023b05d406b5fb20a2e7fc8efacc",
+   "size": 358417
+  },
+  {
+   "path": "expansion-zakarum-exterior-a3-glados_atlas.png",
+   "sha256": "e4234e66f6267870b03ee31b3c97a3c1abcbef55b58475d4116810af687e228f",
+   "size": 3950012
+  },
+  {
+   "path": "expansion-zakarum-foregate-a3-glados_atlas.png",
+   "sha256": "6056994afa73afd2290229337ca197b3b30595ec9e3770a4faf74c553eb2cf44",
+   "size": 980286
+  },
+  {
+   "path": "glados_floor_variants_atlas.png",
+   "sha256": "cb28b36182b5f5eed9c4cc18988e89a5623822f8fc8defb1816a58c8b698cff3",
+   "size": 16577910
+  },
+  {
+   "path": "act3-kurast-interior-a3-glados-extra_atlas.png",
+   "sha256": "363c61e317f80fb558be78ece79f2c85cbef955b24223b90b8a676eb26a938f2",
+   "size": 489759
+  },
+  {
+   "path": "expansion-zakarum-exterior-a3-glados-extra_atlas.png",
+   "sha256": "1fd610b969287efacab947ff78abc214ab4b87e663fca1c66eb9fa7bbc42967f",
+   "size": 607073
+  }
+ ]
+}

@@ -73,7 +73,7 @@ bool MoveInto(const std::wstring& from, const std::wstring& to) {
 std::string NotWritable(const std::wstring& dir, DWORD code) {
 	std::string s = "Cannot write into " + Utf8(dir) + ": " + Utf8(LastErrorText(code));
 	if (code == ERROR_ACCESS_DENIED)
-		s += " Run the D2R-XL 2012 Downloader as administrator (right-click it, Run as administrator), or give your Windows "
+		s += " Run the D2R-XL 2012 Launcher as administrator (right-click it, Run as administrator), or give your Windows "
 		     "user write access to the D2R folder.";
 	return s;
 }
@@ -335,7 +335,7 @@ std::string Launcher::StatusText(const View& v) const {
 	else
 		out += "!D2RLoader " + v.loaderFound + ": D2R-XL 2012 needs D2RLoader " + v.loaderNeeded + ".\n";
 	if (v.foreignMod)
-		out += "!D2R-XL 2012: mods\\" + ModFolder() + " was not installed by this downloader (Install asks before replacing it)";
+		out += "!D2R-XL 2012: mods\\" + ModFolder() + " was not installed by this launcher (Install asks before replacing it)";
 	else if (v.installed.empty())
 		out += "D2R-XL 2012: not installed" + (v.feedOk ? " (" + v.latest + " available)" : std::string());
 	else if (v.updateAvailable)
@@ -415,7 +415,7 @@ bool Launcher::RemoveStrayPlugins(std::string& error) {
 			DWORD code = GetLastError();
 			error = "Cannot move " + Utf8(sp.path) + " to " + Utf8(to) + ": " + Utf8(LastErrorText(code));
 			if (code == ERROR_ACCESS_DENIED)
-				error += " Run the D2R-XL 2012 Downloader as administrator, or move the file yourself.";
+				error += " Run the D2R-XL 2012 Launcher as administrator, or move the file yourself.";
 			return false;
 		}
 		Report("Moved the old D2R-XL 2012 plugin " + Utf8(sp.path) + " to " + Utf8(to));
@@ -525,7 +525,7 @@ bool Launcher::DownloadLoader(std::wstring& file, std::string& error) {
 }
 
 bool Launcher::InstallLoader(std::string& error) {
-	const std::string fallback = std::string(" Get D2RLoader opens its download page (") + LoaderSite + ").";
+	const std::string fallback = std::string(" Get D2RLoader downloads the D2RLoader 1.3.1-beta ZIP (") + LoaderSite + ") for a manual install.";
 	std::string why;
 	if (!LoaderInstallable(&why)) {
 		error = "Cannot install D2RLoader: " + why + "." + fallback;
@@ -686,14 +686,14 @@ bool Launcher::CheckFeed(std::string& error) {
 	Manifest m;
 	if (!ParseManifest(text, m, error)) {
 		if (m.schemaVersion > ManifestSchema) {
-			offer_ = m.launcher;  // the release's own downloader can read it: self-update
+			offer_ = m.launcher;  // the release's own launcher can read it: self-update
 			feed_.launcher = m.launcher;
-			error = "This downloader is too old for D2R-XL 2012 " + m.version + " (its release manifest has format " +
-			        std::to_string(m.schemaVersion) + ", this downloader reads " + std::to_string(ManifestSchema) +
-			        "). Update the downloader: " + NewLauncherUrl();
+			error = "This launcher is too old for D2R-XL 2012 " + m.version + " (its release manifest has format " +
+			        std::to_string(m.schemaVersion) + ", this launcher reads " + std::to_string(ManifestSchema) +
+			        "). Update the launcher: " + NewLauncherUrl();
 		} else if (m.schemaVersion > 0 && m.schemaVersion < ManifestSchema) {
-			error = "This downloader is too new for the release on the download site (D2R-XL 2012 " + m.version +
-			        ", release manifest format " + std::to_string(m.schemaVersion) + "; this downloader reads " +
+			error = "This launcher is too new for the release on the download site (D2R-XL 2012 " + m.version +
+			        ", release manifest format " + std::to_string(m.schemaVersion) + "; this launcher reads " +
 			        std::to_string(ManifestSchema) + "). Try again later, or report it: " + IssuesUrl;
 		} else {
 			error = "The release manifest is damaged: " + error;
@@ -704,7 +704,7 @@ bool Launcher::CheckFeed(std::string& error) {
 		error = "The channel names D2R-XL 2012 " + ch.version + " but its manifest is " + m.version + ".";
 		return false;
 	}
-	offer_ = m.launcher;  // a downloader update is possible even when this one cannot install the release
+	offer_ = m.launcher;  // a launcher update is possible even when this one cannot install the release
 	if (m.modFolder != ProductFolder) {
 		error = "The release manifest names an unusable mod folder \"" + m.modFolder + "\".";
 		return false;
@@ -716,17 +716,17 @@ bool Launcher::CheckFeed(std::string& error) {
 	}
 	if (!m.complete)
 		Report("D2R-XL 2012 " + m.version + " on the " + opt_.channel + " channel is a test package without game data (it tests the "
-		       "downloader; the game will not start it as D2R-XL 2012).");
+		       "launcher; the game will not start it as D2R-XL 2012).");
 	if (!m.launcherMin.empty() && CompareVersions(LauncherVersion, m.launcherMin) < 0) {
 		feed_ = m;
-		error = "D2R-XL 2012 " + m.version + " needs downloader " + m.launcherMin + " or newer (this is " + LauncherVersion +
+		error = "D2R-XL 2012 " + m.version + " needs launcher " + m.launcherMin + " or newer (this is " + LauncherVersion +
 		        "). Get it: " + NewLauncherUrl();
 		return false;
 	}
 	feed_ = std::move(m);
 	feedChecked_ = true;
 	if (LauncherUpdateAvailable())
-		Report("A newer downloader (" + offer_.version + ") is available: " + NewLauncherUrl());
+		Report("A newer launcher (" + offer_.version + ") is available: " + NewLauncherUrl());
 	return true;
 }
 
@@ -747,6 +747,12 @@ std::wstring Launcher::ExePath() {
 	return buf;
 }
 
+std::wstring Launcher::ExeFileName() {
+	std::wstring exe = ExePath();
+	size_t slash = exe.find_last_of(L"\\/");
+	return slash == std::wstring::npos ? exe : exe.substr(slash + 1);
+}
+
 void Launcher::RemoveOldExe() {
 	std::wstring old = ExePath() + L".old";
 	if (!FileExists(old))
@@ -757,12 +763,12 @@ void Launcher::RemoveOldExe() {
 	}).detach();
 }
 
-// The sha256 of the published downloader is what makes it trusted: it comes from the release manifest, which is
+// The sha256 of the published launcher is what makes it trusted: it comes from the release manifest, which is
 // checked against the channel file's manifestSha256 and read over HTTPS. A signature is logged, never required, so a
 // new signing certificate (or none) does not block an update.
 bool Launcher::SelfUpdate(std::string& error) {
 	if (!LauncherUpdateAvailable()) {
-		error = "No newer downloader is published.";
+		error = "No newer launcher is published.";
 		return false;
 	}
 	std::wstring exe = ExePath(), part = exe + L".download", old = exe + L".old";
@@ -771,10 +777,10 @@ bool Launcher::SelfUpdate(std::string& error) {
 	DeleteFileW(LongPath(part).c_str());
 	HANDLE h = CreateFileW(LongPath(part).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
 	if (h == INVALID_HANDLE_VALUE) {
-		error = "Cannot write next to the downloader (" + Utf8(ParentDir(exe)) + "): " + Utf8(LastErrorText(GetLastError())) + "." + manual;
+		error = "Cannot write next to the launcher (" + Utf8(ParentDir(exe)) + "): " + Utf8(LastErrorText(GetLastError())) + "." + manual;
 		return false;
 	}
-	Report("Downloading downloader " + offer_.version + " from " + url);
+	Report("Downloading launcher " + offer_.version + " from " + url);
 	uint64_t got = 0;
 	bool writeOk = true;
 	FetchResult r = Fetch(url, 0, 0, [&](const uint8_t* p, size_t n) {
@@ -785,7 +791,7 @@ bool Launcher::SelfUpdate(std::string& error) {
 		}
 		got += n;
 		if (onProgress)
-			onProgress({"Downloading downloader " + offer_.version + ": " + Mb(got) + " of " + Mb(offer_.size), double(got) / double(offer_.size)});
+			onProgress({"Downloading launcher " + offer_.version + ": " + Mb(got) + " of " + Mb(offer_.size), double(got) / double(offer_.size)});
 		return !cancel.load();
 	});
 	CloseHandle(h);
@@ -793,9 +799,9 @@ bool Launcher::SelfUpdate(std::string& error) {
 	if (sha != offer_.sha256) {
 		DeleteFileW(LongPath(part).c_str());
 		if (!r.ok)
-			error = "Downloader download failed: " + r.error + "." + manual;
+			error = "Launcher download failed: " + r.error + "." + manual;
 		else
-			error = "The downloaded downloader does not match the release manifest (" + std::to_string(got) + " bytes, sha256 " +
+			error = "The downloaded launcher does not match the release manifest (" + std::to_string(got) + " bytes, sha256 " +
 			        (sha.empty() ? std::string("not checked") : sha) + "; expected " + std::to_string(offer_.size) + " bytes, " +
 			        offer_.sha256 + "). Nothing was changed.";
 		return false;
@@ -803,29 +809,29 @@ bool Launcher::SelfUpdate(std::string& error) {
 	std::string thumb;
 	bool intact = false;
 	if (SignerThumbprint(part, thumb, intact))
-		Log("downloader " + offer_.version + ": signed by " + thumb + (intact ? "" : " (signature not intact)"));
+		Log("launcher " + offer_.version + ": signed by " + thumb + (intact ? "" : " (signature not intact)"));
 	else
-		Log("downloader " + offer_.version + ": not signed");
+		Log("launcher " + offer_.version + ": not signed");
 	DeleteFileW(LongPath(old).c_str());
 	if (!MoveFileExW(LongPath(exe).c_str(), LongPath(old).c_str(), MOVEFILE_REPLACE_EXISTING)) {  // a running exe can be renamed
-		error = "Cannot replace the downloader: " + Utf8(LastErrorText(GetLastError())) + "." + manual;
+		error = "Cannot replace the launcher: " + Utf8(LastErrorText(GetLastError())) + "." + manual;
 		DeleteFileW(LongPath(part).c_str());
 		return false;
 	}
 	if (!MoveFileExW(LongPath(part).c_str(), LongPath(exe).c_str(), MOVEFILE_WRITE_THROUGH)) {
-		error = "Cannot replace the downloader: " + Utf8(LastErrorText(GetLastError())) + "." + manual;
+		error = "Cannot replace the launcher: " + Utf8(LastErrorText(GetLastError())) + "." + manual;
 		MoveFileExW(LongPath(old).c_str(), LongPath(exe).c_str(), 0);
 		DeleteFileW(LongPath(part).c_str());
 		return false;
 	}
-	Report("Downloader updated to " + offer_.version + " (sha256 checked against the release manifest)");
+	Report("Launcher updated to " + offer_.version + " (sha256 checked against the release manifest)");
 	return true;
 }
 
 // ---------------------------------------------------------------- the mod folder
 
 // Before anything is written: D2R not running, the mod folder ours (or the player said to replace it), the mods
-// folder writable. Then the marker goes in first, so a folder the downloader wrote into always carries it.
+// folder writable. Then the marker goes in first, so a folder the launcher wrote into always carries it.
 bool Launcher::PrepareTarget(std::string& error) {
 	foreign_ = false;
 	if (auto running = ProcessesUnder(d2rDir_); !running.empty()) {
@@ -848,15 +854,15 @@ bool Launcher::PrepareTarget(std::string& error) {
 		Json::Parse(marker, m, err);
 		id = m["id"].Str();
 		if (mv == MarkerVerdict::OtherId)
-			Log("mod folder " + Utf8(mod) + " was made by the downloader under another state (id " + id + "); taking it over");
+			Log("mod folder " + Utf8(mod) + " was made by the launcher under another state (id " + id + "); taking it over");
 	} else if (DirExists(mod) && !DirEmpty(mod)) {
 		if (!opt_.replace) {
 			foreign_ = true;
-			error = Utf8(mod) + " already exists but was not installed by the D2R-XL 2012 Downloader (a manual or developer "
+			error = Utf8(mod) + " already exists but was not installed by the D2R-XL 2012 Launcher (a manual or developer "
 			        "install). Replace it with D2R-XL 2012 " + feed_.version + "? Your characters are not in that folder.";
 			return false;
 		}
-		Report("Replacing " + Utf8(mod) + ", which the downloader did not install");
+		Report("Replacing " + Utf8(mod) + ", which the launcher did not install");
 	}
 	if (mv != MarkerVerdict::Ours) {  // records of another installation, or of none: every file is hashed
 		state_.Set("mod", Json());
@@ -1414,7 +1420,7 @@ bool Launcher::EnsureMod(bool verify, std::string& error) {
 
 // docs/bugs.md #536: a player's shared stash came back with "bad header" after updates. Before the mod's files change, the
 // save folder's stashes, characters and sidecars are copied to <data dir>\save-copies\<stamp> <from> to <to>; the save folder
-// is only read. The oldest copies past SaveCopiesKept are removed (only the downloader's own copy folders). Not fatal: a
+// is only read. The oldest copies past SaveCopiesKept are removed (only the launcher's own copy folders). Not fatal: a
 // failed copy is reported and the install goes on (D2RLoader keeps its own backups too).
 void Launcher::KeepSaveCopy() {
 	std::wstring saves = SavesDir();
@@ -1544,8 +1550,8 @@ bool Launcher::Uninstall(std::string& error) {
 	std::string marker;
 	ReadWholeFile(JoinPath(mod, Wide(InstallMarkerName)), marker);
 	if (CheckMarker(marker, state_["install_id"].Str()) != MarkerVerdict::Ours) {
-		error = "Not removing " + Utf8(mod) + ": it has no D2R-XL 2012 Downloader marker (" + InstallMarkerName +
-		        ") of this installation, so the downloader did not install it.";
+		error = "Not removing " + Utf8(mod) + ": it has no D2R-XL 2012 Launcher marker (" + InstallMarkerName +
+		        ") of this installation, so the launcher did not install it.";
 		return false;
 	}
 	if (auto running = ProcessesUnder(d2rDir_); !running.empty()) {
@@ -1589,7 +1595,7 @@ bool Launcher::CleanUp(std::string& error) {
 		Report("Nothing to clean up: " + Utf8(data) + " does not exist.");
 		return true;
 	}
-	Report("Removing the downloader's own files in " + Utf8(data) + " ...");
+	Report("Removing the launcher's own files in " + Utf8(data) + " ...");
 	LogStopFile();  // the log is one of the files; later lines go to the console only
 	cleanedUp_ = true;
 	std::vector<std::string> kept;
@@ -1621,13 +1627,13 @@ bool Launcher::CleanUp(std::string& error) {
 	}
 	if (kept.empty()) {
 		RemoveDirectoryW(LongPath(data).c_str());
-		Report("The downloader's files are removed (" + Utf8(data) + "). Delete D2R-XL-2012-Downloader.exe itself to finish.");
+		Report("The launcher's files are removed (" + Utf8(data) + "). Delete " + Utf8(ExeFileName()) + " itself to finish.");
 	} else {
 		std::string list;
 		for (const auto& k : kept)
 			list += (list.empty() ? "" : ", ") + k;
-		Report("The downloader's files are removed. Kept (yours to delete): " + list +
-		       ". Delete D2R-XL-2012-Downloader.exe itself to finish.");
+		Report("The launcher's files are removed. Kept (yours to delete): " + list +
+		       ". Delete " + Utf8(ExeFileName()) + " itself to finish.");
 	}
 	return true;
 }
@@ -1653,7 +1659,7 @@ bool Launcher::Play(std::string& error) {
 		Log(error);
 		return false;
 	}
-	// The downloader runs asInvoker, so D2RLoader gets the player's normal rights; nothing is inherited and nothing waits
+	// The launcher runs asInvoker, so D2RLoader gets the player's normal rights; nothing is inherited and nothing waits
 	// for it beyond the first seconds.
 	STARTUPINFOW si{sizeof(si)};
 	PROCESS_INFORMATION pi{};

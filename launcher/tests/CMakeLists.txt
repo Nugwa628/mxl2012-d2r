@@ -1,4 +1,4 @@
-# Unit tests of the downloader's portable core (no Windows headers). Included by ../CMakeLists.txt and buildable on its
+# Unit tests of the launcher's portable core (no Windows headers). Included by ../CMakeLists.txt and buildable on its
 # own, as CI does on Linux: cmake -S launcher/tests -B build-launcher-tests && cmake --build build-launcher-tests
 cmake_minimum_required(VERSION 3.20)
 project(mxl_launcher_tests LANGUAGES C CXX)

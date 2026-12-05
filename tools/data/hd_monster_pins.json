@@ -2,7 +2,8 @@
  "_about": "Hand picks for tools/hd_monsters.py map: tokens with no usable reference mapping (class new), tokens that have no art anywhere (noart), 12 reused-class tokens whose scored pick was plainly the wrong creature (pin overrides), and Ids of vanilla tokens D2R has no unit for (vanilla_ids). Donors are D2R HD units; scale and colour are worked out by the donor scoring for the pinned donor. Picks were made from the donor ranking (tools/hd_monsters.py suggest) and a look at the classic art (NU frame of the token's torso part). Our own work; no Median art in it.",
  "tokens": {
   "n#": {"donor": "act5pow", "confidence": "medium", "reason": "Sacrificial lamb: peasant in an orange tunic; the Act 5 prisoner of war is the same kind of human (reference pick kept)."},
-  "@1": {"donor": "wraith1", "confidence": "medium", "reason": "Vengeance / L4D Witch: pale long-haired ghostly woman; Wraith (the reference modal donor was colbarbwhirl, a barbarian)."},
+  "8$": {"ship_unit": "mxl_m3d_familiar", "reason": "Familiar and hostile panthers share the custom skinned torso for token 8$."},
+  "@1": {"ship_unit": "mxl_m3d_witch", "donor": "wraith1", "confidence": "medium", "reason": "Vengeance / L4D Witch: pale long-haired ghostly woman; Wraith (the reference modal donor was colbarbwhirl, a barbarian)."},
   "2(": {"donor": "thornhulk1", "confidence": "low", "reason": "Fungus man: biped with a big blue mushroom cap (small); the plant-like Thornhulk is the nearest vegetable biped (the reference pick was boneprison3, a prop)."},
   "(x": {"donor": "frogdemon1", "confidence": "medium", "reason": "Slimer: green frog-like humanoid; Frog Demon (2 of the 7 reference rows)."},
   "(s": {"donor": "blunderbore1", "confidence": "medium", "reason": "Giant: huge muscular human giant; Blunderbore is D2R's giant (reference: hellbovine, a minotaur)."},

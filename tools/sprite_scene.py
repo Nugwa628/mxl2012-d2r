@@ -82,9 +82,22 @@ CLASS_OF = {**{o: WALL for o in range(1, 12)}, 12: PROP, 14: TREE, 15: ROOF,   #
 SPECIAL = frozenset((10, 11))      # the .dt1's special wall tiles (doorways, level exits): drawn only on the maps of DOOR_MAPS
 LOWER_ORIENTATIONS = frozenset(range(16, 20))   # lower walls: below the floor line, painted flat (lower_mesh); --classic only
 DRAWN = frozenset(CLASS_OF) - SPECIAL - LOWER_ORIENTATIONS   # the orientations drawn by default
-# maps whose special tiles are drawn as walls, as classic draws them: Island of the Sunless Sea's cave exit (two orientation 11
-# tiles between its torches) is otherwise D2R's flat dark plane
-DOOR_MAPS = {"rockisdead"}
+# maps whose special tiles are drawn as walls, as classic draws them (each seen in a classic game frame): left out, D2R shows a
+# flat dark plane or a black gap there
+DOOR_MAPS = {
+    "rockisdead",    # Island of the Sunless Sea: the cave exit between the arrival's torches, 11/0/0-1 at cells 19-20,2
+    "inarius",       # Cathedral of Vanity: the arched door right of the chapel gable, 11/1/0-1 at cells 5-6,4
+    "desertpeak",    # Tran Athulua: the tomb stairs arch between the pillars, 11/0/4 at cell 26,26
+}
+# Classic also draws the doorway of downtown (10/1/0-1 at 6,11-12), cypherpunk (11/0/4 at 68,40), glados (11/1/0 at 46,42),
+# moskvich (10/0/0 at 0,9), dungrm6a (11/1/0-1 at 34-35,32) and temple5/6 (11/1/0 at 11,2), but with them listed the game
+# showed nothing new at those cells (lane walls-doorways; each lies at or next to where the player arrives). Listed
+# only once a game frame shows the piece (docs/maps-hd.md).
+LATE_DOORS = {"inarius", "desertpeak"}   # doorways that came after the map's atlases (and repaints): drawn from EXTRA atlases,
+                                         # so the atlases the --albedo art was made for keep their layout
+NC_RIGHT, NC_LEFT = 3, 4           # a north corner's right and left parts: the game draws 4 with every 3 (MapHandle.walls)
+EXTRA = "-extra"                   # the atlas group of tiles drawn later than the art: the left parts a map draws only with a
+                                   # corner, LATE_DOORS' doorways; the other groups keep their layout, so --albedo art fits
 VIEW_XZ_PER_Y = math.sqrt(1.5)     # the game camera's view line (cos 30 sin 45, sin 30, cos 30 cos 45) per unit of height
 SKIRT_LIFT = 0.06                  # world units a wall picture's part under its floor line lies over the floor art (skirt_mesh)
 LOWER_LIFT = 0.02                  # world units a lower wall's paint lies over the black ground, under the floor art (FLOOR_LIFT)
@@ -125,27 +138,39 @@ KEY_LIGHT = "global_key_light"
 #            its height over the ground, point_attenuation its fall-off
 #   lut      the grading LUT (D2R's neutral one: the biomes' own tint the picture)
 AMBIENT_GAMMA = 2.2
-LIGHT_RULE = {"key": 250.0, "ibl": 0.0, "player": 3500.0, "reach": 4.5, "attenuation": 5.5, "point": 2500.0, "point_reach": 2.0,
+LIGHT_RULE = {"spec": 0.0, "key": 250.0, "ibl": 0.0, "player": 3500.0, "reach": 4.5, "attenuation": 5.5, "point": 2500.0, "point_reach": 2.0,
               "point_height": 6.0, "point_attenuation": 2.0, "lut": "data/hd/env/lut/default.dds"}
 # hand-tuned what the rule leaves: {map key: {light file values that replace the rule's}}; "gain" multiplies the rule's key
 # light power, "pgain" the player's light power. Both are measured: a brightness ratio HD / classic r (in display values) of
 # the map's frames, far from the player for the key light and at the player for the player's light, gives a gain r ** -1.6
 # (display to linear is 2.2; damped, as each light also reaches the other's zone), applied on the previous gain, rounded.
 # "key" replaces the level's colour where the full colour tints far more than classic does (Vizjun, Tran Athulua): the
-# colour of classic's frames there, gain scaled by the luminance change. "spec" is the key light's specular share (D2R's 1.0
-# when absent): the black ground still reflects a strong key light, so a map whose key is strong and saturated (Hole Level 2,
-# The Proving Grounds) shows a coloured sheet over the empty area off its floor where classic is black; at 0 that area is
-# black and the art keeps the key's plain (diffuse) light, as classic has no specular light at all.
-CLASSIC_LIGHT = {"macumba": {"gain": 0.06, "pgain": 0.44}, "moskvich": {"gain": 0.7, "pgain": 0.79},
-                 "cypherpunk": {"pgain": 0.94, "reach": 2.5}, "desertpeak": {"gain": 3.2, "pgain": 0.49, "key": (1.0, 0.9, 0.35)},
-                 "glados": {"gain": 1.3, "pgain": 0.35, "key": (0.85, 1.0, 1.0)}, "epicwhiners": {"pgain": 1.2, "reach": 5.5},
-                 "downtown": {"gain": 4.0, "pgain": 0.8}, "charismatic": {"gain": 0.38, "pgain": 0.61}, "borgir": {"gain": 1.4, "pgain": 0.88},
-                 "excelsior3": {"gain": 0.13, "pgain": 0.5}, "inarius": {"gain": 0.3, "pgain": 0.4}, "rockisdead": {"gain": 0.39},
+# colour of classic's frames there, gain scaled by the luminance change. The specular share defaults to zero: a dielectric key highlight on the
+# matte black terrain would otherwise illuminate gaps in the classic artwork.
+# Gains re-measured in game after specular 0 and the floor tone match (lane haze-all, 2026-12-01: legacy vs HD frames of the
+# same spots, hostiles cleared): each map's midtones (geometric mean of the HD / legacy ratio on lit and on dim art away from
+# the player) fitted to 1.15, slightly brighter than classic, from two gains per map. Tran Athulua keeps its approved 3.6;
+# Ureh, Dimensional Sanctum: their frames barely follow the key (lamps and the player's light), gain kept; Toraja capped.
+CLASSIC_LIGHT = {"macumba": {"gain": 0.18, "pgain": 0.44}, "moskvich": {"gain": 1.0, "pgain": 0.79},
+                 "cypherpunk": {"gain": 2.15, "pgain": 0.94, "reach": 2.5}, "desertpeak": {"gain": 3.6, "pgain": 0.49, "key": (1.0, 0.9, 0.35)},
+                 "glados": {"gain": 1.21, "pgain": 0.35, "key": (0.85, 1.0, 1.0)}, "epicwhiners": {"pgain": 1.2, "reach": 5.5},
+                 "downtown": {"gain": 4.0, "pgain": 0.8}, "charismatic": {"gain": 0.49, "pgain": 0.61}, "borgir": {"gain": 1.0, "pgain": 0.88},
+                 "excelsior3": {"gain": 0.31, "pgain": 0.5}, "inarius": {"gain": 0.44, "pgain": 0.4}, "rockisdead": {"gain": 0.46},
                  "belial": {"gain": 0.52, "pgain": 1.2},
                  "caveroom4": {"gain": 0.264, "pgain": 0.77, "key": (1.0, 0.03, 0.0), "spec": 0.0},
                  "dungrm6a": {"gain": 0.54, "pgain": 0.21, "key": (1.0, 0.55, 0.85), "spec": 0.0},
-                 "temple5": {"gain": 0.245, "pgain": 0.41, "key": (1.0, 0.43, 0.10)},
-                 "temple6": {"gain": 0.245, "pgain": 0.41, "key": (1.0, 0.43, 0.10)}}
+                 "temple5": {"gain": 0.25, "pgain": 0.41, "key": (1.0, 0.43, 0.10)},
+                 "temple6": {"gain": 0.25, "pgain": 0.41, "key": (1.0, 0.43, 0.10)}}
+# maps whose imported floor art is shifted, variant by variant, to the broad colour of its classic DT1 tile (maps_upscale.
+# match_paving_tone): {map stem: main indices of the floor tiles matched, None for every complete floor tile}. Every
+# classic map: the 4x ESRGAN floors came out a mean 1-7 display values darker than classic, variant by variant (up to 17),
+# which the key light cannot even out; Duncraig's repaint a mean 6 darker and cooler. Native 1x art is skipped.
+TONE_MATCH = {stem: None for stem in ("epicwhiners", "inarius", "downtown", "cypherpunk", "desertpeak", "belial", "excelsior3",
+                                      "glados", "moskvich", "rockisdead", "macumba", "borgir", "charismatic", "caveroom4",
+                                      "dungrm6a", "temple5", "temple6")}
+# maps whose own wall atlases (OWN_GROUP, '<group>-<map>') get their darkest values lifted to classic's, sprite by sprite
+# (maps_upscale.lift_shadows): Duncraig's repainted mortar and ironwork, 2 to 4 display values under classic's.
+SHADOW_LIFT = {"epicwhiners"}
 DEFAULT_LIGHT = {"key": (1.0, 1.0, 1.0), "power": 8.0}    # a map with no level row (a .ds1 file on disk): a plain key light
 # maps whose wall tiles go into atlas groups of their own ('<group>-<suffix>'), so that adding them to sprite_classic.json leaves
 # the atlases and models of the maps already on it byte for byte as they were (Hole Level 2 shares the cave tiles of Duncraig,
@@ -240,6 +265,12 @@ def pick(variants: list, x: int, y: int, layer: int) -> Variant:
     return live[-1]
 
 
+def hidden(c: int) -> bool:
+    """Whether the game draws nothing for a wall layer cell dword: its prop1 byte is 0 or its hidden bit (31) is set (ds1edit
+    and OpenDiablo2's rule, as hdkit/view/mapview/classic.py)."""
+    return (c & 0xFF) == 0 or bool((c >> 31) & 1)
+
+
 def cut_black(pixels: list, palette, area: int = BLACK_AREA, dark: int = BLACK) -> list:
     """The pixels without the tile's black fill: connected patches (4 neighbours) of at least `area` near-black pixels."""
     black = {(x, y) for x, y, c in pixels if c and max(int(v) for v in palette[c][:3]) < dark}
@@ -302,6 +333,7 @@ class MapHandle:
         self.stem = self.key.rsplit("/", 1)[-1]
         self.ds, self.act, self.biome, self.level = ds, act, biome, level
         self.variants, self.source, self.by_file = {}, {}, {}
+        self.extra_keys = set()     # tiles of the EXTRA groups (left parts drawn only with a corner, LATE_DOORS): set by walls()
         for path, data in files:
             path = path.replace("\\", "/").lower()
             self.by_file[path] = file_tiles(data)
@@ -353,19 +385,29 @@ class MapHandle:
         own = OWN_GROUP.get(self.stem)
         return group_of(dt1_path, self.act) + ("-" + own if own else "")
 
+    def tile_group(self, key) -> str:
+        """The atlas group of a tile: its file's group, + EXTRA for a tile of extra_keys."""
+        return self.group(self.source[key]) + (EXTRA if key in self.extra_keys else "")
+
     def walls(self, orientations=DRAWN) -> list:
-        """[(x, y, layer, Variant)] of the upright tiles: every wall layer cell of the orientations that has a tile."""
+        """[(x, y, layer, Variant)] of the upright tiles: every wall layer cell of the orientations that has a tile. As the game
+        draws them (hdkit/view/mapview/classic.py): a north corner's right part (orientation 3) also draws its left part (4)
+        of the same style and sequence, which the .ds1 never stores; a cell the game hides (prop1 byte 0 or bit 31) draws
+        nothing."""
         import ds1_remap
-        out = []
+        out, stored, added = [], set(), set()
         for n, (lay, ori) in enumerate(self.ds.wall_layers()):
             for i, (c, o) in enumerate(zip(lay, ori)):
                 o &= 0xFF
-                if not c or o not in orientations:
+                if not c or o not in orientations or hidden(c):
                     continue
-                key = (o,) + tuple(ds1_remap.cell_key(c))
-                if key in self.variants:
-                    x, y = i % self.ds.width, i // self.ds.width
-                    out.append((x, y, n, pick(self.variants[key], x, y, n)))
+                x, y = i % self.ds.width, i // self.ds.width
+                for oo in ((o, NC_LEFT) if o == NC_RIGHT and NC_LEFT in orientations else (o,)):
+                    key = (oo,) + tuple(ds1_remap.cell_key(c))
+                    (added if oo != o or (o in SPECIAL and self.stem in LATE_DOORS) else stored).add(key)
+                    if key in self.variants:
+                        out.append((x, y, n, pick(self.variants[key], x, y, n)))
+        self.extra_keys = added - stored
         return out
 
     def floors(self, which: str = "blocked") -> list:
@@ -570,14 +612,22 @@ def texture_pixels(rgba: np.ndarray, name: str, opts) -> tuple:
     """(pixels to write, scale) of an atlas: the --albedo picture of the same layout (any whole multiple of the atlas's size,
     1x, 2x, 4x ...; its alpha is kept), else the atlas upscaled by --scale. --export writes the atlas first."""
     from PIL import Image
-    if opts.export:
-        Path(opts.export).mkdir(parents=True, exist_ok=True)
-        Image.fromarray(rgba, "RGBA").save(Path(opts.export) / (name + "_atlas.png"))
     art = albedo_file(opts.albedo, name)
+    if opts.export:
+        dest = Path(opts.export) / (name + "_atlas.png")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if art is None or dest.resolve() != art.resolve():
+            Image.fromarray(rgba, "RGBA").save(dest)
     if art is None:
         return ws.upscale(rgba, opts.scale, opts.method), opts.scale
-    img = Image.open(art).convert("RGBA")
-    h, w = rgba.shape[:2]
+    return read_albedo(art, rgba.shape)
+
+
+def read_albedo(art, atlas_shape):
+    from PIL import Image
+    with Image.open(art) as image:
+        img = image.convert("RGBA")
+    h, w = atlas_shape[:2]
     if img.width % w or img.height % h or img.width // w != img.height // h:
         raise SystemExit("sprite_scene: %s is %d x %d, not a whole multiple of the atlas's %d x %d" % (art, img.width, img.height, w, h))
     return np.array(img), img.width // w
@@ -644,10 +694,11 @@ def existing_tiles(out: Path, group: str) -> set:
 def write_groups(out: Path, handles, needed: dict, models: Models, opts) -> dict:
     """The atlas and the models of every tile group. needed: {group: {(key, variant)}} of this run; a group's earlier tiles
     under `out` are kept in its atlas. -> {group: {"atlas": bytes, "tiles": n, "size": (w, h), "scale": n}}."""
-    stats = {}
+    stats, done = {}, {}
     tex_base = {"nrm": ws.FLAT_NRM, "orm": ws.FLAT_ORM}
-    for group in sorted(needed):
-        h, variants = next((h, t) for h in handles for p, t in h.by_file.items() if h.group(p) == group)
+    for group in sorted(needed):                                    # a group before its EXTRA group
+        base = group[:-len(EXTRA)] if group.endswith(EXTRA) else group
+        h, variants = next((h, t) for h in handles for p, t in h.by_file.items() if h.group(p) == base)
         tiles = {}
         for key, n in needed[group] | existing_tiles(out, group):
             vs = variants.get(key)
@@ -665,6 +716,12 @@ def write_groups(out: Path, handles, needed: dict, models: Models, opts) -> dict
                 {"atlas": group, "size": [rgba.shape[1], rgba.shape[0]], "maps": sorted(x.name for x in handles),
                  "tiles": {k: {"atlas_xy": places[k], "sprite_rect": rects[k]} for k in sorted(places)}}, indent=0), encoding="utf-8")
         px, scale = texture_pixels(rgba, group, opts)
+        if base != group and base in done and albedo_file(opts.albedo, base) and not albedo_file(opts.albedo, group):
+            px, scale = extra_art(rgba, places, rects, done[base]), done[base][4]
+        done[group] = (rgba, places, rects, px, scale)
+        if any(group.endswith("-" + stem) for stem in SHADOW_LIFT) and albedo_file(opts.albedo, group):
+            import maps_upscale
+            maps_upscale.lift_shadows(px, rgba, places, rects, scale)
         alb = ATLAS % group
         dest = Path(out) / alb[len("data/"):]
         write_texture(dest, px, scale)
@@ -679,6 +736,48 @@ def write_groups(out: Path, handles, needed: dict, models: Models, opts) -> dict
                 models.write(MODEL % ((group, name.split("_")[0]) + key), verts, tris, dict(tex_base, alb=alb))
         stats[group] = {"atlas": dest.stat().st_size, "tiles": len(tiles), "size": [px.shape[1], px.shape[0]], "scale": scale}
     return stats
+
+
+def tone_stats(rgba: np.ndarray):
+    """(mean, spread) per colour channel of the opaque pixels (alpha over half), or None when there are fewer than 16."""
+    m = rgba[..., 3] > 127
+    if m.sum() < 16:
+        return None
+    rgb = rgba[..., :3][m].astype(np.float64)
+    return rgb.mean(0), np.maximum(rgb.std(0), 1.0)
+
+
+def extra_art(rgba: np.ndarray, places: dict, rects: dict, base) -> np.ndarray:
+    """An EXTRA atlas for a map whose base group has --albedo art (a repaint) but no art of its own: each tile moved per
+    channel from its classic colours to the art's, by the mean and spread (ratio clamped to walls_sprite.SPREAD_RANGE) of
+    its corner's right part (3) in the base atlas, classic against art (else of the whole base atlas: a doorway, a left part
+    whose right part is in another file), then upscaled to the art's scale.
+    base: (classic rgba, places, rects, art pixels, scale) of the base group."""
+    b_rgba, b_places, b_rects, b_px, k = base
+    from PIL import Image
+    small = np.asarray(Image.fromarray(np.ascontiguousarray(b_px)).resize((b_rgba.shape[1], b_rgba.shape[0]), Image.BOX))
+    out = rgba.copy()
+    for name, (ax, ay) in places.items():
+        key, n = parse_name(name)
+        x0, y0, x1, y1 = rects[name]
+        w, h = x1 - x0, y1 - y0
+        right = [tile_name((NC_RIGHT,) + key[1:], m) for m in (n, 0)] if key[0] == NC_LEFT else []
+        right = next((r for r in right if r in b_places), None)
+        if right:
+            (bx, by), br = b_places[right], b_rects[right]
+            cut = (slice(by, by + br[3] - br[1]), slice(bx, bx + br[2] - br[0]))
+        else:
+            cut = (slice(None), slice(None))
+        src, dst = tone_stats(b_rgba[cut]), tone_stats(small[cut])
+        if src is None or dst is None:
+            src, dst = tone_stats(b_rgba), tone_stats(small)
+        if src is None or dst is None:
+            continue
+        ratio = np.clip(dst[1] / src[1], *ws.SPREAD_RANGE)
+        tile = out[ay:ay + h, ax:ax + w]
+        rgb = (tile[..., :3].astype(np.float64) - src[0]) * ratio + dst[0]
+        tile[..., :3] = np.clip(np.rint(rgb), 0, 255).astype(np.uint8)
+    return ws.upscale(out, k, "lanczos")
 
 
 def fill_pinholes(rgba: np.ndarray, rounds: int = 2) -> np.ndarray:
@@ -709,20 +808,56 @@ def solid_edges(rgba: np.ndarray, steps: int = 2) -> np.ndarray:
     return out
 
 
+def floor_texture(rgba, places, rects, last, palette, stem, opts):
+    """Use a repainted variant atlas when present. Remap older single-picture-per-key
+    atlases by their original packing and last placement, even for equal-sized layouts."""
+    name = stem + "_floor_variants"
+    legacy = stem + "_floor"
+    legacy_art = albedo_file(opts.albedo, legacy)
+    if albedo_file(opts.albedo, name) or not legacy_art:
+        return texture_pixels(rgba, name, opts)
+    if opts.export:
+        from PIL import Image
+        Image.fromarray(rgba).save(Path(opts.export) / (name + "_atlas.png"))
+    if len(last) == len(places):
+        # One selected variant per key preserves shelf order, rectangles and padding.
+        return read_albedo(legacy_art, rgba.shape)
+    old, origins, _ = make_atlas({k: v.pixels for k, v in last.items()}, palette)
+    art, scale = read_albedo(legacy_art, old.shape)
+    pixels = ws.upscale(rgba, scale, "nearest").copy()
+    for key, v in last.items():
+        slot = (*key, v.n)
+        ax, ay = places[slot]
+        ox, oy = origins[key]
+        x0, y0, x1, y1 = rects[slot]
+        pad = ws.PAD
+        w, h = x1 - x0 + pad, y1 - y0 + pad
+        pixels[(ay - pad) * scale:(ay + h) * scale, (ax - pad) * scale:(ax + w) * scale] = art[
+            (oy - pad) * scale:(oy + h) * scale, (ox - pad) * scale:(ox + w) * scale]
+    return pixels, scale
+
+
 def write_floor(out: Path, h: MapHandle, floors: list, models: Models, opts, ids) -> tuple:
     """A map's floor art: one atlas of its floor tiles, one model per chunk. -> (entities, atlas bytes)."""
     if not floors:
         return [], 0
-    rgba, places, rects = make_atlas({v.key: v.pixels for _x, _y, _n, v in floors}, h.palette)
-    rgba = solid_edges(rgba, min(2, ws.PAD - 1))
-    name = h.stem + "_floor"
+    selected = {(*v.key, v.n): v for _, _, _, v in floors}
+    last = {v.key: v for _, _, _, v in floors}
+    source, places, rects = make_atlas({k: v.pixels for k, v in selected.items()}, h.palette)
+    rgba = solid_edges(source, min(2, ws.PAD - 1))
+    name = h.stem + "_floor_variants"
     if opts.export:     # the tile table too, as write_groups does (tools/maps_upscale.py works tile by tile)
         Path(opts.export).mkdir(parents=True, exist_ok=True)
         (Path(opts.export) / (name + "_atlas.json")).write_text(json.dumps(
             {"atlas": name, "size": [rgba.shape[1], rgba.shape[0]], "maps": [h.stem],
              "tiles": {str(k): {"atlas_xy": places[k], "sprite_rect": rects[k]} for k in sorted(places)}}, indent=0),
             encoding="utf-8")
-    px, scale = texture_pixels(rgba, name, opts)
+    px, scale = floor_texture(rgba, places, rects, last, h.palette, h.stem, opts)
+    import maps_upscale
+    if h.stem in TONE_MATCH:
+        maps_upscale.match_paving_tone(px, source, places, rects, scale, TONE_MATCH[h.stem])
+    guide = maps_upscale.clear_void_floors(px, source, places, rects, scale, ws.PAD)
+    maps_upscale.pad_floor_edges(px, guide, places, rects, scale, ws.PAD, 1 << (ws.SET_MIPS - 1))
     alb = FLOOR_ATLAS % h.stem
     dest = Path(out) / alb[len("data/"):]
     write_texture(dest, px, scale)
@@ -730,7 +865,7 @@ def write_floor(out: Path, h: MapHandle, floors: list, models: Models, opts, ids
     uvs = {k: (places[k][0] / W, places[k][1] / H, (places[k][0] + r[2] - r[0]) / W, (places[k][1] + r[3] - r[1]) / H) for k, r in rects.items()}
     chunks = {}
     for x, y, n, v in floors:
-        chunks.setdefault((x // CHUNK, y // CHUNK), []).append((x % CHUNK, y % CHUNK, n, v.key))
+        chunks.setdefault((x // CHUNK, y // CHUNK), []).append((x % CHUNK, y % CHUNK, n, (*v.key, v.n)))
     ents = []
     for (cx, cy) in sorted(chunks):
         path = CHUNK_MODEL % (h.stem, cx, cy)
@@ -865,7 +1000,7 @@ def classic_light(ambient, rule=None) -> dict:
     lin = [(i / 255.0 * c / 255.0) ** AMBIENT_GAMMA for c in rgb]
     top = max(lin)
     key = tuple(round(c / top, 4) for c in lin) if top > 0 else (1.0, 1.0, 1.0)
-    return {"key": key, "power": round(rule["key"] * top, 4), "ibl": rule["ibl"], "player": rule["player"],
+    return {"spec": rule["spec"], "key": key, "power": round(rule["key"] * top, 4), "ibl": rule["ibl"], "player": rule["player"],
             "reach": rule["reach"], "attenuation": rule["attenuation"], "lut": rule["lut"], "fog": 0.0}
 
 
@@ -892,8 +1027,7 @@ def classic_vis(vis: dict, name: str, light: dict) -> dict:
             if e.get("name") == KEY_LIGHT and c.get("type") == "DirectionalLightDefinitionComponent":
                 c["color"] = dict(zip("xyz", light["key"]))
                 c["power"] = light["power"]
-                if light.get("spec") is not None:
-                    c["specularContribution"] = light["spec"]
+                c["specularContribution"] = light.get("spec", LIGHT_RULE["spec"])
     if light.get("lut"):
         other = out.setdefault("dependencies", {}).setdefault("other", [])
         other[:] = [d for d in other if not str(d.get("path", "")).startswith("data/hd/env/lut/")] + [{"path": light["lut"]}]
@@ -971,6 +1105,27 @@ def _own_or_d2r(rel: str, roots, read) -> dict:
     return json.loads(own.read_text("utf-8-sig") if own else read(rel).decode("utf-8-sig"))
 
 
+def refresh_classic_light(out, base, stem, key, ambient):
+    """Bring a prebuilt classic map's own vis up to date without reapplying its light gains."""
+    rel = (VIS % stem)[len("data/"):]
+    source = next((Path(root) / rel for root in (out, base) if root and (Path(root) / rel).is_file()), None)
+    if source is None:
+        return
+    vis = json.loads(source.read_text("utf-8-sig"))
+    spec = CLASSIC_LIGHT.get(key, {}).get("spec", LIGHT_RULE["spec"])
+    keys = [c for entity in vis.get("entities", ()) if entity.get("name") == KEY_LIGHT
+            for c in entity.get("components", ()) if c.get("type") == "DirectionalLightDefinitionComponent"]
+    values = {"specularContribution": spec}
+    if ambient is not None:
+        values["power"] = round(classic_light(ambient)["power"] * CLASSIC_LIGHT.get(key, {}).get("gain", 1.0), 4)
+    if any(c.get(field) != value for c in keys for field, value in values.items()):
+        for c in keys:
+            c.update(values)
+        target = Path(out) / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(vis, separators=(",", ":")), encoding="utf-8")
+
+
 def write_classic_biome(out: Path, base, scene: dict, read, key: str, ambient=None) -> tuple:
     """Write map `key`'s own biome for the all-classic scene into `out`: the scene's biome bare (bare_biome), its ground black
     (black_ground, the textures written too) and its light the map's (classic_vis of the biome's day file, written as
@@ -981,6 +1136,8 @@ def write_classic_biome(out: Path, base, scene: dict, read, key: str, ambient=No
     import map_tint
     stem = Path(str(scene.get("biomeFilename") or "")).stem
     if stem.startswith(CLASSIC_PREFIX):
+        if stem == CLASSIC_PREFIX + key:
+            refresh_classic_light(out, base, stem, key, ambient)
         return stem, None
     name = CLASSIC_PREFIX + key
     biome = black_ground(bare_biome(_own_or_d2r(BIOME % stem, (out, base), read), name))
@@ -1118,7 +1275,7 @@ def build(handles: list, out: Path, opts) -> dict:
         scene, source = base_scene(h, opts.base, out, opts.biome)
         plans[h.name] = (scene, build_map(h, scene, source, opts))
         for _x, _y, _n, v in plans[h.name][1]["walls"]:
-            needed.setdefault(h.group(h.source[v.key]), set()).add((v.key, v.n))
+            needed.setdefault(h.tile_group(v.key), set()).add((v.key, v.n))
     flat_files = ws.flat_textures(out)
     groups = write_groups(out, handles, needed, models, opts)
     stats = {}
@@ -1127,7 +1284,7 @@ def build(handles: list, out: Path, opts) -> dict:
         ids = count_ids(scene)
         new, per_cell, used = [], {}, {}
         for x, y, n, v in plan["walls"]:
-            group = h.group(h.source[v.key])
+            group = h.tile_group(v.key)
             path = MODEL % ((group, tile_name(v.key, v.n).split("_")[0]) + v.key)
             if path not in models.files:
                 continue                                  # a picture all under the floor line: nothing to draw

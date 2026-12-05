@@ -121,6 +121,490 @@
      "size": 16428
     }
    ]
+  },
+  {
+   "ids": [
+    "vengeances",
+    "l4dwitch",
+    "l4dwitch2"
+   ],
+   "unit": "mxl_m3d_witch",
+   "model": "data/hd/character/enemy/mxl/m3d/witch_silver_r02/torso.model",
+   "bounds": [
+    [
+     -3.1630868911743164,
+     -0.0007721126894466579,
+     -2.5132200717926025
+    ],
+    [
+     3.160848617553711,
+     10.579227447509766,
+     2.51876163482666
+    ]
+   ],
+   "lod": {
+    "model_type": 256,
+    "lods": [
+     {
+      "flipbook": 0,
+      "meshes": [
+       {
+        "bounds": [
+         [
+          -3.1630868911743164,
+          -0.0007721126894466579,
+          -2.5132200717926025
+         ],
+         [
+          3.160848617553711,
+          10.579227447509766,
+          2.51876163482666
+         ]
+        ],
+        "layer": 1,
+        "bones": 36,
+        "format": 4
+       }
+      ]
+     },
+     {
+      "flipbook": 0,
+      "meshes": [
+       {
+        "bounds": [
+         [
+          -3.1630868911743164,
+          -0.0007721126894466579,
+          -2.5132200717926025
+         ],
+         [
+          3.160848617553711,
+          10.579227447509766,
+          2.51876163482666
+         ]
+        ],
+        "layer": 1,
+        "bones": 36,
+        "format": 4
+       }
+      ]
+     },
+     {
+      "flipbook": 0,
+      "meshes": [
+       {
+        "bounds": [
+         [
+          -3.1630868911743164,
+          -0.0007721126894466579,
+          -2.5132200717926025
+         ],
+         [
+          3.160848617553711,
+          10.579227447509766,
+          2.51876163482666
+         ]
+        ],
+        "layer": 1,
+        "bones": 36,
+        "format": 4
+       }
+      ]
+     },
+     {
+      "flipbook": 0,
+      "meshes": [
+       {
+        "bounds": [
+         [
+          -3.1630868911743164,
+          -0.0007721126894466579,
+          -2.5132200717926025
+         ],
+         [
+          3.160848617553711,
+          10.579227447509766,
+          2.51876163482666
+         ]
+        ],
+        "layer": 1,
+        "bones": 36,
+        "format": 4
+       }
+      ]
+     },
+     {
+      "flipbook": 0,
+      "meshes": [
+       {
+        "bounds": [
+         [
+          -3.1630868911743164,
+          -0.0007721126894466579,
+          -2.5132200717926025
+         ],
+         [
+          3.160848617553711,
+          10.579227447509766,
+          2.51876163482666
+         ]
+        ],
+        "layer": 1,
+        "bones": 36,
+        "format": 4
+       }
+      ]
+     }
+    ]
+   },
+   "stage": "/d2work/runs/witch-model/witch-hd-bright/store-stage",
+   "files": [
+    {
+     "path": "hd/character/enemy/mxl/m3d/witch_silver_r02/animation/combined.animations",
+     "sha256": "68cc0e087edbab6d605722c19820c783e6ce480d9a11b057dedd7a29086e693e",
+     "size": 246536
+    },
+    {
+     "path": "hd/character/enemy/mxl/m3d/witch_silver_r02/skeleton/witch.skeleton",
+     "sha256": "0c1bba595b091e3fb94a9f8508c9d94e74686bf9888711c3756c1c8c944023d0",
+     "size": 20080
+    },
+    {
+     "path": "hd/character/enemy/mxl/m3d/witch_silver_r02/textures/witch_alb.texture",
+     "sha256": "9b3b2dfc894ada5c6730490a30371c1f391fbdd47db28abe6ba529be3e3b3ddd",
+     "size": 22368348
+    },
+    {
+     "path": "hd/character/enemy/mxl/m3d/witch_silver_r02/textures/witch_nrm.texture",
+     "sha256": "37c7ad73da5b734bc940544446975bfbcc045704a6c137258d8c92b72ed3a096",
+     "size": 4194348
+    },
+    {
+     "path": "hd/character/enemy/mxl/m3d/witch_silver_r02/textures/witch_orm.texture",
+     "sha256": "838a04fca4236f790926ec55f1ce8988dda629b5ea74d820afd2b23dd6601a48",
+     "size": 4194348
+    },
+    {
+     "path": "hd/character/enemy/mxl/m3d/witch_silver_r02/torso_lod0.model",
+     "sha256": "e496d3de9068c019fd4501150902f1debb404c02bc331e15685dffaae6e73de1",
+     "size": 1433104
+    },
+    {
+     "path": "hd/character/enemy/mxl/m3d/witch_silver_r02/torso_lod1.model",
+     "sha256": "1a19226681e38a890e1845f7f701d7579ad3e537c69f418a9d90f6b3a79726d5",
+     "size": 1433104
+    },
+    {
+     "path": "hd/character/enemy/mxl/m3d/witch_silver_r02/torso_lod2.model",
+     "sha256": "59dcdfed3d6e1a35f1545db5e1cac2c7af676e5e6d184689a5a000ecee277052",
+     "size": 1433104
+    },
+    {
+     "path": "hd/character/enemy/mxl/m3d/witch_silver_r02/torso_lod3.model",
+     "sha256": "4fd85225c64367339c990ae86b60e6f562e6100dcabe7db136e731e86f2d938b",
+     "size": 1433104
+    },
+    {
+     "path": "hd/character/enemy/mxl/m3d/witch_silver_r02/torso_lod4.model",
+     "sha256": "21eefb99f23327e8a72684ecb48ffa4a4610518b4b450a8147b71d747370ef29",
+     "size": 1433104
+    },
+    {
+     "path": "hd/character/enemy/mxl/m3d/witch_silver_r02/witch_state_machine.json",
+     "sha256": "13eb0d4f744b020fb159bb9871c4d169e13b117df1df838a9a40cb1f8026c277",
+     "size": 17896
+    },
+    {
+     "path": "hd/character/enemy/mxl_m3d_witch.json",
+     "sha256": "860c6ad5b5b42d9071f0a6661d7e4086a2bdedf8d619dff5913ef4a43f9e9e79",
+     "size": 2599
+    },
+    {
+     "path": "hd/missiles/mxl_fx_witchpouncenova.json",
+     "sha256": "427ce1abdbde6b6f0ac78ab211d7d7006e7c80ce597da8d0f39a5b8fb449ca01",
+     "size": 2038
+    },
+    {
+     "path": "hd/overlays/common/mxl_witch_slayercloud.json",
+     "sha256": "a6037d28cf32b7a4d4af60b8851a3cfb3ab32f5742c855ea2b5d43a3732c34ee",
+     "size": 1537
+    },
+    {
+     "path": "hd/overlays/common/witchaura_ping.json",
+     "sha256": "2ce8d3c11811810f8f32c40c0ee4790fb64def16aba4f2bed7fca085ac372829",
+     "size": 1502
+    },
+    {
+     "path": "hd/overlays/common/witchpouncewindup.json",
+     "sha256": "bb8b636d9db98be5d7f377aeccaab83c5c18bbfe314401bc18201116c2349d5e",
+     "size": 1439
+    },
+    {
+     "path": "hd/vfx/particles/mxl/flipbook/mxl_fx_witchpouncenova.particles",
+     "sha256": "ea0f2259ba28bc37969843be3751970ebedfe3933ec6d52ef7be24dd66a74d0b",
+     "size": 36619
+    },
+    {
+     "path": "hd/vfx/particles/mxl/flipbook/mxl_witch_slayercloud.particles",
+     "sha256": "55ca91a62e08222a0453cc45735074e28925b5d83cafe831c37f8f7388f9b9f7",
+     "size": 36649
+    },
+    {
+     "path": "hd/vfx/particles/mxl/flipbook/witchaura_ping.particles",
+     "sha256": "e591a9d4201f2cd9bbe53526ead61e159786ec4403b08b3c6a35e3f61b5e7333",
+     "size": 36635
+    },
+    {
+     "path": "hd/vfx/particles/mxl/flipbook/witchpouncewindup.particles",
+     "sha256": "b6f1fe8bf62e63ec3f7fd3288776366e215e954c0165927ef475a418979efdcd",
+     "size": 36609
+    },
+    {
+     "path": "hd/vfx/textures/gradient/mxl_fb_mxl_fx_witchpouncenova.texture",
+     "sha256": "fa4cd889d1aba0ab5be911aa3a41f554999c7f4798094d27a2b8025040ddb782",
+     "size": 16428
+    },
+    {
+     "path": "hd/vfx/textures/gradient/mxl_fb_mxl_witch_slayercloud.texture",
+     "sha256": "08d36c0499266758c72d3d4bdf52399fc3123c0bcbaacc6babe1d4a4545b5ed9",
+     "size": 16428
+    },
+    {
+     "path": "hd/vfx/textures/gradient/mxl_fb_witchaura_ping.texture",
+     "sha256": "d239b2ef049286bde531e80f515908d646aac96b633a1e8bbe14beac24cd7143",
+     "size": 16428
+    },
+    {
+     "path": "hd/vfx/textures/gradient/mxl_fb_witchpouncewindup.texture",
+     "sha256": "b6d06f529591088100efb45b4515fff545ccf8c0193e6f8d69a9a778132b407d",
+     "size": 16428
+    },
+    {
+     "path": "hd/vfx/textures/mxl/flipbook/mxl_fx_witchpouncenova.texture",
+     "sha256": "f914d81446e160e9540f9c6d515f21afe7fde28f6309925f2a83fecc877090da",
+     "size": 115244
+    },
+    {
+     "path": "hd/vfx/textures/mxl/flipbook/mxl_witch_slayercloud.texture",
+     "sha256": "435706815eea9c602438c30b655302975f04d47ea92ce0deb8cd3226831b1ac7",
+     "size": 3119084
+    },
+    {
+     "path": "hd/vfx/textures/mxl/flipbook/witchaura_ping.texture",
+     "sha256": "43245f85f948c8b37a595ff23dfd031ef2387d1b6a6f00522161a7973eb70135",
+     "size": 492076
+    },
+    {
+     "path": "hd/vfx/textures/mxl/flipbook/witchpouncewindup.texture",
+     "sha256": "d7be725cdc11e146001530bc32c9a94f6831a9b9f8c000f2468d9597130ace40",
+     "size": 430636
+    }
+   ]
+  },
+  {
+   "ids": [
+    "devilcat",
+    "blackpantherM",
+    "blackpantherM2",
+    "morph_blackpanther"
+   ],
+   "unit": "mxl_m3d_familiar",
+   "model": "data/hd/character/enemy/mxl/m3d/familiar/torso.model",
+   "bounds": [
+    [
+     -3.1542100766045205,
+     -0.03240282210001135,
+     -5.81776782199397
+    ],
+    [
+     4.992716698304511,
+     6.484847129550681,
+     6.2227517104585175
+    ]
+   ],
+   "lod": {
+    "lods": [
+     {
+      "meshes": [
+       {
+        "bounds": [
+         [
+          -3.150490964064416,
+          -0.01756734825833279,
+          -5.812880130322463
+         ],
+         [
+          4.991942810900381,
+          6.47920435583387,
+          6.222645090395989
+         ]
+        ],
+        "bones": 37,
+        "format": 4,
+        "layer": 1
+       }
+      ]
+     },
+     {
+      "meshes": [
+       {
+        "bounds": [
+         [
+          -3.150490964064416,
+          -0.01756734825833279,
+          -5.812880130322463
+         ],
+         [
+          4.991753707987911,
+          6.47920435583387,
+          6.222645090395989
+         ]
+        ],
+        "bones": 37,
+        "format": 4,
+        "layer": 1
+       }
+      ]
+     },
+     {
+      "meshes": [
+       {
+        "bounds": [
+         [
+          -3.1542100766045205,
+          -0.019494442709104894,
+          -5.814208461615787
+         ],
+         [
+          4.992716698304511,
+          6.479210278225358,
+          6.2227517104585175
+         ]
+        ],
+        "bones": 37,
+        "format": 4,
+        "layer": 1
+       }
+      ]
+     },
+     {
+      "meshes": [
+       {
+        "bounds": [
+         [
+          -3.129806392027775,
+          -0.03240282210001135,
+          -5.81773402948525
+         ],
+         [
+          4.992206565006224,
+          6.484847129550681,
+          6.222063766228495
+         ]
+        ],
+        "bones": 37,
+        "format": 4,
+        "layer": 1
+       }
+      ]
+     },
+     {
+      "meshes": [
+       {
+        "bounds": [
+         [
+          -3.129859862913563,
+          -0.03161316489920107,
+          -5.81776782199397
+         ],
+         [
+          4.992299176854566,
+          6.478213689481329,
+          6.219704628520539
+         ]
+        ],
+        "bones": 37,
+        "format": 4,
+        "layer": 1
+       }
+      ]
+     }
+    ],
+    "model_type": 256
+   },
+   "stage": "/d2work/mxl2012-runs/bugs/624/game-fix/stage",
+   "files": [
+    {
+     "path": "hd/character/enemy/mxl/m3d/familiar/animation/combined.animations",
+     "sha256": "e40781ed9d247180528ba7684521a44dbcbaebe9970c2e825097f3428f0d8b4a",
+     "size": 924548
+    },
+    {
+     "path": "hd/character/enemy/mxl/m3d/familiar/animation/combined.timelines",
+     "sha256": "bb7f9d3b993652811c492e86fde6ad6d21c48eb272f636c88d7a45a058df0adb",
+     "size": 10703
+    },
+    {
+     "path": "hd/character/enemy/mxl/m3d/familiar/familiar.skeleton",
+     "sha256": "d7f34c11080557b10bb54bd884162e932bb3c396aaa54a85dc8179efa44ae7a3",
+     "size": 214232
+    },
+    {
+     "path": "hd/character/enemy/mxl/m3d/familiar/familiar_alb.texture",
+     "sha256": "b28a354c931c082e015f9f5811f8cc37aeb9f232daf7f24455b77aab0af0a588",
+     "size": 5592564
+    },
+    {
+     "path": "hd/character/enemy/mxl/m3d/familiar/familiar_msk.texture",
+     "sha256": "e8070eab4a913c5065bebb57412be4c9835a9dbd2592d8dea4bb67e35c92558d",
+     "size": 87516
+    },
+    {
+     "path": "hd/character/enemy/mxl/m3d/familiar/familiar_nrm.texture",
+     "sha256": "f07d7ebe4d2abb9ca0d04e58e71b7d38e76e1dc6b6c37024cda3881165c33b58",
+     "size": 5592564
+    },
+    {
+     "path": "hd/character/enemy/mxl/m3d/familiar/familiar_orm.texture",
+     "sha256": "e557b46c929cd383e94836e8e861d218ca3f049e4cd9244968e273f26f4aad25",
+     "size": 1398252
+    },
+    {
+     "path": "hd/character/enemy/mxl/m3d/familiar/familiar_state_machine.json",
+     "sha256": "c36af956e15b0a32a3da3550ba67cbc398d8c6055e43e19f9391918f3a9d19ab",
+     "size": 25341
+    },
+    {
+     "path": "hd/character/enemy/mxl/m3d/familiar/torso_lod0.model",
+     "sha256": "c314fdd58f09edc2b4d38eca817044ccc064f740ec8a64262b761b284995f425",
+     "size": 1426040
+    },
+    {
+     "path": "hd/character/enemy/mxl/m3d/familiar/torso_lod1.model",
+     "sha256": "88f59d8d0029f4951e89c7e2401801c9a1dd0cd042c5ebea3d257386dd5ab24f",
+     "size": 916644
+    },
+    {
+     "path": "hd/character/enemy/mxl/m3d/familiar/torso_lod2.model",
+     "sha256": "0db1db5e1ac5303a90e884e2dd47471612ef6e70c5844a3dbac88f77d369fc6a",
+     "size": 653948
+    },
+    {
+     "path": "hd/character/enemy/mxl/m3d/familiar/torso_lod3.model",
+     "sha256": "82a888eaf3d03b5398a591b1cd6e2d973d748d6b1ba161c9ad3eec96f6e3573b",
+     "size": 495688
+    },
+    {
+     "path": "hd/character/enemy/mxl/m3d/familiar/torso_lod4.model",
+     "sha256": "0ed42e8c5e2cbfc5725a41e082ea55635ee9e4d2139d2e21dbde2bf8308352dc",
+     "size": 397988
+    },
+    {
+     "path": "hd/character/enemy/mxl_m3d_familiar.json",
+     "sha256": "35459c36a313fc2cbc416bba810455da36cc1f4bc017bf9253de925070498bfb",
+     "size": 2589
+    }
+   ]
   }
  ]
 }

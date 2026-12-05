@@ -3,6 +3,7 @@ the two tests that edit D2R's own particle files skip when the extraction is not
 Run: py -3 -I -m unittest discover -s tools/tests -p "test_effect_flipbook.py" """
 import sys
 import struct
+import math
 import unittest
 from pathlib import Path
 
@@ -55,6 +56,7 @@ class Colour(unittest.TestCase):
         grey = np.arange(256)
         back = np.dstack([grey[ef.levels(both, c)] for c in "rgb"])
         self.assertTrue(np.array_equal(back, both))
+
 
 
 class Picture(unittest.TestCase):
@@ -139,6 +141,96 @@ class GameFiles(unittest.TestCase):
             self.assertEqual(pf.prop_string(r.props["AlphaMask.Mask"]), ef.T_WHITE)
         with self.assertRaises(ValueError):
             ef.particles(tpl, tex, (4, 3), 11, "loop", 4.0, blend="multiply")
+        # coloured art alpha-blended (lane hdfx-followups, Great Hunt's bird): the level atlas through a ramp, as additive
+        ramp = "data/hd/vfx/textures/mxl/flipbook/ramp/x.texture"
+        pf = hp.ParticleFile(ef.particles(tpl, tex, (4, 3), 11, "loop", 4.0, blend="alpha", alpha_mask=mask, gradient=ramp))
+        for r in pf.renderers():
+            self.assertEqual(r.props["Transparent.Type"].value, struct.pack("<4i", 2, 2, 2, 2))
+            self.assertEqual(r.props["GradientRemap"].value, hp.ON)
+            self.assertEqual(pf.prop_string(r.props["GradientRemap.GradientMap"]), ramp)
+
+    def test_a_direction_of_the_art_is_picked(self):
+        """`direction` (lane hdfx-easy, Great Hunt's bird): the frames of that direction, direction 0 by default, and a
+        direction the art does not have is refused."""
+        def frame(v):
+            f = np.zeros((2, 2, 4), np.uint8)
+            f[..., :3], f[..., 3] = v, 255
+            return f
+        fake = {"dirs": [[frame(10)], [frame(20)], [frame(30)]], "box": (0, 0, 2, 2), "bytes": 1, "path": __file__}
+        was = ef.effect_sheet.load
+        ef.effect_sheet.load = lambda art, act=1: fake
+        try:
+            self.assertEqual(int(ef.additive_frames("missiles/x")["frames"][0].max()), 10)
+            self.assertEqual(int(ef.additive_frames("missiles/x", 1, 2)["frames"][0].max()), 30)
+            with self.assertRaises(ValueError):
+                ef.additive_frames("missiles/x", 1, 3)
+            # two directions (lane medusa-snake): their frames one after the other
+            two = ef.additive_frames("missiles/x", 1, [2, 0])["frames"]
+            self.assertEqual([int(f.max()) for f in two], [30, 10])
+            with self.assertRaises(ValueError):
+                ef.additive_frames("missiles/x", 1, [0, 3])
+        finally:
+            ef.effect_sheet.load = was
+
+    def test_two_directions_each_particle_plays_one(self):
+        """`variants` 2 (lane medusa-snake, Medusa's snakes): each particle plays the first or the second run of frames,
+        picked by the template's spin-sign coin, with whole frame numbers (no blend into the other run); one direction
+        keeps the fractional frame as before."""
+        tpl = d2r(ef.TEMPLATE)
+        if tpl is None:
+            self.skipTest("no D2R extraction")
+        from hdkit.fx import sim as S
+        tex = "data/hd/vfx/textures/mxl/flipbook/x.texture"
+
+        def frames(data):
+            out = []
+            for seed in range(16):
+                s = S.Sim(data, seed=seed)
+                s.step(0.37)
+                for batch in s.state().layers.values():
+                    for ri in batch.renderer_inputs.values():
+                        out += [float(v) for k, a in ri.items() if "TextureID" in k for v in a[:, 0]]
+            return out
+        one = frames(ef.particles(tpl, tex, (4, 4), 15, "loop", 1.0))
+        two = frames(ef.particles(tpl, tex, (6, 5), 30, "loop", 1.0, variants=2))
+        self.assertTrue(one and two)
+        self.assertTrue(all(0 <= f < 15 and f != int(f) for f in one))
+        self.assertEqual({f - 15 * (f >= 15) for f in two}, {int(one[0])})     # the same frame of either run
+        self.assertEqual({f >= 15 for f in two}, {True, False})                 # both runs are played
+        with self.assertRaises(ValueError):
+            ef.particles(tpl, tex, (4, 4), 15, "loop", 1.0, variants=2)        # 15 frames don't split in two
+
+    def test_heading_plays_the_travel_direction(self):
+        """`heading` (lane medusa-snake2, Medusa's snakes as classic): the evolve script reads the effect's travel
+        direction (local +z in the world) and plays the run of its screen sector, 0 = the screen's bottom, then
+        clockwise (facing yaw 45 - 45 k), with the boundaries half way (22.5 degrees) between two sectors."""
+        tpl = d2r(ef.TEMPLATE)
+        if tpl is None:
+            self.skipTest("no D2R extraction")
+        from hdkit.fx import sim as S
+        data = ef.particles(tpl, "data/hd/vfx/textures/mxl/flipbook/x.texture", (11, 11), 120, "loop", 1.0, heading=True)
+
+        def frame(yaw_deg):
+            c, s = math.cos(math.radians(yaw_deg)), math.sin(math.radians(yaw_deg))
+            m = np.eye(4, dtype=np.float32)
+            m[:3, :3] = [[c, 0, s], [0, 1, 0], [-s, 0, c]]
+            m[:3, 3] = [5, 0, 7]
+            sim = S.Sim(data, seed=3, ctx=S.SimContext(transform=m))
+            sim.step(0.37)
+            got = [float(v) for b in sim.state().layers.values() for ri in b.renderer_inputs.values()
+                   for k, a in ri.items() if "TextureID" in k for v in a[:, 0]]
+            self.assertEqual(len(got), 1)
+            return got[0]
+        base = frame(45.0)
+        self.assertEqual(base, int(base))                                       # whole frames
+        self.assertTrue(0 <= base < 15)
+        for k in range(8):
+            self.assertEqual(frame(45.0 - 45.0 * k), base + 15 * k)
+            self.assertEqual(frame(45.0 - 45.0 * k + 22.0), base + 15 * k)      # inside the sector, either side
+            self.assertEqual(frame(45.0 - 45.0 * k - 22.0), base + 15 * k)
+        self.assertEqual(ef.HEADING_DIRS, [4, 0, 5, 1, 6, 2, 7, 3])             # S, SW, W, NW, N, NE, E, SE
+        with self.assertRaises(ValueError):
+            ef.particles(tpl, "x", (4, 4), 15, "loop", 1.0, heading=True)       # 15 frames don't split in eight
 
 
 class Chain(unittest.TestCase):

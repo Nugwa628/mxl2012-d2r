@@ -1,10 +1,8 @@
 """The HD map: a map's preset (data/hd/env/preset/...json) drawn with hdkit's wgpu renderer in the game camera, on the
 classic frame's pixels (frame.py), so a cell range shows the same ground in both renders.
 
-Preset lookup (mod first for source mod): hd/env/preset/mxl2012/<map>.json (the build moves Median's own maps there,
-tools/ds1_paths.py), then hd/env/preset/<map>.json, over the roots: a working copy's data folder, the built mod data
-(MAPVIEW_MOD_DATA, default the newest release package under /d2work/runs/relpkg), then CASC (slot 5's game folder,
-read-only, cached; hdkit.view.casc).
+Preset lookup tries the configured mod namespace first for mod maps, then hd/env/preset/<map>.json. Roots are the
+working copy, built mod data (MAPVIEW_MOD_DATA or the site's newest release package), then read-only CASC.
 
 Layers: terrain (the baked terrain.model, one biome layer projected from above: preset.py), walls (entities and prefab
 placements with a WallTransparencyComponent), props (other model entities), prefabs (other prefab members), lights (the
@@ -26,6 +24,7 @@ from pathlib import Path
 import numpy as np
 
 from .. import camera, preset
+from . import config
 from .frame import Frame
 
 HD_LAYERS = ("terrain", "decals", "walls", "props", "prefabs", "lights", "fx", "units", "objects", "grid")
@@ -68,9 +67,11 @@ def mod_data() -> Path | None:
     env = os.environ.get("MAPVIEW_MOD_DATA")
     if env:
         return Path(env)
-    cands = sorted(Path("/d2work/runs/relpkg").glob("*/mxl2012/mxl2012.mpq/data"), key=lambda p: p.stat().st_mtime)
-    cands = [c for c in cands if (c / "hd" / "env" / "preset").is_dir()]
-    return cands[-1] if cands else None
+    site = config.site_settings()
+    if not site.get("relpkg") or not site.get("mod_data_glob"):
+        return None
+    cands = Path(site["relpkg"]).glob(site["mod_data_glob"])
+    return max((c for c in cands if (c / "hd/env/preset").is_dir()), key=lambda c: c.stat().st_mtime, default=None)
 
 
 def roots_for(source: str, work_data: Path | None = None, extra=None) -> list:
@@ -100,7 +101,9 @@ def fs_for(specs):
 def find_preset(fs, key: str, source: str, explicit: str | None = None) -> str | None:
     if explicit:
         return explicit
-    cands = (["hd/env/preset/mxl2012/%s.json" % key] if source == "mod" else []) + ["hd/env/preset/%s.json" % key]
+    mod_dir = config.site_settings().get("mod_preset_dir") if source == "mod" else None
+    cands = [f"hd/env/preset/{mod_dir}/{key}.json"] if mod_dir else []
+    cands.append(f"hd/env/preset/{key}.json")
     for c in cands:
         if fs.exists(c):
             return c
@@ -153,8 +156,8 @@ def select(sc, fr: Frame, layers: set, cull: bool = True):
 
 
 def preset_lights(fs, logical: str, gain: float = LIGHT_GAIN):
-    """Point lights of a preset, and its spot lights as points (half way along the spot's axis, radius its distance x
-    tan(angle / 2) + half the distance): [{name, pos, radius, color, atten}] in the renderer's form."""
+    """Point lights of a preset, and its spot lights as points (half way along the spot's axis, the transform's +Z as the
+    game's spot matrix has it, radius its distance x tan(angle / 2) + half the distance): [{name, pos, radius, color, atten}] in the renderer's form."""
     d = preset._read_json(fs, logical)
     out = []
     for ent in d.get("entities", []):
@@ -171,7 +174,7 @@ def preset_lights(fs, logical: str, gain: float = LIGHT_GAIN):
         if pl:
             rad = float(pl.get("radius", 10.0))
         else:
-            fwd = M[:3, :3] @ np.array([0.0, 0.0, -1.0])
+            fwd = M[:3, :3] @ np.array([0.0, 0.0, 1.0])     # the travel direction is +Z (view/shadow.spot_from_preset)
             fwd /= max(np.linalg.norm(fwd), 1e-9)
             dist = float(sl.get("distance", 20.0))
             pos = pos + fwd * dist * 0.5
@@ -211,7 +214,7 @@ def vis_rig(fs, biome_logical: str | None, prefer: str = "day"):
         data = fs.read(pick)
     except (OSError, FileNotFoundError):
         return None, pick
-    out = Path(os.environ.get("MAPVIEW_OUT", "/d2work/runs/mapview")) / "_vis"
+    out = config.output_root() / "_vis"
     out.mkdir(parents=True, exist_ok=True)
     f = out / pick.replace("/", "_")
     f.write_bytes(data)
@@ -283,7 +286,7 @@ def render(src, fr: Frame, layers=None, preset_path=None, roots=None, work_data=
     info = {"renderer": "hd", "map": src.key, "source": src.source, "roots": specs, "preset": logical,
             "layers": sorted(layers), "frame": fr.as_dict(), "mip_drop": scene_mod.MIP_DROP}
     if logical is None:
-        raise FileNotFoundError("no HD preset for %s (looked for hd/env/preset/[mxl2012/]%s.json in %s)"
+        raise FileNotFoundError("no HD preset for %s (looked for %s.json under hd/env/preset in %s)"
                                 % (src.key, src.key, specs))
     sc = preset.build_scene(fs, logical)
     pj = preset._read_json(fs, logical)

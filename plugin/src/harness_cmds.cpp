@@ -327,7 +327,8 @@ auto CmdHelp(Ctx*, const hcmd::Tokens&) noexcept -> bool {
 	Out("harness frames seen %ld last game %ld, frame hook %s", static_cast<long>(g_frames), static_cast<long>(g_lastGame),
 	    g_frameHooked ? "on" : "OFF (server verbs cannot run)");
 	Out("verbs: help | echo <text> | frames | state | units | stat player|merc|mon:<id> <stat> [layer] [set <v>] | level <id> [warp [kind]|npc] | spawn <class> [count [x y]] | kill <id>|nearest [class]");
-	Out("verbs: setskill <id> <level> | skill [left|right <id> [<item id>]] | cast <id> [x y|unit <id>|nearest [class]|self] | mcast <id> <mode> unit <id>|nearest [class] [at <id>]");
+	Out("verbs: setskill <id> <level> [force] | skill [left|right <id> [<item id>]] | cast <id> [x y|unit <id>|nearest [class]|self] [force] | mcast <id> <mode> unit <id>|nearest [class] [at <id>] [give <level>]");
+	Out("verbs: setstate player|mon:<id> <state> [0|1|<frames>] [frames]");
 	Out("verbs: missile <row> [dx dy [skill level [where]]] | missiles [reset] | missilescan | cltdo <skill> [level] [orig] | cltst <skill> [orig] (client) | slot <table> [index] (client)");
 	Out("verbs: waypoint n <number> [get|set|clear] | waypoint open | objects [class] | object <class> [dx dy] | operate <id> <fn> | objmode <id> <mode> | enter nearest|<id> | dump mon <class> [offset]");
 	Out("verbs: item <code> [normal|magic|rare|set|unique [row]] [q=n] [uniq=row] [set=row] [ilvl=n] [inv|cube|ground] [unid] [stat=value ..] | equip <code> ... <head|rhand|lhand|body|...> | unequip <bodyloc> | identify [all|<item id>] | items [all|code]");
@@ -1041,8 +1042,18 @@ auto CmdSkill(Ctx* c, const hcmd::Tokens& t) noexcept -> bool {
 
 // `setskill <id> <level>`: raises the skill with the game's own skill-point function (0x438670) with a refilled stat 5
 // pool each step, then restores stat 5. Lowering writes the base level. Any skill (Rock Shock 28 is a monster skill row).
-auto CmdSetSkill(Ctx* c, const hcmd::Tokens& t) noexcept -> bool {
+auto CmdSetSkillForce(Ctx* c, long long id, long long level) noexcept -> bool;
+
+auto CmdSetSkill(Ctx* c, const hcmd::Tokens& t0) noexcept -> bool {
 	long long id = 0, level = 0;
+	hcmd::Tokens t = t0;
+	const bool force = hcmd::TakeTrailingWord(&t, "force");
+	if (t.n < 3 || !hcmd::ParseInt(t.tok[1], &id) || !hcmd::ParseInt(t.tok[2], &level) || id < 0 || id > 0xffff || level < 0 || level > 200) {
+		return Fail(c, "usage: setskill <skill id> <level 0-200> [force]");
+	}
+	if (force) {
+		return CmdSetSkillForce(c, id, level);
+	}
 	if (t.n < 3 || !hcmd::ParseInt(t.tok[1], &id) || !hcmd::ParseInt(t.tok[2], &level) || id < 0 || id > 0xffff || level < 0 || level > 200) {
 		return Fail(c, "usage: setskill <skill id> <level 0-200>");
 	}
@@ -1066,12 +1077,91 @@ auto CmdSetSkill(Ctx* c, const hcmd::Tokens& t) noexcept -> bool {
 	return now == level ? true : Fail(c, "setskill: stopped at level %d (the game refused the next point)", now);
 }
 
+// `setskill <id> <level> force` (lane hdfx-r3-harness): the skill without the point purchase, for any class's or a monster's
+// skill row: D2R's add-skill 0x33a010 (makes the skill in the unit's list or adds a level; what 0x438670 calls after it has
+// charged the points, so no class, level or cost test), the base level written, the skill refresh 0x337890 and the skill
+// packet 0x21 to the client (0x47f330, as 0x438670 sends it). Lowering to 0 keeps the skill with base level 0.
+constexpr uint64_t RvaStatsChangedSrv = 0x438970; // (unit): stats changed, client update for players
+using UnitFn = void (*)(Unit*);
+constexpr uint64_t RvaAddSkillRaw = 0x33a010;   // (unit, skill id) -> Skill* (made, or one level more)
+constexpr uint64_t RvaSkillRefresh = 0x337890;  // (unit, skill id, 0)
+constexpr uint64_t RvaSendSkill = 0x47f330;     // (client, unit, skill id, level, 0): packet 0x21
+constexpr uint64_t RvaSkillTotal = 0x33d1e0;    // (unit, Skill*, 0, 0) -> level with bonuses
+using AddSkillRawFn = uint8_t* (*)(Unit*, int32_t);
+using SkillRefreshFn = void (*)(Unit*, int32_t, uint8_t);
+using SendSkillFn = void (*)(void*, Unit*, uint16_t, uint8_t, uint8_t);
+using SkillTotalFn = int32_t (*)(Unit*, void*, int32_t, int32_t);
+
+auto GiveSkill(Ctx* c, Unit* unit, long long id, long long level, bool* made) noexcept -> uint8_t* {
+	uint8_t* sk = Fn<SkillByIdFn>(RvaSkillById)(unit, static_cast<int32_t>(id), -1);
+	*made = sk == nullptr;
+	if (sk == nullptr) {
+		sk = Fn<AddSkillRawFn>(RvaAddSkillRaw)(unit, static_cast<int32_t>(id));
+	}
+	if (sk == nullptr) {
+		return nullptr;
+	}
+	*reinterpret_cast<int32_t*>(sk + 0x40) = static_cast<int32_t>(level);
+	Fn<SkillRefreshFn>(RvaSkillRefresh)(unit, static_cast<int32_t>(id), 0);
+	Fn<UnitFn>(RvaStatsChangedSrv)(unit);
+	if (TypeOf(unit) == 0) {
+		void* client = Fn<UnitClientFn>(RvaUnitClientOf)(unit);
+		const int32_t total = Fn<SkillTotalFn>(RvaSkillTotal)(unit, sk, 0, 0);
+		if (client != nullptr) {
+			Fn<SendSkillFn>(RvaSendSkill)(client, unit, static_cast<uint16_t>(id), static_cast<uint8_t>(total < 0 ? 0 : (total > 255 ? 255 : total)), 0);
+		}
+	}
+	(void)c;
+	return sk;
+}
+
+auto CmdSetSkillForce(Ctx* c, long long id, long long level) noexcept -> bool {
+	bool made = false;
+	uint8_t* sk = GiveSkill(c, c->player, id, level, &made);
+	if (sk == nullptr) {
+		return Fail(c, "setskill force: the game made no skill %lld (no skills.txt row?)", id);
+	}
+	Out("setskill %lld force: base level %d (wanted %lld), %s, total %d, mode %d", id, SkillBaseLevel(sk), level, made ? "added" : "had it",
+	    Fn<SkillTotalFn>(RvaSkillTotal)(c->player, sk, 0, 0), d2r::At<int32_t>(sk, 0x10));
+	return SkillBaseLevel(sk) == level ? true : Fail(c, "setskill force: base level %d", SkillBaseLevel(sk));
+}
+
 // `cast <skill id> [x y | unit <id> | nearest [class] | self] [item <id>]`: the skill used the way the cast packets do
 // (location 0x4fdb40, unit 0x4f8de0). Poll `state` / `missiles` for the result. With `item <id>` the skill is the worn item's
 // charged skill (owner = the item's id, selected as the skill menu does; lane bugsweep, bug #484: a charge used this way).
+// `cast ... force` (lane hdfx-r3-harness): when the usable test (0x33f360) refuses (a skill of another class, item type or
+// level requirements), the steps of the player action 0x42d2c0 after its test: the skill mode start 0x42bfb0, the used skill
+// 0x34f430 and the mode's start function (table 0x1d18fb0, 0x18-byte rows) at the target point. Dev harness only.
+constexpr uint64_t RvaStartMode = 0x42bfb0;     // (game, unit, mode, Skill*, 0) -> 0 started
+constexpr uint64_t RvaUsedSkill = 0x34f430;     // (unit, Skill*, stamp)
+constexpr uint64_t RvaGameStamp = 0x3e2b64c;    // (game) -> the stamp 0x42d2c0 passes to 0x34f430
+constexpr uint64_t RvaModeStart = 0x1d18fb0;    // player modes: +0 (game, unit, mode, x, y)
+using StartModeFn = int32_t (*)(Game*, Unit*, uint32_t, void*, uint32_t);
+using UsedSkillFn = void (*)(Unit*, void*, int32_t);
+using GameStampFn = int32_t (*)(Game*);
+using ModeStartFn = void (*)(Game*, Unit*, uint32_t, uint32_t, uint32_t);
+
+auto ForceCast(Ctx* c, uint8_t* sk, uint32_t x, uint32_t y) noexcept -> int32_t {
+	const auto mode = static_cast<uint32_t>(d2r::At<int32_t>(sk, 0x10));
+	if (mode == 0 || mode >= 0x20) {
+		return -1;
+	}
+	const int32_t rc = Fn<StartModeFn>(RvaStartMode)(c->game, c->player, mode, sk, 0);
+	if (rc != 0) {
+		return rc;
+	}
+	Fn<UsedSkillFn>(RvaUsedSkill)(c->player, sk, Fn<GameStampFn>(RvaGameStamp)(c->game));
+	const auto start = *reinterpret_cast<ModeStartFn const*>(g_base + RvaModeStart + static_cast<uint64_t>(mode) * 0x18);
+	if (start != nullptr) {
+		start(c->game, c->player, mode, x, y);
+	}
+	return 0;
+}
+
 auto CmdCast(Ctx* c, const hcmd::Tokens& in) noexcept -> bool {
 	long long id = 0, item = -1;
 	hcmd::Tokens t = in;
+	const bool force = hcmd::TakeTrailingWord(&t, "force");
 	if (t.n >= 4 && hcmd::LowerEq(t.tok[t.n - 2], "item")) {
 		if (!hcmd::ParseInt(t.tok[t.n - 1], &item) || item < 0 || item > 0xffffffffLL) {
 			return Fail(c, "usage: cast ... item <item id>");
@@ -1080,7 +1170,7 @@ auto CmdCast(Ctx* c, const hcmd::Tokens& in) noexcept -> bool {
 	}
 	hcmd::CastTarget tg;
 	if (t.n < 2 || !hcmd::ParseInt(t.tok[1], &id) || id < 0 || id > 0xffff || !hcmd::ParseCastTarget(t, 2, &tg)) {
-		return Fail(c, "usage: cast <skill id> [x y | unit <id> | nearest [class] | self] [item <id>]");
+		return Fail(c, "usage: cast <skill id> [x y | unit <id> | nearest [class] | self] [item <id>] [force]");
 	}
 	const uint32_t owner = item < 0 ? 0xffffffffU : static_cast<uint32_t>(item);
 	uint8_t* sk = Fn<SkillByIdFn>(RvaSkillById)(c->player, static_cast<int32_t>(id), static_cast<int32_t>(owner));
@@ -1089,7 +1179,7 @@ auto CmdCast(Ctx* c, const hcmd::Tokens& in) noexcept -> bool {
 		                : Fail(c, "cast: the player has no skill %lld owned by item %lld (worn?)", id, item);
 	}
 	if (SkillIdOf(Fn<ActiveSkillFn>(RvaLeftSkill)(c->player)) != id && SelectSkill(c, id, true, owner) != id &&
-	    SelectSkill(c, id, false, owner) != id && (tg.kind == hcmd::CastTarget::Unit || tg.kind == hcmd::CastTarget::Nearest)) {
+	    SelectSkill(c, id, false, owner) != id && !force && (tg.kind == hcmd::CastTarget::Unit || tg.kind == hcmd::CastTarget::Nearest)) {
 		return Fail(c, "cast: the game would not select skill %lld (a passive, or not usable as an active skill)", id);
 	}
 	const int manaBefore = Stat(c->player, StatMana) >> 8;
@@ -1097,6 +1187,24 @@ auto CmdCast(Ctx* c, const hcmd::Tokens& in) noexcept -> bool {
 	d2r::UnitXY(c->player, &px, &py);
 	Out("cast checks: usable=%d (0 ok) skill mode=%d unit mode=%d", Fn<SkillUsableFn>(RvaSkillUsable)(c->player, sk), d2r::At<int32_t>(sk, 0x10),
 	    ModeOf(c->player));
+	const int32_t usable = Fn<SkillUsableFn>(RvaSkillUsable)(c->player, sk);
+	if (force && usable != 0) {
+		int32_t fx = px, fy = py;
+		if (tg.kind == hcmd::CastTarget::Point) {
+			fx = static_cast<int32_t>(tg.x);
+			fy = static_cast<int32_t>(tg.y);
+		} else if (tg.kind == hcmd::CastTarget::Unit || tg.kind == hcmd::CastTarget::Nearest) {
+			Unit* target = tg.kind == hcmd::CastTarget::Unit ? FindMonsterById(c, static_cast<uint32_t>(tg.id)) : NearestMonster(c, tg.cls);
+			if (target == nullptr) {
+				return Fail(c, "cast: no such live monster");
+			}
+			d2r::UnitXY(target, &fx, &fy);
+		}
+		const int32_t rc = ForceCast(c, sk, static_cast<uint32_t>(fx), static_cast<uint32_t>(fy));
+		Out("cast skill %lld (level %d) force at %d,%d (usable said %d): code %d, mode now %d, mana %d -> %d", id, SkillBaseLevel(sk), fx, fy, usable, rc,
+		    ModeOf(c->player), manaBefore, Stat(c->player, StatMana) >> 8);
+		return rc == 0 ? true : Fail(c, "cast force: the skill mode did not start (code %d)", rc);
+	}
 	if (tg.kind == hcmd::CastTarget::Unit || tg.kind == hcmd::CastTarget::Nearest) {
 		Unit* target = tg.kind == hcmd::CastTarget::Unit ? FindMonsterById(c, static_cast<uint32_t>(tg.id)) : NearestMonster(c, tg.cls);
 		if (target == nullptr) {
@@ -1121,8 +1229,14 @@ auto CmdCast(Ctx* c, const hcmd::Tokens& in) noexcept -> bool {
 // Lane fixes3: for Median's Zakarum cleric's Rapture (Sk3mode S1) mode 8, the S1 row of monmode.txt, made the cast and
 // state 22; mode 10 left the unit in mode 10 (S3) without the state.
 auto CmdMonsterCast(Ctx* c, const hcmd::Tokens& t0) noexcept -> bool {
-	long long skill = 0, mode = 0, at = -1;
+	long long skill = 0, mode = 0, at = -1, give = 0;
 	hcmd::Tokens t = t0;
+	if (t.n >= 6 && hcmd::LowerEq(t.tok[t.n - 2], "give")) {
+		if (!hcmd::ParseInt(t.tok[t.n - 1], &give) || give < 1 || give > 200) {
+			return Fail(c, "usage: mcast ... give <level 1-200>");
+		}
+		t.n -= 2;
+	}
 	if (t.n >= 6 && std::strcmp(t.tok[t.n - 2], "at") == 0) {
 		if (!hcmd::ParseInt(t.tok[t.n - 1], &at) || at < 0) {
 			return Fail(c, "usage: mcast ... at <monster id>");
@@ -1132,7 +1246,7 @@ auto CmdMonsterCast(Ctx* c, const hcmd::Tokens& t0) noexcept -> bool {
 	hcmd::CastTarget tg;
 	if (t.n < 4 || !hcmd::ParseInt(t.tok[1], &skill) || !hcmd::ParseInt(t.tok[2], &mode) || skill < 0 || skill > 0xffff || mode < 0 || mode > 15 ||
 	    !hcmd::ParseCastTarget(t, 3, &tg) || (tg.kind != hcmd::CastTarget::Unit && tg.kind != hcmd::CastTarget::Nearest)) {
-		return Fail(c, "usage: mcast <skill id> <mode 0-15> unit <id> | nearest [class] [at <monster id>]");
+		return Fail(c, "usage: mcast <skill id> <mode 0-15> unit <id> | nearest [class] [at <monster id>] [give <level>]");
 	}
 	Unit* mon = tg.kind == hcmd::CastTarget::Unit ? FindMonsterById(c, static_cast<uint32_t>(tg.id)) : NearestMonster(c, tg.cls);
 	if (mon == nullptr) {
@@ -1141,6 +1255,14 @@ auto CmdMonsterCast(Ctx* c, const hcmd::Tokens& t0) noexcept -> bool {
 	Unit* target = at >= 0 ? FindMonsterById(c, static_cast<uint32_t>(at)) : c->player;
 	if (target == nullptr) {
 		return Fail(c, "mcast: no such live target monster");
+	}
+	// lane hdfx-r3-harness: a monster without the skill gets it first (0x33a010; `give` asks for a level, default 1)
+	bool made = false;
+	if (give > 0 || Fn<SkillByIdFn>(RvaSkillById)(mon, static_cast<int32_t>(skill), -1) == nullptr) {
+		if (GiveSkill(c, mon, skill, give > 0 ? give : 1, &made) == nullptr) {
+			return Fail(c, "mcast: the game made no skill %lld for the monster", skill);
+		}
+		Out("mcast: monster id=%u %s skill %lld at level %lld", IdOf(mon), made ? "given" : "set", skill, give > 0 ? give : 1);
 	}
 	const int modeBefore = ModeOf(mon);
 	const int64_t rc = Fn<MonsterUseSkillFn>(RvaMonsterUseSkill)(c->game, mon, static_cast<uint32_t>(mode), static_cast<int32_t>(skill), target, 0, 0, 0);
@@ -2522,6 +2644,96 @@ auto CmdClientStates(Ctx* c, const hcmd::Tokens& t) noexcept -> bool {
 	return true;
 }
 
+// --- `setstate <ref> <state> [0|1|frames] [frames]`: a state on the player or a monster (lane hdfx-r3-harness) ---------------
+// The way D2R's self buffs set one (skill bar 0x566640, missile states 0x45e610): a stat list of flags 2 for the state
+// (0x2f7300, owner = the unit), its state (0x2f72f0), the skills' remove callback 0x436240 (clears the bit when the list
+// ends), attached to the unit (0x2f2cb0), the state's update bit (0x3354c0) and the state bit (0x3355a0); with frames, the end
+// frame (0x2f7ab0) and the end event 0xc (0x48b720) at that frame. The client gets the state (and its overlays, colour shift)
+// by the game's own state update. Clearing ends the list at the next frame the same way (or clears a bare bit).
+constexpr uint64_t RvaSetStateBit = 0x3355a0;     // (unit, state, on): the state bit
+constexpr uint64_t RvaStateUpdate = 0x3354c0;     // (unit, state, on): the state's update bit (sent to the clients)
+constexpr uint64_t RvaAllocStatList = 0x2f7300;   // (flags, end frame, owner unit type, owner unit id) -> stat list
+constexpr uint64_t RvaListState = 0x2f72f0;       // (list, state): list +0x20
+constexpr uint64_t RvaListRemoveFn = 0x2f7a50;    // (list, callback): list +0x80
+constexpr uint64_t RvaListAttach = 0x2f2cb0;      // (unit, list, 1)
+constexpr uint64_t RvaListEnd = 0x2f7ab0;         // (list, end frame): list +0x24 as a float, flag 2 when above 0
+constexpr uint64_t RvaStateRemoveCb = 0x436240;   // the skills' state list remove callback
+constexpr uint64_t RvaAddEvent = 0x48b720;        // (game, unit, event 0xc, frame, 0, 0, 0): the state list's end event
+constexpr uint64_t RvaUnitIdOf = 0x34a330;        // (unit, file, line) -> unit id
+constexpr uint64_t RvaUnitTypeOf = 0x34b9d0;      // (unit) -> unit type
+using AllocStatListFn = uint8_t* (*)(uint32_t, int32_t, int32_t, uint32_t);
+using UnitStateFn = void (*)(Unit*, int32_t, int32_t);
+using ListIntFn = void (*)(uint8_t*, int32_t);
+using ListPtrFn = void (*)(uint8_t*, void*);
+using ListAttachFn = void (*)(Unit*, uint8_t*, int32_t);
+using AddEventFn = void (*)(Game*, Unit*, int32_t, int32_t, int32_t, int32_t, int32_t);
+using UnitIdFn = uint32_t (*)(Unit*, const char*, int32_t);
+using UnitTypeFn = int32_t (*)(Unit*);
+
+void EndStateList(Ctx* c, Unit* unit, uint8_t* list, int32_t frame) noexcept {
+	Fn<ListIntFn>(RvaListEnd)(list, frame);
+	Fn<AddEventFn>(RvaAddEvent)(c->game, unit, 0xc, frame, 0, 0, 0);
+}
+
+auto CmdSetState(Ctx* c, const hcmd::Tokens& t) noexcept -> bool {
+	hcmd::SetStateSpec sp;
+	if (!hcmd::ParseSetState(t, &sp)) {
+		return Fail(c, "usage: setstate player|mon:<id> <state> [0|1|off|on|<frames>] [frames]");
+	}
+	Unit* unit = sp.ref.kind == hcmd::UnitRef::Player ? c->player : FindMonsterById(c, static_cast<uint32_t>(sp.ref.id));
+	if (unit == nullptr) {
+		return Fail(c, "setstate: unit not found");
+	}
+	const auto* tables = Fn<const uint8_t* (*)(uint32_t)>(RvaDataTables)(d2r::api.unitDataFlag(unit));
+	const long long rows = tables != nullptr ? static_cast<long long>(d2r::At<int64_t>(tables, 0x298)) : 0;
+	if (sp.state >= rows) {
+		return Fail(c, "setstate: state %lld is not below the %lld states.txt rows", sp.state, rows);
+	}
+	const auto state = static_cast<int32_t>(sp.state);
+	const auto hasState = Fn<UnitHasStateFn>(RvaUnitHasState);
+	const bool before = hasState(unit, state) != 0;
+	const int32_t now = d2r::At<int32_t>(c->game, GameFrame);
+	uint8_t* list = Fn<uint8_t* (*)(Unit*, int32_t)>(RvaStateList)(unit, state);
+	if (!sp.on) {
+		if (list != nullptr) {
+			EndStateList(c, unit, list, now + 1);  // the game's end event removes the list and clears the bit (0x436240)
+		} else {
+			Fn<UnitStateFn>(RvaStateUpdate)(unit, state, 0);
+			Fn<UnitStateFn>(RvaSetStateBit)(unit, state, 0);
+		}
+		Fn<UnitFn>(RvaStatsChangedSrv)(unit);
+		Out("setstate %s %u state %d off: had %d, list %s (ends at frame %d)", sp.ref.kind == hcmd::UnitRef::Player ? "player" : "mon", IdOf(unit),
+		    state, before ? 1 : 0, list != nullptr ? "ended" : "none", now + 1);
+		return true;
+	}
+	const int32_t end = sp.frames > 0 ? now + static_cast<int32_t>(sp.frames) : 0;
+	bool made = false;
+	if (list == nullptr) {
+		const uint32_t id = Fn<UnitIdFn>(RvaUnitIdOf)(unit, "harness_cmds.cpp", __LINE__);
+		list = Fn<AllocStatListFn>(RvaAllocStatList)(2, end, Fn<UnitTypeFn>(RvaUnitTypeOf)(unit), id);
+		if (list == nullptr) {
+			return Fail(c, "setstate: the game made no stat list");
+		}
+		Fn<ListIntFn>(RvaListState)(list, state);
+		Fn<ListPtrFn>(RvaListRemoveFn)(list, reinterpret_cast<void*>(g_base + RvaStateRemoveCb));
+		Fn<ListAttachFn>(RvaListAttach)(unit, list, 1);
+		Fn<UnitStateFn>(RvaStateUpdate)(unit, state, 1);
+		made = true;
+	}
+	Fn<UnitStateFn>(RvaSetStateBit)(unit, state, 1);
+	if (end > 0) {
+		EndStateList(c, unit, list, end);
+	}
+	Fn<UnitFn>(RvaStatsChangedSrv)(unit);
+	const bool after = hasState(unit, state) != 0;
+	Out("setstate %s %u state %d on: had %d, has %d, list %s, %s", sp.ref.kind == hcmd::UnitRef::Player ? "player" : "mon", IdOf(unit), state,
+	    before ? 1 : 0, after ? 1 : 0, made ? "made" : "kept", end > 0 ? "ends at a frame" : "until cleared");
+	if (end > 0) {
+		Out("setstate: frame %d, end frame %d (%lld frames)", now, end, sp.frames);
+	}
+	return after ? true : Fail(c, "setstate: the unit does not have state %d afterwards", state);
+}
+
 // --- `cistat`, `durwatch`: what the client gets of a worn item's durability (lane dursync, bug #433) ----------------------------
 // `cistat <item unit id> <stat> [layer | scan]`: the stat of the CLIENT's copy of the item (istat reads the server's).
 auto CmdClientIstat(Ctx* c, const hcmd::Tokens& t) noexcept -> bool {
@@ -3546,6 +3758,7 @@ const Verb Verbs[] = {
     {"walkmap", CmdWalkMap, false},   {"find", CmdFind, false},
     {"gold", CmdGold, false},        {"shop", CmdShop, false},        {"gamble", CmdGamble, false},     {"usecheck", CmdUseCheck, false},
     {"tiles", CmdTiles, false}, {"hashscan", CmdHashScan, false},
+    {"setstate", CmdSetState, false},
     {"states", CmdStates, false},     {"cstates", CmdClientStates, true}, {"cistat", CmdClientIstat, true}, {"cstat", CmdClientStat, true}, {"durwatch", CmdDurWatch, true}, {"asserttrace", CmdAssertTrace, true},
     {"merc", CmdMerc, false},         {"mercprice", CmdMercPrice, false}, {"hire", CmdHire, false},
     {"stashpage", CmdStashPage, true}, {"sendstash", CmdSendStash, true}, {"devmenu", CmdDevMenu, true}, {"wiki", CmdWiki, true},

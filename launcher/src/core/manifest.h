@@ -19,8 +19,8 @@ struct ManifestFile {
 	std::string sha256;
 };
 
-// The release manifest schema this downloader reads. 2: the release is a 7z (built on the server) plus one object per
-// file; the downloader installs from either (docs/launcher.md "7z or objects"); schema 1 (the zip) is gone.
+// The release manifest schema this launcher reads. 2: the release is a 7z (built on the server) plus one object per
+// file; the launcher installs from either (docs/launcher.md "7z or objects"); schema 1 (the zip) is gone.
 constexpr int ManifestSchema = 2;
 
 // release-manifest.json, schemaVersion 2 (docs/release.md "Release manifest"). Unknown fields are ignored; another
@@ -41,7 +41,7 @@ struct Manifest {
 	std::string launchDefaultMod;  // launch.default_mod, for the copy's d2rloader.toml
 	std::string launchArguments;   // launch.launch_arguments ("-txt")
 	std::string modFolder;         // the files live in <game>\mods\<modFolder>; the 7z's top folder
-	std::string saveFolder;        // modinfo savepath ("mxl2012/"); the downloader never writes there
+	std::string saveFolder;        // modinfo savepath ("mxl2012/"); the launcher never writes there
 	std::set<std::string> preserve;  // player-editable: written only when missing
 	std::vector<std::string> emptyDirs;  // folders of the release without files (d2rloader/patches): created
 	struct Archive {               // archive: the release 7z (a fresh install downloads and unpacks it; also for manual installs)
@@ -49,7 +49,7 @@ struct Manifest {
 		uint64_t size = 0;
 	} archive;
 	std::string objectsBase;       // required: files[i] is at <root><objectsBase><sha[0:2]>/<sha> ("objects/")
-	struct LauncherRef {           // launcher (published manifests, optional): the downloader published with the release
+	struct LauncherRef {           // launcher (published manifests, optional): the launcher published with the release
 		std::string version, path, sha256;
 		uint64_t size = 0;
 	} launcher;
@@ -103,11 +103,11 @@ std::vector<ObjectFetch> GroupObjects(const std::vector<ManifestFile>& files);
 // Parse and check a manifest. Every path must pass SafeRelativePath, sha256 must be 64 hex digits, fileCount /
 // totalSize (when given) must match the list, objectsBase must be there. When schemaVersion is not ManifestSchema it
 // returns false with out.schemaVersion, out.version and out.launcher set (so the caller can say "too old / too new"
-// and still offer the downloader that the release names).
+// and still offer the launcher that the release names).
 bool ParseManifest(const std::string& text, Manifest& out, std::string& error);
 
 // A release without game data (complete false) is installed only from a channel other than stable: the test channel
-// carries such packages to test the downloader (publish_release.py --allow-incomplete); stable never does (dl_ingest.py).
+// carries such packages to test the launcher (publish_release.py --allow-incomplete); stable never does (dl_ingest.py).
 bool InstallableFromChannel(const Manifest& m, const std::string& channel);
 Json ManifestToJson(const Manifest& m);
 
@@ -116,18 +116,18 @@ Json ManifestToJson(const Manifest& m);
 bool SafeRelativePath(const std::string& path);
 
 // Files under the mod folder that an update never deletes although the release does not list them: D2RLoader's own
-// output (d2rloader/logs/, d2rloader/crashes/), the downloader's marker and downloads (mxl2012-install.json,
+// output (d2rloader/logs/, d2rloader/crashes/), the launcher's marker and downloads (mxl2012-install.json,
 // mxl2012-download/) and the player's mxl2012-core-off.txt next to the plugin (its off words, e.g. to give an address the plugin
 // hooks to the player's own D2RLoader plugin, docs/bugs.md #522; releases never ship one).
 bool RuntimeOutput(const std::string& path);
-// The copy of a preserve file kept before its save format is set (docs/bugs.md #512: by the downloader and by the plugin part
+// The copy of a preserve file kept before its save format is set (docs/bugs.md #512: by the launcher and by the plugin part
 // savemode): <preserve path> + this suffix is the player's too, never removed.
 constexpr const char* SaveFormatBackupSuffix = ".retail-backup";
 
 // The mod's D2RLoader folder (d2rloader/: plugins, their configs, patches) is shared with the player, who puts their own
 // plugins and configs there. An update removes an unlisted file there only when it is ours (docs/release.md "files").
 bool PlayerPluginArea(const std::string& path);
-// Files under d2rloader/ that releases of ours shipped before the downloader kept the previous release's file list: our
+// Files under d2rloader/ that releases of ours shipped before the launcher kept the previous release's file list: our
 // plugins, their companion files and configs. An install without that list (an older state, a manual 7z install) is
 // judged by these names only.
 bool KnownBundledFile(const std::string& path);

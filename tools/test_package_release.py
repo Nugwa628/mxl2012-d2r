@@ -869,16 +869,28 @@ class PackageReleaseTests(unittest.TestCase):
 
     def test_d2rloader_block_is_installable(self):
         self.assertEqual(pr.loader_problems(pr.D2RLOADER), [])
-        self.assertEqual(pr.D2RLOADER["url"], "https://d2rloader.net/download/D2RLoader-1.3.1-beta.zip")
+        self.assertEqual(pr.D2RLOADER["url"], "https://files.wyrd.games/mxl2012/launcher/d2rloader/D2RLoader-1.3.1-beta.zip")
+        self.assertEqual((pr.D2RLOADER["size"], pr.D2RLOADER["sha256"]),
+                         (47652455, "9286c6b5bff7f1043658411dbea305faa9698b6a455e6441668fc6d02c22aad7"))
         good = dict(pr.D2RLOADER)
         for field, value, words in (("version", "", "version"), ("url", "", "https"), ("sha256", "", "sha256"),
                                     ("sha256", "g" * 64, "sha256"), ("size", 0, "size"), ("size", "47652455", "size"),
                                     ("url", "http://d2rloader.net/download/D2RLoader-1.3.1-beta.zip", "https"),
                                     ("url", "https://example.com/D2RLoader-1.3.1-beta.zip", "d2rloader.net"),
                                     ("url", "https://evild2rloader.net/D2RLoader.zip", "d2rloader.net"),
-                                    ("url", "https://d2rloader.net/download.html", ".zip")):
+                                    ("url", "https://d2rloader.net/download.html", ".zip"),
+                                    ("url", "http://files.wyrd.games/mxl2012/launcher/d2rloader/D2RLoader-1.3.1-beta.zip", "https"),
+                                    ("url", "https://evil." "files.wyrd.games/D2RLoader-1.3.1-beta.zip", "files.wyrd.games"),
+                                    ("url", "https://files.wyrd.games.example.com/D2RLoader-1.3.1-beta.zip", "dl.wyrd.games"),
+                                    ("url", "https://evil" "files.wyrd.games/D2RLoader-1.3.1-beta.zip", "files.wyrd.games"),
+                                    ("url", "https://wyrd.games/D2RLoader-1.3.1-beta.zip", "files.wyrd.games"),
+                                    ("url", "https://dl.wyrd.games/mxl2012/launcher/d2rloader/", ".zip")):
             problems = pr.loader_problems(dict(good, **{field: value}))
             self.assertTrue(problems and any(words in p for p in problems), (field, value, problems))
+        for url in ("https://dl.wyrd.games/mxl2012/launcher/d2rloader/D2RLoader-1.3.1-beta.zip",
+                    "https://FILES.wyrd.games/mxl2012/launcher/d2rloader/D2RLoader-1.3.1-beta.zip",
+                    "https://d2rloader.net/download/D2RLoader-1.3.1-beta.zip", "https://dl.d2rloader.net/x/D2RLoader.zip"):
+            self.assertEqual(pr.loader_problems(dict(good, url=url)), [], url)
         missing = {k: v for k, v in good.items() if k != "sha256"}
         self.assertIn("d2rloader.sha256 is not 64 hex digits", pr.loader_problems(missing))
 

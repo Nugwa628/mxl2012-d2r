@@ -1,10 +1,10 @@
-"""Play stress check of the downloader window without D2R (bug #539, docs/testing.md "Lane dlvanish").
+"""Play stress check of the launcher window without D2R (bug #539, docs/testing.md "Lane dlvanish").
 
-    py -3 tools/launcher_play_stress.py --exe <D2R-XL-2012-Downloader.exe> --fake-loader <fake_loader.exe> --work DIR
+    py -3 tools/launcher_play_stress.py --exe <D2R-XL-2012-Launcher.exe> --fake-loader <fake_loader.exe> --work DIR
                                         [--cycles 20] [--game-seconds 5]
 
 Builds a fake D2R folder in DIR (D2R.exe of a few bytes, .build.info 3.3.93847, the fake loader as D2RLoader.exe, a
-mods\\mxl2012 with the downloader's marker), an own --data-dir and an empty --site (the channel is unreachable, so the
+mods\\mxl2012 with the launcher's marker), an own --data-dir and an empty --site (the channel is unreachable, so the
 installed release counts as up to date). The window is driven only by WM_COMMAND / WM_CLOSE to its own HWND (no input):
 
   1. WM_CLOSE right after the start-up check: exit code 0, "window: closed (title bar ..." and the exit line in the log.
@@ -26,7 +26,7 @@ import time
 
 IdPlay, IdCloseAfterPlay = 113, 114  # launcher/src/win/window.cpp
 WM_COMMAND, WM_CLOSE = 0x0111, 0x0010
-TITLE = "D2R-XL 2012 Downloader"
+TITLE = "D2R-XL 2012 Launcher"
 BUILD_INFO = ("Branch!STRING:0|Active!DEC:1|Build Key!HEX:16|CDN Key!HEX:16|Install Key!HEX:16|IM Size!DEC:4|"
               "CDN Path!STRING:0|CDN Hosts!STRING:0|CDN Servers!STRING:0|Tags!STRING:0|Armadillo!STRING:0|"
               "Last Activated!STRING:0|Version!STRING:0|KeyRing!HEX:16|Product!STRING:0\n"
@@ -90,7 +90,8 @@ def make_fake(work, fake_loader, game_seconds):
     shutil.copy2(fake_loader, os.path.join(d2r, "D2RLoader.exe"))
     with open(os.path.join(d2r, "fake-loader.txt"), "w") as f:
         f.write(str(game_seconds))
-    marker = {"made_by": "D2R-XL 2012 Downloader", "id": "stress", "version": "0.0.0-stress"}
+    marker = {"made_by": "D2R-XL 2012 Downloader",  # unchanged by the Launcher rename (paths.h MarkerMadeBy)
+               "id": "stress", "version": "0.0.0-stress"}
     with open(os.path.join(d2r, "mods", "mxl2012", "mxl2012-install.json"), "w") as f:
         json.dump(marker, f)
     return d2r, data, site
@@ -155,7 +156,7 @@ def run(args):
     user32.PostMessageW(w.h, WM_CLOSE, 0, 0)
     check(wait(lambda: w.p.poll() is not None, 15) and w.p.returncode == 0, f"WM_CLOSE: the process ends, exit code {w.p.poll()}")
     check(lines_since(data, n0, "window: closed (title bar"), "WM_CLOSE: its close line is in the log")
-    check(lines_since(data, n0, "Downloader ends (exit code 0)"), "WM_CLOSE: the exit line is in the log")
+    check(lines_since(data, n0, "Launcher ends (exit code 0)"), "WM_CLOSE: the exit line is in the log")
 
     # 2. close-after-start off: Play / game ends / Play on again, many times
     set_close_after_play(data, False)
@@ -192,7 +193,7 @@ def run(args):
     w.command(IdPlay)
     check(wait(lambda: w.p.poll() is not None, 15) and w.p.returncode == 0, f"close-after-start on: the window closes after Play, exit code {w.p.poll()}")
     check(lines_since(data, n1, "window: closed after Play"), "close-after-start on: its close line is in the log")
-    check(lines_since(data, n1, "Downloader ends (exit code 0)"), "close-after-start on: the exit line is in the log")
+    check(lines_since(data, n1, "Launcher ends (exit code 0)"), "close-after-start on: the exit line is in the log")
     time.sleep(args.game_seconds + 1)  # the last fake game ends by itself
     check(not [l for l in log_lines(data) if l[20:].startswith("crash:")], "no crash line in the whole log")
 

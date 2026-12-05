@@ -360,6 +360,11 @@ def main() -> int:
     hand_arts = fx.picked_names(fx.load_picks(fxpaths.PICKS_TSV), "missile")
     own = frozenset(n for n, p in mm.items() if n in dm and dm[n].art_name == p.art_name and d2r_map.get(fx.norm_key(n)) == current.get(fx.norm_key(n)))
     if args.check:
+        # rows tools/effects_classic.py draws with their own classic animation: the flipbook is the missile's picture and
+        # moves with it (Great Hunt's bird, Blast Wave's pieces), so it is a flying picture though D2R has no such model
+        spec = fx.load_json(fxpaths.ROOT / "data" / "hd-effects-classic.json")
+        if spec.get("enabled", True):
+            own |= {n for n, how in spec.get("missiles", {}).items() if current.get(fx.norm_key(n)) == how.get("name")}
         no_match = {d["name"] for d in decide(mm, lib, current, models, tinted, hand_arts, art_sources(work), own) if d["action"] == "hand"}
         bad = [b for b in audit(mm, current, models, usable_for(lib), tinted, hand_arts, own=own) if b.split(":")[0] not in no_match]
         print(f"{len(bad)} rows a skill reaches fly in legacy with no flying HD model ({len(no_match)} more are listed for hand work)")

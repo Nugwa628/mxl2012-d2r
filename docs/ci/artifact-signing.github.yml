@@ -1,4 +1,4 @@
-# NOT ACTIVE. Optional CI path for signing the D2R-XL 2012 Downloader with Azure Artifact Signing (docs/launcher.md
+# NOT ACTIVE. Optional CI path for signing the D2R-XL 2012 Launcher with Azure Artifact Signing (docs/launcher.md
 # "Release and signing"). GitHub runs workflows only from .github/workflows/; copy this file there on the public GitHub
 # mirror to use it. The default path is the release PC (tools/artifact_signing.py sign).
 #
@@ -12,7 +12,7 @@
 #   variable ARTIFACT_SIGNING_ENDPOINT   https://<region>.codesigning.azure.net/ (the account's region)
 #   variable ARTIFACT_SIGNING_ACCOUNT    the Artifact Signing account name
 #   variable ARTIFACT_SIGNING_PROFILE    the certificate profile name
-name: Downloader (build and sign with Artifact Signing)
+name: Launcher (build and sign with Artifact Signing)
 
 on:
   push:
@@ -35,13 +35,13 @@ jobs:
   build:
     runs-on: windows-latest
     env:
-      EXE: build/launcher/Release/D2R-XL-2012-Downloader.exe
+      EXE: build/launcher/Release/D2R-XL-2012-Launcher.exe
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
 
-      - name: Build the downloader (MSVC, x64, Release)
+      - name: Build the launcher (MSVC, x64, Release)
         shell: pwsh
         run: |
           cmake -S launcher -B build/launcher -A x64
@@ -98,12 +98,12 @@ jobs:
       - name: Check the signed exe (same program, valid timestamped signature)
         if: github.event_name == 'workflow_dispatch' && inputs.sign
         shell: pwsh
-        run: python tools/sign_launcher.py --exe $env:EXE --signed to-sign/D2R-XL-2012-Downloader.exe --out dist-launcher
+        run: python tools/sign_launcher.py --exe $env:EXE --signed to-sign/D2R-XL-2012-Launcher.exe --out dist-launcher
 
       - name: Upload the signed build
         if: github.event_name == 'workflow_dispatch' && inputs.sign
         uses: actions/upload-artifact@v4
         with:
-          name: D2R-XL-2012-Downloader-signed
+          name: D2R-XL-2012-Launcher-signed
           path: dist-launcher/
           if-no-files-found: error

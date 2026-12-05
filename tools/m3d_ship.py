@@ -7,7 +7,7 @@ gives the built mod exactly that, with the same two index edits g6_gamerun made 
 
 - hd/character/monsters.json: each monstats Id of the entry -> the new unit (every Id that draws the classic monster);
 - hd/model_lod_desc.bin: the new model path with the donor's entry and the stage's bounds times its unit scale u
-  (model_lod_desc.add).
+  (model_lod_desc.add), or its own LOD records (model_lod_desc.add_own).
 
   python tools/m3d_ship.py store STAGE_DIR --id MONSTATS_ID [--id ...] [--manifest tools/data/m3d_ship.json]
       copies STAGE_DIR/overlay/** into the art store (objects/sha256/..) and writes the monster's manifest entry
@@ -55,12 +55,15 @@ def _object(root: Path, sha: str) -> Path:
 
 
 def entry_of(stage: Path, ids: list, files: list) -> dict:
-    """The manifest entry of a stage: its build.json's unit, model, donor and bounds (times u, as g6_gamerun lays them)."""
+    """A stage's own game-space LOD records, or donor records with bounds scaled as in g6_gamerun."""
     build = json.loads((stage / "build.json").read_text(encoding="utf-8"))
-    u = build["u"]
-    lo, hi = build["bounds"]
-    return {"ids": list(ids), "unit": build["unit"], "model": build["model"], "donor_model": build["donor_model"],
-            "bounds": [[v * u for v in lo], [v * u for v in hi]], "stage": str(stage), "files": files}
+    entry = {"ids": list(ids), "unit": build["unit"], "model": build["model"]}
+    if "lod" in build:
+        entry.update(bounds=build["bounds"], lod=build["lod"])
+    else:
+        u = build["u"]
+        entry.update(donor_model=build["donor_model"], bounds=[[v * u for v in b] for b in build["bounds"]])
+    return {**entry, "stage": str(stage), "files": files}
 
 
 def store(stage: Path, ids: list, manifest: Path = MANIFEST, root: Path = None, log=print) -> dict:
@@ -86,7 +89,8 @@ def store(stage: Path, ids: list, manifest: Path = MANIFEST, root: Path = None, 
     doc = json.loads(manifest.read_text(encoding="utf-8")) if manifest.is_file() else {
         "about": "3D monsters that tools/build.py ships (tools/m3d_ship.py): files in the art store by sha256, the "
                  "monsters.json and model_lod_desc.bin edits from each entry", "monsters": []}
-    doc["monsters"] = [m for m in doc["monsters"] if m["unit"] != entry_of(stage, ids, [])["unit"]] + [entry_of(stage, ids, files)]
+    entry = entry_of(stage, ids, files)
+    doc["monsters"] = [m for m in doc["monsters"] if m["unit"] != entry["unit"]] + [entry]
     text = json.dumps(doc, indent=1) + "\n"
     manifest.write_text(text, encoding="utf-8")
     copy = root / "manifests" / "m3d" / manifest.name
@@ -127,7 +131,10 @@ def build(data: Path, manifest: Path = MANIFEST, root: Path = None, log=print) -
             log("%s: %s -> %s" % (i, table[i], m["unit"]))
             table[i] = m["unit"]
         log("%s: %d files" % (m["unit"], len(m["files"])))
-        lod = model_lod_desc.add(lod, {m["model"]: m["donor_model"]}, {m["model"]: tuple(map(tuple, m["bounds"]))})
+        if "lod" in m:
+            lod = model_lod_desc.add_own(lod, {m["model"]: {**m["lod"], "bounds": m["bounds"]}})
+        else:
+            lod = model_lod_desc.add(lod, {m["model"]: m["donor_model"]}, {m["model"]: tuple(map(tuple, m["bounds"]))})
     table_file.write_text(json.dumps(table, indent=2), encoding="utf-8")   # hd_monsters.py writes it the same way
     lod_file.write_bytes(lod)
     return n

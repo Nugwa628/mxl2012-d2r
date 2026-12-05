@@ -32,6 +32,28 @@
        {"particles": "data/hd/vfx/particles/overlays/paladin/charge/vfx_charge_overlay.particles", "scale": 0.8,
         "edit": {"ramps": {"data/hd/vfx/textures/gradient/T_FX_feral_rage_gradient.texture": "rainbow"}}}]},
 
+    {"name": "mxl_bendshadows_skull", "kind": "overlay", "base": "monster/willowispdeath",
+     "why": "Bend the Shadows (lane hdfx-easy, bug #507): classic plays Baal's death head (baaldeathhead01, the same art) over the caster; D2R draws that art in HD as Baal's spirit head (a mesh with its own animation and fresnel glow), so the overlay takes D2R's own HD version of the picture",
+     "layers": [
+       {"from": "missile:expansion_baaldeathhead_01"}]},
+
+    {"name": "mxl_novacharge_baalteleport", "kind": "overlay", "base": "sorceress/light_cast_2",
+     "why": "Nova Charge, Supernova (lane hdfx-easy2): the cast overlay superlightning draws expansion\\BaalTeleport, a byte copy of vanilla's missile art of Baal's clone death (missile baalclonedeath); D2R draws that art in HD as its blue burst with a lightning column (expansion_baalteleport, Baal_clone_death.particles)",
+     "layers": [
+       {"from": "missile:expansion_baalteleport"}]},
+    {"name": "mxl_beacon_venomclaws", "kind": "missile", "base": "slug_missile_explode",
+     "why": "Beacon (lane hdfx-easy2): the missile art RadField is a byte copy of vanilla's overlay art expansion\\venomclaws (the Venom state's red sparkles); D2R draws that art in HD as assassin/venomclaws, so the missile takes that overlay's effect",
+     "layers": [
+       {"from": "overlay:assassin/venomclaws"}]},
+    {"name": "mxl_beacon_rabies", "kind": "missile", "base": "grim_ward_large_stop",
+     "why": "Beacon (lane hdfx-easy2): the missile art RadFieldAura is a byte copy of vanilla's overlay art expansion\\rabies (Rabies' turning orange ring); D2R draws that art in HD as common/rabiesplague, so the missile takes that overlay's effect",
+     "layers": [
+       {"from": "overlay:common/rabiesplague"}]},
+    {"name": "mxl_mythal_tigerstrike", "kind": "missile", "base": "explosion_spark_small",
+     "why": "Mythal (lane hdfx-easy2): the missile art Sparklez1 is a byte copy of vanilla's overlay art expansion\\tiger_Strike_A (Tiger Strike's first charge, red sparkles); D2R draws that art in HD as common/tigerstrike_1, so the missile takes that overlay's effect",
+     "layers": [
+       {"from": "overlay:common/tigerstrike_1"}]},
+
     {"name": "rapture_trail_a", "kind": "overlay", "base": "paladin/aura_resistcold",
      "why": "Rapture (#594): Resist Cold's blue ring, plus the Fire Bolt trail (head and light off, flame ramp blue) on the ground: its particles stay where they were made, so walking leaves a trail",
      "layers": [
@@ -64,6 +86,39 @@
      "why": "Rapture (#594): the melt trail pieces as a larger, paler ice-blue tower mist (colour set in its code)",
      "layers": [
        {"particles": "data/hd/vfx/particles/missiles/mist/vfx_mist_towerMistTrail.particles", "scale": 1.6,
-        "edit": {"tint": [0.6, 0.9, 1.5, 0.8]}}]}
+        "edit": {"tint": [0.6, 0.9, 1.5, 0.8]}}]},
+
+    {"name": "mxl_lightning_blue", "kind": "missile", "base": "furylightning",
+     "why": "Median's blue lightning (somebluething, lane hd-lightning), the rows main draws with D2R's Lightning Fury: the colours its scripts compute and its light's colour shifted to Median's deep blue at D2R's own brightness (tools/hd_colour.py; a gradient recolour changes nothing, lane hdfx-easy)",
+     "layers": [
+       {"from": "missile:furylightning", "edit": {"colour": {"to": [0.05, 0.18, 1.0], "keep": "value"}}}]},
+    {"name": "mxl_lightning_strike_blue", "kind": "missile", "base": "lightning_strike",
+     "why": "Median's blue lightning (somebluething, lane hd-lightning), the rows main draws with D2R's Lightning hit (the branching strike): its script colours shifted to deep blue at D2R's brightness (tools/hd_colour.py)",
+     "layers": [
+       {"from": "missile:lightning_strike", "edit": {"colour": {"to": [0.05, 0.18, 1.0], "keep": "value"}}}]},
+    {"name": "mxl_chainlightning_blue", "kind": "missile", "base": "chainlightningBolt",
+     "why": "Median's blue lightning (somebluething, lane hd-lightning), the rows main draws with D2R's Chain Lightning bolt: its script colours shifted to deep blue at D2R's brightness (tools/hd_colour.py)",
+     "layers": [
+       {"from": "missile:chainlightningBolt", "edit": {"colour": {"to": [0.05, 0.18, 1.0], "keep": "value"}}}]},
+    {"name": "mxl_merkabah_redring", "kind": "overlay", "base": "common/progressive_fire_3",
+     "why": "Merkabah's state overlay redring (lane hdfx-followups): the three fireballs of D2R's progressive_fire_3 at 1.3x (lane hdfx-easy2's pick), shifted to classic RedRing's orange-gold. Both ribbons look the flame gradient up at cursor -0.5, its dark end, pure red (152, 0, 0): a colour shift alone cannot add green there, so the two gradients go onto the gold ramp and the ribbons' table colours (1.25, 0.48, 0.48) and (1.0, 0.85, 0.85) are shifted towards gold with tools/hd_colour.py",
+     "layers": [
+       {"from": "overlay:common/progressive_fire_3", "scale": 1.3, "edit": {"ramps": {"data/hd/vfx/textures/gradient/T_FX_flame_gradient.texture": "gold", "data/hd/vfx/textures/gradient/T_FX_flame_gradient_09.texture": "gold"}, "colour": {"to": [1.0, 0.8, 0.28], "from": [1.25, 0.478, 0.478], "keep": "value"}}}]},
+    {"name": "mxl_chainlightning_blue_carrier", "kind": "missile", "base": "chainlightningBolt",
+     "why": "Median's blue lightning, the art-less carrier rows (Forked Lightning's funkybolt, Tempest's newlcbolt ...: classic draws them only by their somebluething pieces; main gives them D2R's Chain Lightning bolt at 1.5x, tools/missile_looks.py): that bolt at 1.5x in deep blue (lane hd-lightning, tools/hd_colour.py)",
+     "layers": [
+       {"from": "missile:chainlightningBolt", "scale": 1.5, "edit": {"colour": {"to": [0.05, 0.18, 1.0], "keep": "value"}}}]},
+    {"name": "mxl_mindflay_violet", "kind": "missile", "base": "lightning_javelin",
+     "why": "Mind Flay's red-violet lightning (violetlightning, lane hd-lightning), the bolt rows main draws with D2R's Lightning Javelin: its script colours shifted to Median's salmon red-violet at D2R's brightness (tools/hd_colour.py)",
+     "layers": [
+       {"from": "missile:lightning_javelin", "edit": {"colour": {"to": [1.0, 0.55, 0.7], "keep": "value"}}}]},
+    {"name": "mxl_lightning_violet", "kind": "missile", "base": "furylightning",
+     "why": "Mind Flay's red-violet lightning (violetlightning, lane hd-lightning), the fork rows main draws with D2R's Lightning Fury, shifted to red-violet (tools/hd_colour.py)",
+     "layers": [
+       {"from": "missile:furylightning", "edit": {"colour": {"to": [1.0, 0.55, 0.7], "keep": "value"}}}]},
+    {"name": "mxl_lightning_strike_violet", "kind": "missile", "base": "lightning_strike",
+     "why": "Mind Flay's red-violet lightning (violetlightning, lane hd-lightning), the hit rows main draws with D2R's Lightning hit, shifted to red-violet (tools/hd_colour.py)",
+     "layers": [
+       {"from": "missile:lightning_strike", "edit": {"colour": {"to": [1.0, 0.55, 0.7], "keep": "value"}}}]}
   ]
 }

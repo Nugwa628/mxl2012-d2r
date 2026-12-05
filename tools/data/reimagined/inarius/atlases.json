@@ -1,0 +1,50 @@
+{
+ "about": "4x atlases of the classic-art maps (tools/maps_upscale.py, docs/maps-hd.md 'Classic maps at 4K'); objects in the art store, `maps_upscale.py fetch OUT` puts them back",
+ "origin": {
+  "map": "inarius",
+  "slots": 103,
+  "scale": 4
+ },
+ "files": [
+  {
+   "path": "act1-cathedrl-alter-a1-inarius_atlas.png",
+   "sha256": "e1faee8444da9ef66407282109b62c29c7f85d574a2501be87ed137da6e8fac9",
+   "size": 2514338
+  },
+  {
+   "path": "act1-cathedrl-coffers-a1-inarius_atlas.png",
+   "sha256": "b1e84f94545769a9fe5fc331e7ba9834693e40c32300eb0b95fd993f80f9e344",
+   "size": 5864854
+  },
+  {
+   "path": "act1-cathedrl-column-a1-inarius_atlas.png",
+   "sha256": "e7b852ab31073650a971aad935c707c857f1a4e069bb19d20cf5d5332081bb6f",
+   "size": 704383
+  },
+  {
+   "path": "act1-cathedrl-stained-a1-inarius_atlas.png",
+   "sha256": "28adb40b449fde211650d0ff795fe97da1c323dd33053c15f75ec97a18dac0a3",
+   "size": 3426782
+  },
+  {
+   "path": "act1-court-outwall-a1-inarius_atlas.png",
+   "sha256": "d6916653d0253e0da9b1a4a94f432b0d8684f17db1436ded30b90371f5b37ac8",
+   "size": 3107078
+  },
+  {
+   "path": "inarius_floor_variants_atlas.png",
+   "sha256": "efd3b052109b625e90fcf7c96cdb6d294bb88252dd2a790459f621f8c63376ad",
+   "size": 12319432
+  },
+  {
+   "path": "act1-cathedrl-coffers-a1-inarius-extra_atlas.png",
+   "sha256": "f68cee9b4751b25536017b596c1c1877401c639984ebb16fde57f5aeb26b5ffc",
+   "size": 1392486
+  },
+  {
+   "path": "act1-cathedrl-stained-a1-inarius-extra_atlas.png",
+   "sha256": "b8568d552b47176ececdca6c4506558300c1bf8d473fc62da2a53103d53831d1",
+   "size": 1009345
+  }
+ ]
+}

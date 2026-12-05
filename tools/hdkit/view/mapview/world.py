@@ -1,8 +1,8 @@
 """Where a map's pieces come from: the .ds1, the .dt1 files the game loads for it, the act palette, and names for its
 objects. Read-only over two extracts:
 
-  mod   Median XL 2012's MPQ extract (tools/maps_hd.default_extract(): data/global/tiles, data/global/excel)
-  d2r   D2R's own extract (tools/maps_hd.default_d2r(); tiles, excel, palette)
+  mod   mod extract (MAPVIEW_MOD_EXTRACT or the site adapter)
+  d2r   base game extract (MAPVIEW_D2R_EXTRACT or the site adapter)
 
 A map is named by its path below data/global/tiles without .ds1 ("act1/cathedrl/cathy3"). `source` "mod" reads the .ds1 and
 the tables of the mod (falling back to D2R's tile files a mod tile set does not replace), "d2r" D2R's only; "auto" = mod when
@@ -17,18 +17,15 @@ from __future__ import annotations
 
 import collections
 import csv
-import sys
+import os
 from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
 
-_TOOLS = Path(__file__).resolve().parents[3]
-if str(_TOOLS) not in sys.path:
-    sys.path.insert(0, str(_TOOLS))
-
-from . import ds1 as ds1mod  # noqa: E402
-from . import dt1 as dt1mod  # noqa: E402
+from . import config
+from . import ds1 as ds1mod
+from . import dt1 as dt1mod
 
 
 def norm(rel: str) -> str:
@@ -55,8 +52,10 @@ def num(s, default=0):
 
 
 def default_roots():
-    import maps_hd
-    return Path(maps_hd.default_extract()) / "data" / "global", Path(maps_hd.default_d2r()) / "data" / "global"
+    extracts = getattr(config.site_adapter(), "mapview_extracts", None)
+    mod, d2r = extracts() if extracts else ("extract/mod", "extract/d2r")
+    return (Path(os.environ.get("MAPVIEW_MOD_EXTRACT") or mod) / "data/global",
+            Path(os.environ.get("MAPVIEW_D2R_EXTRACT") or d2r) / "data/global")
 
 
 @lru_cache(maxsize=256)

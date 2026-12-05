@@ -90,6 +90,16 @@ class Confined(unittest.TestCase):
             spec["missiles"]["archer"]["opaque"] = "drawn as colour layers"
             self.assertEqual(ecl.problems(spec, excel), [])
 
+    def test_art_in_a_folder_matches_its_celfile(self):
+        """Beacon's ring (lane hdfx-beacon-soul): CelFile `expansion\\FireSpikeExplode` is art in a folder."""
+        with tempfile.TemporaryDirectory() as tmp:
+            excel = Path(tmp)
+            (excel / "missiles.txt").write_text("Missile\tCelFile\tTrans\nring\texpansion\\FireSpikeExplode\t1\n", "utf-8")
+            spec = {"skills": [], "missiles": {"ring": {"art": "missiles/expansion/FireSpikeExplode"}}}
+            self.assertEqual(ecl.problems(spec, excel), [])
+            spec["missiles"]["ring"]["art"] = "missiles/FireSpikeExplode"  # the folder is part of the name
+            self.assertTrue(any("the row's CelFile" in b for b in ecl.problems(spec, excel)))
+
     def test_an_overlay_must_be_shared_and_match_its_row(self):
         with tempfile.TemporaryDirectory() as tmp:
             excel = Path(tmp)
@@ -132,8 +142,29 @@ class CommittedSpec(unittest.TestCase):
         for row, how in self.spec["rows"].items():
             self.assertIn(row, self.spec["missiles"])
             self.assertNotIn(how["copy"], self.spec["missiles"])             # the shared row keeps its own effect
-        names = [m["name"] for m in self.spec["missiles"].values()]
-        self.assertEqual(len(names), len(set(names)))
+        by_name = {}                                     # rows may share one effect (Blast Wave and Dirge Wave's piece) only
+        for how in self.spec["missiles"].values():       # when they would build the same files
+            look = {k: v for k, v in how.items() if k not in ("shared", "opaque")}
+            self.assertEqual(by_name.setdefault(how["name"], look), look, how["name"])
+
+    def test_size_and_fps_reach_the_flipbook(self):
+        seen = []
+
+        def fake(out, layer, art, mode, scale, method, **k):
+            seen.append(k)
+            files = [ef.TEX_DIR + layer + ".texture", ef.PARTICLE_DIR + layer + ".particles"]
+            for f in files:
+                (out / f[len("data/"):]).parent.mkdir(parents=True, exist_ok=True)
+                (out / f[len("data/"):]).write_bytes(b"x")
+            return {"files": files, "lift_world": 0.0}
+        real, ef.build = ef.build, fake
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                for how in ({}, {"size": 2.0, "fps": 50}):
+                    ecl.build_missile(Path(tmp), dict(how, name="mxl_t", art="missiles/x", mode="once", parts=[{}]), 2, "lanczos")
+        finally:
+            ef.build = real
+        self.assertEqual([(k["size"], k["fps"]) for k in seen], [(ef.SIZE_FIT, ef.FPS), (2.0 * ef.SIZE_FIT, 50.0)])
 
     def test_the_build_writes_every_file_and_touches_only_its_rows(self):
         try:
@@ -173,11 +204,20 @@ class CommittedSpec(unittest.TestCase):
                         self.assertTrue((out / q["path"][len("data/"):]).is_file(), q["path"])
                 lights = [c for e in d["entities"] for c in e["components"] if c.get("filename", "").endswith("_light.particles")]
                 self.assertEqual(len(lights), 1 if how.get("light") else 0)
-            self.assertEqual({k: v for k, v in after.items() if k not in self.spec["missiles"]},
+            ours = set(self.spec["missiles"]) | {ecl.fx.norm_key(r) for r in self.spec["missiles"]}   # both key forms (mirv_center)
+            self.assertEqual({k: v for k, v in after.items() if k not in ours},
                              {"teethexplodeblue": "teethexplode", "firebolt": "fire_bolt"})
             self.assertEqual(facts["bioneticmover"]["was"], "psi_orb")
-            # the feathers (#578) are a colour and a coverage atlas (alpha-blended), about 0.27 MB of the total
-            self.assertLess(sum(f["deflated"] for f in facts.values()), 1_250_000)
+            # the feathers (#578) are a colour and a coverage atlas (alpha-blended), about 0.27 MB of the total; Miasma's
+            # gore patch (lane hdfx-easy: 20 frames of a 241 x 124 patch) about 0.67 MB, Great Hunt's bird 0.03 MB; Rathmas
+            # Chosen's glow ring (lane hdfx-easy2: 16 frames of a 129 x 158 soft ring) about 0.2 MB, Abyss's sparkles 0.03 MB,
+            # Blast Wave's ring piece (17 frames, one direction) a little more; lane hdfx-followups: Great Hunt's trail
+            # (the classic bursts: BoneGhostTrail, 13 frames of 105 x 106) about 0.08 MB and the bird's colour ramp;
+            # Dirge Wave and Soulshatter share Blast Wave's atlas (counted once). About 2140 KB in all
+            # budget raised to 4 MB by lane hdfx-campfire (2,197,058 bytes were used), room for the next few lanes; to 4.5 MB by
+            # lane hdfx-leftovers (4,121,883 bytes: Blast Wave's 8-direction heading atlas +0.16 MB, Mon Super DC's cloud
+            # +0.11 MB, after the water snake's 0.84 MB had left 0.16 MB)
+            self.assertLess(sum(f["deflated"] for f in facts.values()), 4_500_000)
 
 
 if __name__ == "__main__":

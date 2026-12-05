@@ -34,7 +34,7 @@ def _common(p, cells=True):
         p.add_argument("--cells", default=None, help="x0,y0,x1,y1 inclusive cell range (default: whole map)")
         p.add_argument("--scale", type=float, default=None, help="pixels per native classic pixel (default 1 for a "
                        "region, 0.5 for a whole map)")
-        p.add_argument("--out", default=None, help="output folder (default /d2work/runs/mapview/<map>)")
+        p.add_argument("--out", default=None, help="output folder (default: <MAPVIEW_OUT or site output>/<map>)")
         p.add_argument("--png", default=None, help="exact output PNG path")
         p.add_argument("--rise", type=int, default=None, help="native px kept above the top cells (default: tallest tile)")
 

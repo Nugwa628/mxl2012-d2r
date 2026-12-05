@@ -10,6 +10,9 @@ This step only makes the files uniform:
   * line endings CRLF, rows padded / cut to the header length; tables nothing reads (SKIP) are not written.
   * names the formulas use with 32 or more characters (D2R's formula parser keeps 31, trap 8) get a compact key; the key
     row, every reference to it (tools/idmap.py NAME_REFS) and the formula text follow.
+  * missiles.txt names with capitals (`Mon Super DC control`, `goldchainA`: 14 rows) are lower-cased the same way: D2R's
+    HD client never finds a missile row with a capital in its name in data/hd/missiles/missiles.json, whatever key
+    form the map has, so such a row draws nothing in HD (lane hdfx-leftovers, docs/hd-effects-classic.md section 16).
 
 The id mapping itself (row numbers, renames of D2R-renamed keys, slots) is tools/idmap.py's, run by txt_migrate.py.
 
@@ -73,6 +76,18 @@ def long_formula_names(named: Path) -> dict[str, dict[str, str]]:
             name = m.group(2)
             out.setdefault(FORMULA_FUNCS[m.group(1)], {})[name] = name[:24] + "_" + hashlib.sha1(name.encode()).hexdigest()[:5]
     return out
+
+
+def mixed_case_missiles(named: Path) -> dict[str, str]:
+    """{name: name.lower()} for every missiles.txt row whose name has a capital (and whose lower-case form is no other row)."""
+    p = named / "missiles.txt"
+    if not p.exists():
+        return {}
+    header, rows = normalise(p.read_text("utf-8"))
+    ki = idmap.col(header, idmap.ENTITIES["missiles"].key)
+    names = [r[ki] for r in rows] if ki is not None else []
+    taken = {n for n in names if n == n.lower()}
+    return {n: n.lower() for n in names if n != n.lower() and n.lower() not in taken}
 
 
 def apply_renames(named: Path, renames: dict[str, dict[str, str]]) -> int:
@@ -150,10 +165,13 @@ def main() -> int:
         write(args.out / p.name, header, rows)
         count += 1
     renames = long_formula_names(args.out)
+    lowered = mixed_case_missiles(args.out)
+    if lowered:
+        renames["missiles"] = {**lowered, **renames.get("missiles", {})}
     n = apply_renames(args.out, renames) if renames else 0
     (ROOT / "work" / "prep_renames.json").write_text(json.dumps(renames, indent=1, ensure_ascii=False), encoding="utf-8")
     print(f"{count} tables from {args.src} -> {args.out}; formula names of 32+ characters shortened: "
-          f"{ {e: len(m) for e, m in renames.items()} } ({n} cells)")
+          f"{ {e: len(m) for e, m in renames.items()} } ({n} cells; missile names lower-cased for D2R's HD lookup: {len(lowered)})")
     return 0
 
 

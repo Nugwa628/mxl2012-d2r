@@ -4,12 +4,12 @@
   --forge: the release goes to the forge (git.wyrd.games, WyrdGames/mxl2012-d2r) through its API instead, with the
   token from $MXL_FORGE_TOKEN or ~/.mxl2012-d2r/forge_token; --commit is then the FORGE's commit (its history is not scrubbed, so ids differ).
 
-  py -3 tools/github_release.py 0.1.0 --commit <sha on GitHub main> [--downloader build/launcher/Release/D2R-XL-2012-Downloader.exe]
+  py -3 tools/github_release.py 0.1.0 --commit <sha on GitHub main> [--downloader build/launcher/Release/D2R-XL-2012-Launcher.exe]
                                        [--repo Nugwa628/mxl2012-d2r] [--latest] [--dry-run]
 
-The body is the "### <version>" section of CHANGELOG.md, plus the download links: the downloader (always the newest
-installer) and the release's 7z on files.wyrd.games. The 7z itself is not attached; it lives on the download host,
-because hundreds of MB over the developer's uplink are too slow. --downloader attaches the exe (2 MB) to the release. The tag
+The body is the "### <version>" section of CHANGELOG.md, plus the download links: the launcher (always the newest
+installer; formerly the Downloader, still published as D2R-XL-2012-Downloader.exe) and the release's 7z on files.wyrd.games. The 7z itself is not attached; it lives on the download host,
+because hundreds of MB over the developer's uplink are too slow. --downloader attaches the launcher exe (2 MB) to the release. The tag
 `v<version>` is created on --commit, a commit of the public (scrubbed) main: the forge's commit ids differ, see
 docs/release.md. Needs the GitHub CLI (`gh`), logged in.
 """
@@ -38,11 +38,15 @@ def changelog_section(text: str, version: str) -> str:
     return m.group(1).strip()
 
 
-def release_body(version: str, section: str, downloader_version: str = "") -> str:
+def release_body(version: str, section: str, downloader_version: str = "", launcher_name: str = "") -> str:
+    """launcher_name: the exe's name on the download host (default publish_release.LAUNCHER_NAME)."""
+    if not launcher_name:
+        import publish_release
+        launcher_name = publish_release.LAUNCHER_NAME
     section = section.replace("](docs/", "](https://github.com/Nugwa628/mxl2012-d2r/blob/main/docs/")  # release pages have no relative links
-    lines = [section, "", "**Install or update:** run the D2R-XL 2012 Downloader"]
+    lines = [section, "", "**Install or update:** run the D2R-XL 2012 Launcher"]
     if downloader_version:
-        lines[-1] += f" ({SITE}launcher/{downloader_version}/D2R-XL-2012-Downloader.exe)"
+        lines[-1] += f" ({SITE}launcher/{downloader_version}/{launcher_name})"
     lines[-1] += ". It installs the newest release into your D2R folder's `mods\\mxl2012`."
     lines += ["", f"**Manual install:** [D2R-XL-2012-{version}.7z]({SITE}releases/{version}/D2R-XL-2012-{version}.7z), unpacked into "
               "your D2R `mods` folder (see the README).",
@@ -96,7 +100,7 @@ def main() -> int:
     ap.add_argument("version")
     ap.add_argument("--commit", required=True, help="commit on the GitHub main to tag")
     ap.add_argument("--repo", default="Nugwa628/mxl2012-d2r")
-    ap.add_argument("--downloader", type=Path, help="D2R-XL-2012-Downloader.exe to attach")
+    ap.add_argument("--downloader", type=Path, help="the launcher exe (D2R-XL-2012-Launcher.exe) to attach")
     ap.add_argument("--downloader-version", default="", help="its version, for the link (default: read from the exe)")
     ap.add_argument("--latest", action="store_true", help="mark as the latest release")
     ap.add_argument("--dry-run", action="store_true")

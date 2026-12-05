@@ -1,0 +1,13 @@
+{
+ "epicwhiners": {
+  "key": [
+   0.88,
+   0.94,
+   1.0
+  ],
+  "power": 55,
+  "lamp_power_scale": 0.18,
+  "radius_scale": 0.64,
+  "lamp_saturation": 0.42
+ }
+}

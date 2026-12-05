@@ -17,6 +17,7 @@ data/hd/vfx/particles/missiles/ground_fire_small/vfx_ground_fire_small.particles
 data/hd/vfx/particles/missiles/ground_fire_small/vfx_ground_fire_small_WD.particles
 data/hd/vfx/particles/missiles/ground_fire_small/vfx_ground_fire_small_firestorm.particles
 data/hd/vfx/particles/missiles/ice_blast/fx_ice_projectile_blast.particles
+data/hd/vfx/particles/missiles/lightning_javelin/Lightning_Javelin.particles
 data/hd/vfx/particles/missiles/lightning_strike/LightningStrike.particles
 data/hd/vfx/particles/missiles/lightning_strike/Lightning_BR.particles
 data/hd/vfx/particles/missiles/lightning_strike/Lightning_BaalTaunt.particles

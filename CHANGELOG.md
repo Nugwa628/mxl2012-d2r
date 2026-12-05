@@ -7,6 +7,79 @@ version being released (docs/release.md).
 
 ## D2R-XL 2012
 
+### 0.1.31 (2026-12-04)
+
+- **The Downloader is now the D2R-XL 2012 Launcher (0.1.8), signed by Wyrd.** New downloads are named
+  `D2R-XL-2012-Launcher.exe` and carry a Microsoft-verified code signature (publisher Wyrd). An existing
+  `D2R-XL-2012-Downloader.exe` offers the update when it starts and keeps its file name, so shortcuts keep working.
+- **Get D2RLoader** now downloads D2RLoader 1.3.1-beta from our download host instead of opening d2rloader.net, which
+  only offers 1.4 now.
+
+- **Install D2RLoader works again.** D2RLoader's site no longer offers version 1.3.1-beta, the one
+  the mod needs (its link now gives 1.4, which the mod does not support), so Install D2RLoader failed for new players.
+  The downloader now fetches an unmodified copy of the official 1.3.1-beta zip from our download host, with the same
+  size, SHA-256 and signature checks as before.
+  - Your downloader offers the update to Launcher 0.1.8 when it starts: say Yes. An older downloader still installs and updates
+    the mod, but cannot install D2RLoader for you; then update the downloader first, or download the zip by hand (see
+    the release notes).
+
+- **Seventeen of Median's own maps are repainted in HD graphics:** Duncraig, Cathedral of Vanity, Ureh, Fauztinville,
+  Tran Athulua, Dimensional Sanctum, Kurast 3000 BA, Vizjun, Rathma Square, Island of the Sunless Sea, Welcome to
+  Toraja, Welcome to Old Bremmtown, Welcome to Khalimgrad, Hole Level 2, The Proving Grounds and both versions of
+  Azmodan's Reliquary. Their floors, walls, trees and roofs are no longer upscaled classic art but new HD paintings
+  made piece by piece over the classic art, with the same shapes and colours.
+  - The grey haze over these maps is gone: places that are black in classic are black again, and the floors match
+    classic's colours.
+  - Known limits: some thin details (bare branches, ropes) still look close to classic, and Dimensional Sanctum stays
+    darker in HD than in classic.
+
+- **Wall corners and doorways on these maps:** walls that ended in a straight cut with black beside them, at many
+  corners, are now whole as in classic. Cathedral of Vanity's arched doorway beside the chapel and Tran Athulua's tomb
+  stairs arch (a black gap before) are drawn too. Known limit: the doorways at the arrival in Ureh, Fauztinville,
+  Vizjun, Rathma Square, The Proving Grounds and Azmodan's Reliquary are still missing in HD.
+
+- **The minimap in Median's own areas also works in games that are not Reign of the Warlock games:** the wall lines
+  added in 0.1.29 for Duncraig, Ureh, Fauztinville, Tran Athulua, Vizjun, Rathma Square, Toraja, Old Bremmtown and
+  Khalimgrad were only in the Reign of the Warlock table, so in other games these minimaps stayed almost blank.
+
+- **Lightning has its classic colours in HD graphics:** Forked Lightning and Tempest are deep blue instead of white,
+  and Mind Flay is salmon-pink and red-violet instead of white-blue. The bolts keep D2R's shapes.
+
+- **More skills show their classic picture in HD graphics** instead of an unrelated stand-in:
+  - Bend the Shadows: a floating skull (D2R's own Baal spirit head). Miasma: a golden gore patch under the target.
+  - Nova Charge: a blue column and burst on the caster. Mythal: a field of red sparkles. Rathma's Chosen: a pulsing
+    blue-white ring. Abyss: a closing cloud of blue specks.
+  - Merkabah: orange-gold fireballs instead of red ones (still a little smaller than classic's).
+  - Great Hunt: tan-brown birds with big yellow bursts along their path, instead of fire bolts.
+  - Beacon: the pulsing gold ring under the strike and the strike's flash, instead of a campfire.
+  - Medusa: each water snake faces the way it travels, as in classic.
+  - Avatar and Plague Avatar: the blue and the green winged angel. Fireball Sentry and the Chaingun sentinels: a
+    crossbow turret at classic's size, instead of poison sparks.
+
+- **Blast Wave no longer floods the screen in HD graphics:** it, Diablo's Blast Wave, Dirge and Soulshatter drew bright
+  glowing balls with long streaks. They now draw classic's orange rings of dashes, at classic's size and timing.
+  Known limits: the outer rings show small gaps, and the colour is a little paler than classic's.
+
+- **The orc shamans' Super DC shows in HD graphics:** its red ghost rises and its orange-red mist spreads, as in
+  classic. Before, HD drew nothing for it.
+
+- **The Startled Witch and Vengeance have their own model in HD.** The silver-gray Witch is lit by the scene and
+  translucent, and has a white cloud, a looping idle, and HD effects for the Terror warning and Deadly Pounce. Vengeance
+  shares the body and cloud.
+- **The Downloader is now the D2R-XL 2012 Launcher.** Same program, new name in its window and messages. An installed
+  `D2R-XL-2012-Downloader.exe` updates itself as before and keeps its file name, so your shortcut keeps working; your
+  install and settings stay as they are.
+
+- **The Sorceress's Familiar is a black panther in HD graphics** (bug #624): it was a skeleton standing in a T-pose. It
+  is a new 3D model with its own walk, attacks and death; the hostile black panthers use it too. Its coat looks a little
+  lighter than the classic sprite.
+
+- **Shatter the Flesh shows a cold cast in HD graphics** (bug #623): a white glow and a blue swirl round the sorceress,
+  instead of fire. Legacy graphics are unchanged.
+
+- **Eagle Stance and Guardian Spirits against the purify bosses** (bug #622): checked, and they work as in Median XL 2012
+  v005. Nothing was changed.
+
 ### 0.1.30 (2026-11-23)
 
 - **Enemy Health Bars no longer slows the game:** the bars' overlay redrew the whole screen on every frame, even with no

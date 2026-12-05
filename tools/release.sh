@@ -8,7 +8,7 @@
 #   --channel       where the release goes (default stable; the first release of a new host belongs on `test`, then
 #                   `py -3 tools/publish_release.py promote <v> --channel stable`)
 #   --rebuild-data  tools/build.py first (needs extract/ and the native libs, docs/setup.md); without it work/mod must be current
-#   --no-launcher   do not publish a downloader with this release (default: build/launcher/Release/D2R-XL-2012-Downloader.exe)
+#   --no-launcher   do not publish the launcher with this release (default: build/launcher/Release/D2R-XL-2012-Launcher.exe)
 #   --with-github   after the release is live on stable: mirror main to GitHub and make the GitHub and forge releases
 #                   (tools/github_release.py); needs MXL_SCRUB_MIRROR_CMD and MXL_SCRUB_WORKGIT below
 #
@@ -51,7 +51,7 @@ cd "$REPO"
 [ -z "${MXL_CMAKE_DIR:-}" ] || export PATH="$MXL_CMAKE_DIR:$PATH"
 [ -z "${MXL_7Z_DIR:-}" ] || export PATH="$MXL_7Z_DIR:$PATH"
 LIVE="${MXL_LIVE_URL:-https://files.wyrd.games/mxl2012}"; LIVE="${LIVE%/}"
-LAUNCHER=build/launcher/Release/D2R-XL-2012-Downloader.exe
+LAUNCHER=build/launcher/Release/D2R-XL-2012-Launcher.exe
 VRE="${V//./\\.}"
 
 # ---- checks: nothing below runs when one fails

@@ -533,7 +533,7 @@ def pinned_entry(ctx: Ctx, tok: str, ids: list[str], pin: dict) -> dict:
 def donor_entry(ctx: Ctx, paths: Paths, tok: str, c: dict, todo: list[str], pin: dict | None, srows: dict, smj: dict) -> dict:
     """Stand-in donor, scale and colour of a token for the monster Ids in `todo`: the hand pick, else the prior mapping
     of the same art, else (the prior rows disagree) the donors the prior mapping used, chosen on the 2012 monsters' names."""
-    if pin:
+    if pin and "donor" in pin:
         return pinned_entry(ctx, tok, todo, pin)
     if c["class"] == "new":
         raise SystemExit(f"token {tok} needs a pin in {paths.pins} (run `suggest`)")
@@ -588,6 +588,8 @@ def token_entry(ctx: Ctx, paths: Paths, tok: str, c: dict, pins: dict, srows: di
         e.update(donor_entry(ctx, paths, tok, c, todo, pin, srows, smj))
         e["ids_mapped"] = len(todo)
     e["monsters"] = c["ids"][:5]
+    if pin and "ship_unit" in pin:
+        e["ship_unit"] = pin["ship_unit"]
     return e
 
 
@@ -1064,6 +1066,9 @@ def token_table(mapping: dict) -> str:
             return f"| `{tok}` | {us} | {mon} | {how} |"
         if e["class"] == "unused":
             return f"| `{tok}` | - | - | art in the MPQ, no monstats row uses it |"
+        if shipped := e.get("ship_unit"):
+            return (f"| `{tok}` | `{shipped}` | hand-built | - | {mon} | "
+                    f"`m3d_ship.py`; {e['donor']} fallback with `MXL2012_M3D=0` |")
         note = e.get("reason", "").split(". ")[0]
         flag = " (review)" if e.get("review") else ""
         return (f"| `{tok}` | {e['donor']} | x{e['scale']:g}; {e['colour']} | {e['confidence']}{flag} | {mon} | "

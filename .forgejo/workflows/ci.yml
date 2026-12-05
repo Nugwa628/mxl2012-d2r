@@ -38,7 +38,7 @@ jobs:
           cmake -S launcher -B build-launcher -DCMAKE_TOOLCHAIN_FILE="$PWD/plugin/cmake/xwin-toolchain.cmake" -DCMAKE_BUILD_TYPE=Release
           cmake --build build-launcher -j6 --target mxl_launcher
           cd build-launcher
-          sha256sum -c D2R-XL-2012-Downloader.exe.sha256
+          sha256sum -c D2R-XL-2012-Launcher.exe.sha256
 
   native-tests:
     runs-on: mxl-cross

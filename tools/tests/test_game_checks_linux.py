@@ -18,6 +18,18 @@ import game_checks as gc  # noqa: E402
 REPO = Path(__file__).resolve().parents[2]
 
 
+class FamiliarCheck(unittest.TestCase):
+    def test_requires_a_sorceress_before_changing_skills(self):
+        with patch.object(gc, "table", return_value=[{"Id": "devilcat"}, {"Id": "zombie1"}]), \
+                patch.object(gc, "engine_mark"), patch.object(gc.g, "current_run", return_value="."), \
+                patch.object(gc, "hstate", return_value={"player": {"class": 5}}), \
+                patch.object(gc, "finish") as finish, patch.object(gc, "enable_debug") as debug:
+            gc.check_mon_pet()
+        self.assertFalse(finish.call_args.args[1])
+        self.assertIn("Sorceress", finish.call_args.args[2])
+        debug.assert_not_called()
+
+
 class PrivateMemory(unittest.TestCase):
     def test_smaps_rollup(self):
         proc = tempfile.mkdtemp()

@@ -1,0 +1,39 @@
+{
+  "files": [
+    {
+      "path": "act1-cathedrl-coffers-a1-epicwhiners_atlas.png",
+      "sha256": "b7d9a13f0cc20a50e0d426fcfb2be7925d537f8763fa36ab47c31e25c9e087d0",
+      "size": 4820226
+    },
+    {
+      "path": "act1-cathedrl-frescoes-a1-epicwhiners_atlas.png",
+      "sha256": "ef7e8d01aa8681aa1817896b87e723b0052cc78892aa895f2d3641254835ffaf",
+      "size": 3816272
+    },
+    {
+      "path": "act1-caves-cave-a1-epicwhiners_atlas.png",
+      "sha256": "a45e92ca67fbd46f787b4ae4bbd6d4c3f9c89351224f4658726c973d72ff8212",
+      "size": 705530
+    },
+    {
+      "path": "act1-court-archwall-a1-epicwhiners_atlas.png",
+      "sha256": "a6d6ae0aba9e201688199bff61ebf5ae312b3de1063d9e2bcc73aeb402deb655",
+      "size": 3815342
+    },
+    {
+      "path": "act1-court-outwall-a1-epicwhiners_atlas.png",
+      "sha256": "0e6f0558db7830f493c2a1bb57774a4b9e930a52fafbb6c3e1cc5a7a961f02cd",
+      "size": 5271662
+    },
+    {
+      "path": "act1-monastry-facade-a1-epicwhiners_atlas.png",
+      "sha256": "e22c669e97ebd2a4c12cd4818d092570c391f8e16b46feaf1538cb154980ff7a",
+      "size": 34731981
+    },
+    {
+      "path": "epicwhiners_floor_variants_atlas.png",
+      "sha256": "26e74298311543db6085439d64139f5fc05b85e3aa4fa7c82ff3a1836b6f59de",
+      "size": 21587992
+    }
+  ]
+}

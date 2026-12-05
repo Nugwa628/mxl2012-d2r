@@ -31,14 +31,14 @@ body:
   - type: input
     id: launcher_version
     attributes:
-      label: Downloader version
-      description: Leave empty if you did not use the downloader (or the old launcher).
+      label: Launcher version
+      description: Leave empty if you did not use the launcher (called the Downloader until December 2026).
   - type: dropdown
     id: install_method
     attributes:
       label: Install method
       options:
-        - D2R-XL 2012 Downloader
+        - D2R-XL 2012 Launcher (formerly the Downloader)
         - Manual 7z
     validations:
       required: true

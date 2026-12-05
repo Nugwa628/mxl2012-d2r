@@ -2779,7 +2779,8 @@
     "blackpantherM",
     "blackpantherM2",
     "devilcat"
-   ]
+   ],
+   "ship_unit": "mxl_m3d_familiar"
   },
   "8@": {
    "class": "new",
@@ -2996,7 +2997,8 @@
     "vengeances",
     "l4dwitch",
     "l4dwitch2"
-   ]
+   ],
+   "ship_unit": "mxl_m3d_witch"
   },
   "@3": {
    "class": "reused",

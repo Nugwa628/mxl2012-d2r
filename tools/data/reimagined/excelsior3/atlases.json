@@ -1,0 +1,55 @@
+{
+ "about": "4x atlases of the classic-art maps (tools/maps_upscale.py, docs/maps-hd.md 'Classic maps at 4K'); objects in the art store, `maps_upscale.py fetch OUT` puts them back",
+ "origin": {
+  "map": "excelsior3",
+  "slots": 401,
+  "scale": 4
+ },
+ "files": [
+  {
+   "path": "act3-jungle-trees-a3-excelsior3_atlas.png",
+   "sha256": "bafdcd6936eaae8720ec1510bb76c07b57874e3d58c98e6a9077c88ba586360e",
+   "size": 5410815
+  },
+  {
+   "path": "act3-kurast-huts-a3-excelsior3_atlas.png",
+   "sha256": "c442134cdfe668fcac820e8daee98be4a4da73d51808feb6c1b4fe0572febc54",
+   "size": 12432917
+  },
+  {
+   "path": "act3-kurast-roofs-a3-excelsior3_atlas.png",
+   "sha256": "fd9545cd562a1dfb7272a9e10baa016f71bb297c1bd2d72c0a193b1f35a40388",
+   "size": 13611297
+  },
+  {
+   "path": "act3-kurast-sets-a3-excelsior3_atlas.png",
+   "sha256": "01b9ef7a56f4d93d1ad547052b0eb1d6dec27877ba738871fe16d8242d7dc099",
+   "size": 687690
+  },
+  {
+   "path": "act3-kurast-terraces-a3-excelsior3_atlas.png",
+   "sha256": "cea2816a88f0e8b77e581efe448a56d19fe475166be75b81305cc081b9357e1f",
+   "size": 1158045
+  },
+  {
+   "path": "act3-kurast-walls-a3-excelsior3_atlas.png",
+   "sha256": "1a0060abf5acc5f4670b75b9116b0202e71b268c9ecb8928b939505d41fc2655",
+   "size": 5781567
+  },
+  {
+   "path": "excelsior3_floor_variants_atlas.png",
+   "sha256": "fda13f14ac83a1384210c931a0a453e666c09e5a67ed2379f92dde9a288d4118",
+   "size": 38040439
+  },
+  {
+   "path": "act3-kurast-huts-a3-excelsior3-extra_atlas.png",
+   "sha256": "390893faa983b5b7dfdc70241d0bb8bd346aad1792988e7e8da8734c33f90c0b",
+   "size": 742368
+  },
+  {
+   "path": "act3-kurast-terraces-a3-excelsior3-extra_atlas.png",
+   "sha256": "5c4d3da8291123b1f689d229c3b1b78f8d4780397c838f34e77fee2720aa544a",
+   "size": 134386
+  }
+ ]
+}

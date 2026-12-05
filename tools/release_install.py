@@ -85,8 +85,9 @@ def downloader(man, folder):
     players already have; with neither, it stops before anything on the slot is touched."""
     l = man.get("launcher")
     if not l:
-        built = os.path.join(ROOT, "build", "launcher", "Release", "D2R-XL-2012-Downloader.exe")
-        if os.path.isfile(built):
+        names = ("D2R-XL-2012-Launcher.exe", "D2R-XL-2012-Downloader.exe")  # the launcher; a build from before the rename
+        built = next((p for p in (os.path.join(ROOT, "build", "launcher", "Release", n) for n in names) if os.path.isfile(p)), "")
+        if built:
             print(f"release {man['version']} lists no downloader: using the built one, {built}")
             return built
         raise SystemExit(f"release {man['version']} lists no downloader and none is built here: pass --downloader <exe>")
@@ -221,7 +222,7 @@ def main():
     ap.add_argument("cmd", choices=("install", "restore", "status"))
     ap.add_argument("--slot", type=int, default=int(os.environ.get("MXL_SLOT", "0")))
     ap.add_argument("--channel", default="stable")
-    ap.add_argument("--downloader", help="a D2R-XL-2012-Downloader.exe (default: the release manifest's, sha256-checked)")
+    ap.add_argument("--downloader", help="a D2R-XL-2012-Launcher.exe (or an older -Downloader.exe; default: the release manifest's, sha256-checked)")
     ap.add_argument("--release-dll", action="store_true", help="keep the release mxl2012-core.dll (no test harness)")
     ap.add_argument("--package", help="a local release 7z (package_release.py) unpacked by hand, the alpha's player path")
     a = ap.parse_args()

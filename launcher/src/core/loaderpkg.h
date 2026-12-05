@@ -1,5 +1,5 @@
 // Install D2RLoader (docs/launcher.md "Install D2RLoader"): the release manifest's d2rloader block names the official
-// ZIP (url, version, size, sha256); the downloader fetches it only when the player asks, checks it, and puts its files
+// ZIP (url, version, size, sha256); the launcher fetches it only when the player asks, checks it, and puts its files
 // into the D2R folder. Which manifests are usable, where each ZIP entry goes, when to refuse. Portable for the tests.
 #pragma once
 
@@ -11,15 +11,17 @@
 
 namespace mxl {
 
-// D2RLoader's own site: the only host a package is downloaded from (https only).
+// Where a package may be downloaded from (https only): D2RLoader's own site (and its subdomains), and our download hosts,
+// which serve an unmodified copy of the official ZIP since d2rloader.net dropped 1.3.1 (exact host names only).
 constexpr const char* LoaderHost = "d2rloader.net";
+constexpr const char* LoaderMirrorHosts[] = {"files.wyrd.games", "dl.wyrd.games"};
 constexpr uint64_t LoaderMaxSize = 512ull << 20;
 
 // "D2RLoader-1.3.1-beta.zip" from the url, "" when the url's last segment is not a plain .zip name.
 std::string LoaderZipName(const std::string& url);
 
-// The manifest's d2rloader block can be installed: version, an https:// url on LoaderHost (or a subdomain) ending in a
-// .zip name, size (1 byte .. LoaderMaxSize) and a 64-digit sha256. `error` names the first missing or bad field.
+// The manifest's d2rloader block can be installed: version, an https:// url on LoaderHost (or a subdomain) or one of
+// LoaderMirrorHosts ending in a .zip name, size (1 byte .. LoaderMaxSize) and a 64-digit sha256. `error` names the first missing or bad field.
 bool LoaderPackageUsable(const Manifest::Loader& l, std::string& error);
 
 struct LoaderTarget {

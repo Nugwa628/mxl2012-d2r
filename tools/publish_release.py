@@ -8,8 +8,9 @@ The host serves one folder over HTTPS (Caddy file_server on dl.wyrd.games/mxl201
   releases/<v>/D2R-XL-2012-<v>.7z           the manual download for players, built ON THE SERVER from the objects
   releases/<v>/SHA256SUMS, RELEASE_NOTES-<v>.md
   objects/<sha256[0:2]>/<sha256>            raw file bytes, content-addressed, shared by every version (the downloader's source)
-  launcher/<v>/D2R-XL-2012-Downloader.exe, .sha256  (--launcher)
+  launcher/<v>/D2R-XL-2012-Downloader.exe, .sha256  (--launcher; the server's name of D2R-XL-2012-Launcher.exe, --launcher-name)
   assets/<files>                            the asset pack (--assets)
+  launcher/d2rloader/<zip>                    the pinned D2RLoader, an unmodified copy of the official zip (`loader`)
 
 `publish` sends only what the host lacks, in ONE compressed file, and lets the server do the rest (tools/dl_ingest.py,
 started there by a systemd path unit):
@@ -35,8 +36,17 @@ Targets (the site root; <incoming> is "../incoming-mxl2012" from it, a folder of
   py -3 tools/publish_release.py gc --keep 3 [--dry-run] --target ...
   py -3 tools/publish_release.py verify --url https://dl.wyrd.games/mxl2012/ [--channel stable] [--sample 200]
   py -3 tools/publish_release.py verify --url https://files.wyrd.games/mxl2012/      (the Space mirror behind Cloudflare)
+  py -3 tools/publish_release.py loader --zip D2RLoader-1.3.1-beta.zip --target ...    the launcher's D2RLoader (below)
+  py -3 tools/publish_release.py verify --loader --url https://files.wyrd.games/mxl2012/
 
-promote, gc and an --assets upload write <site>/.sync/wanted last: the server then mirrors the site to the DigitalOcean
+`loader` uploads the D2RLoader zip that tools/package_release.py's D2RLOADER pins (its url, size and sha256) to
+launcher/d2rloader/ (the url's file name), after checking the local file against the pin, and makes it readable (644).
+d2rloader.net no longer serves 1.3.1 (owner 2026-12-04): the launcher's Install D2RLoader fetches our unmodified copy.
+Why launcher/: the origin's Caddy serves it and the Space mirror copies it (tools/dl_sync.py PREFIXES), as for the
+launcher; gc removes only launcher/<launcher version>/ folders, never launcher/d2rloader/.
+`verify --loader` downloads it back over HTTP(S) and checks size and sha256 against the pin.
+
+promote, gc, `loader` and an --assets upload write <site>/.sync/wanted last: the server then mirrors the site to the DigitalOcean
 Space (tools/dl_sync.py; the ingest does the same after a publish). `list` shows the last mirror run.
 """
 import pathlib as _pl, sys as _sys; _sys.path.insert(0, str(_pl.Path(__file__).resolve().parent)); import projtemp  # noqa: E402,E702,F401  (temp files stay inside the project, tools/projtemp.py)
@@ -67,12 +77,19 @@ OBJECTS_BASE = "objects/"
 INCOMING = "../incoming-mxl2012"  # relative to the site root: /srv/dl/incoming-mxl2012 next to /srv/dl/mxl2012, not served
 INCOMING_DIR = INCOMING.rsplit("/", 1)[-1]  # for messages
 MOD_FOLDER = "mxl2012"  # the manifest's modFolder: a dist/ of another product is refused
+# The launcher exe's file name ON THE SERVER (launcher/<v>/<name>). The program was renamed from "Downloader" to "Launcher"
+# (2026-12-04; the build makes D2R-XL-2012-Launcher.exe), but the host's ingest unit accepts only this name
+# (dl_ingest.py --launcher-name, docs/hosting.md), so the exe is still published under it. Old downloaders follow the
+# manifest's launcher.path, so --launcher-name LAUNCHER_NEW_NAME works for them once the host's unit accepts that name.
 LAUNCHER_NAME = "D2R-XL-2012-Downloader.exe"
+LAUNCHER_NEW_NAME = "D2R-XL-2012-Launcher.exe"
+LAUNCHER_NAMES = (LAUNCHER_NAME, LAUNCHER_NEW_NAME)
 MANIFEST_NAME = "release-manifest.json"
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$")
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 PACK_RE = re.compile(r"^objects-[0-9a-f]{16}\.7z$")
-SYNC_WANTED = ".sync/wanted"  # touched after promote / gc / assets: the server mirrors the site to the Space (dl_sync.py)
+LOADER_DIR = "launcher/d2rloader"  # the pinned D2RLoader zip (`loader`): served by the origin and mirrored (dl_sync.py)
+SYNC_WANTED = ".sync/wanted"  # touched after promote / gc / assets / loader: the server mirrors the site to the Space (dl_sync.py)
 SYNC_STATUS = ".sync/status.json"  # the server's last mirror run; dot files are not served
 PART = ".part-"  # temp-name marker: <final name>.part-<random>
 RESUME = ".part-0"  # the temp name of a resumable upload (fixed, so the next run finds it)
@@ -179,6 +196,11 @@ class Target:
     def delete_file(self, rel):
         raise NotImplementedError
 
+    def make_readable(self, dirs, files):
+        """chmod 0755 the folders and 0644 the files (what the server's ingest writes with UMask 0022), so the web server can
+        serve a file uploaded directly. -> {rel: mode before (octal string, "?" when unknown)}."""
+        raise NotImplementedError
+
     def delete_files(self, rels):
         for rel in rels:
             self.delete_file(rel)
@@ -232,6 +254,13 @@ class DirTarget(Target):
 
     def delete_file(self, rel):
         self._p(rel).unlink(missing_ok=True)
+
+    def make_readable(self, dirs, files):
+        before = {}
+        for rel, mode in [(d, 0o755) for d in dirs] + [(f, 0o644) for f in files]:
+            before[rel] = f"{self._p(rel).stat().st_mode & 0o777:o}"
+            os.chmod(self._p(rel), mode)
+        return before
 
     def _rmdir(self, rel):
         try:
@@ -417,6 +446,28 @@ class SftpTarget(Target):
 
     def delete_file(self, rel):
         self._run([f"rm {sftp_quote(self._abs(rel))}"])
+
+    def make_readable(self, dirs, files):
+        """One session: `ls -ln` each path's parent (the mode before; sftp's ls has no -d), then chmod."""
+        paths = [(d, 0o755) for d in dirs] + [(f, 0o644) for f in files]
+        parents = sorted({r.rpartition("/")[0] for r, _ in paths})
+        cmds = [f"-ls -ln {sftp_quote(self._abs(p) if p else self.path or '.')}" for p in parents] + \
+               [f"{'-' if r in dirs else ''}chmod {m:o} {sftp_quote(self._abs(r))}" for r, m in paths]  # a folder made by
+        # someone else (assets/ by the server's owner) may refuse; the file is ours and must not
+        lines, _ = self._run(cmds)
+        before = {}
+        for r, _ in paths:
+            hit = [ln for ln in lines if not ln.startswith(ECHO) and ln.rstrip().endswith("/" + r.rpartition("/")[2])]
+            before[r] = self.mode_text(hit[0]) + " " + " ".join(hit[0].split()[2:4]) if hit else "?"
+        return before
+
+    @staticmethod
+    def mode_text(ls_line: str) -> str:
+        """'-r--r-----  1 1001 1001 ...' -> '440'."""
+        perm = ls_line.split()[0][1:10] if ls_line.split() else ""
+        if not re.fullmatch(r"[r-][w-][xsS-][r-][w-][xsS-][r-][w-][xtT-]", perm):
+            return "?"
+        return "".join(str(sum(b for b, c in zip((4, 2, 1), perm[i:i + 3]) if c not in "-ST")) for i in (0, 3, 6))
 
     def delete_files(self, rels):
         rels = list(rels)
@@ -649,9 +700,12 @@ def put_if_needed(target: Target, local: Path, rel: str, force=False, log=print)
 
 
 def publish(target: Target, dist: Path, version: str, channel, source=None, launcher=None, launcher_version=None,
-            assets=None, allow_incomplete=False, force=False, retries=RETRIES, work=None, sevenzip=None, log=print):
+            assets=None, allow_incomplete=False, force=False, retries=RETRIES, work=None, sevenzip=None, log=print,
+            launcher_name=LAUNCHER_NAME):
     """-> a dict: what happened ("state": "uploaded" | "waiting" | "published"), and the sizes."""
     version = check_version(version)
+    if launcher_name not in LAUNCHER_NAMES:
+        raise PublishError(f"--launcher-name {launcher_name}: use one of {', '.join(LAUNCHER_NAMES)}")
     man = load_manifest(dist, version, allow_incomplete, channel)
     arch = man.get("archive") or {}
     arch_path = dist / arch.get("name", "-")
@@ -674,7 +728,7 @@ def publish(target: Target, dist: Path, version: str, channel, source=None, laun
         if not (launcher_version or own):
             raise PublishError(f"{Path(launcher).name} has no version resource: give --launcher-version")
         lv = check_version(launcher_version or own)
-        pub["launcher"] = {"version": lv, "path": f"launcher/{lv}/{LAUNCHER_NAME}", "size": Path(launcher).stat().st_size,
+        pub["launcher"] = {"version": lv, "path": f"launcher/{lv}/{launcher_name}", "size": Path(launcher).stat().st_size,
                            "sha256": sha256_file(launcher)}
     objs = object_table(man["files"])
     log(f"{len(man['files'])} files = {len(objs)} distinct objects")
@@ -744,12 +798,12 @@ def publish(target: Target, dist: Path, version: str, channel, source=None, laun
     if notes.is_file():
         items.append((notes, notes.name))
     if launcher:
-        items.append((Path(launcher), LAUNCHER_NAME))
+        items.append((Path(launcher), launcher_name))
     for local, n in items:
         if n not in meta:
             meta[n] = {"size": Path(local).stat().st_size, "sha256": sha256_file(local)}
     ready = dumps({"schemaVersion": READY_SCHEMA, "version": version, "channel": channel, "force": bool(force),
-                   "objectsPack": pack_name, "objectCount": len(missing), "launcher": LAUNCHER_NAME if launcher else None,
+                   "objectsPack": pack_name, "objectCount": len(missing), "launcher": launcher_name if launcher else None,
                    "files": meta})
     total = sum(m["size"] for m in meta.values())
     log(f"uploading {len(items)} files ({total / 1e6:.1f} MB) to {INCOMING_DIR}/{version} on {target}")
@@ -779,6 +833,83 @@ def publish(target: Target, dist: Path, version: str, channel, source=None, laun
         if any(sent):
             request_sync(target, "assets", log)
     return info
+
+
+def loader_pin(pin=None) -> dict:
+    """The D2RLoader block of the releases (tools/package_release.py D2RLOADER), checked: its url must be on one of our hosts
+    and end in launcher/d2rloader/<zip name>, so the url the manifests name is the file `loader` uploads."""
+    if pin is None:
+        import package_release  # noqa: PLC0415  (only for `loader`: the packager's pin is the one truth)
+        pin = package_release.D2RLOADER
+    name = pin["url"].rsplit("/", 1)[-1]
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*\.zip", name) or not pin["url"].endswith(f"/{LOADER_DIR}/{name}") \
+            or not SHA_RE.match(pin.get("sha256", "")) or not isinstance(pin.get("size"), int):
+        raise PublishError(f"D2RLOADER url {pin['url']} is not <site>/{LOADER_DIR}/<name>.zip with a size and sha256")
+    return dict(pin, name=name, rel=f"{LOADER_DIR}/{name}")
+
+
+def upload_loader(target: Target, zip_path, pin=None, force=False, log=print) -> bool:
+    """Upload the pinned D2RLoader zip to launcher/d2rloader/<name> (unless the host has it with the same size), then ask for
+    the Space sync. Refuses a file whose name, size or sha256 is not the pin's."""
+    pin, zip_path = loader_pin(pin), Path(zip_path)
+    if zip_path.name != pin["name"]:
+        raise PublishError(f"{zip_path.name}: the pinned D2RLoader is {pin['name']}")
+    size, sha = zip_path.stat().st_size, sha256_file(zip_path)
+    if (size, sha) != (pin["size"], pin["sha256"].lower()):
+        raise PublishError(f"{zip_path}: size {size}, sha256 {sha}; the pin says {pin['size']}, {pin['sha256']}")
+    sent = put_if_needed(target, zip_path, pin["rel"], force, log)
+    # an sftp upload keeps the sftp server's umask; the web server must be able to read the file and its folders
+    before = target.make_readable(["launcher", LOADER_DIR], [pin["rel"]])
+    log("  modes before: " + ", ".join(f"{r} {m}" for r, m in before.items()) + "; now 755 / 644")
+    request_sync(target, f"loader {pin['name']}", log)
+    return sent
+
+
+STRAY_LOADER_DIRS = (LOADER_DIR, "assets/d2rloader")  # `loader --remove`: the zip's place, and a first upload's stray folder
+
+
+def remove_loader(target: Target, pin=None, log=print) -> list:
+    """Delete the pinned D2RLoader zip from launcher/d2rloader/ and assets/d2rloader/ (only that file name), and a folder it
+    leaves empty. For a retired host only: the caller refuses the live one. -> the paths removed."""
+    pin = loader_pin(pin)
+    removed = []
+    for d in STRAY_LOADER_DIRS:
+        listing = target.list_dir(d)
+        if listing and pin["name"] in listing and not listing[pin["name"]][1]:
+            target.delete_file(f"{d}/{pin['name']}")
+            removed.append(f"{d}/{pin['name']}")
+            log(f"removed {d}/{pin['name']}")
+            if not target.list_dir(d):
+                target.delete_dir(d)
+                log(f"removed empty folder {d}/")
+    if not removed:
+        log("no D2RLoader zip on this host")
+    return removed
+
+
+def live_host_refusal(target_spec: str, live_name="dl.wyrd.games", resolve=None) -> str:
+    """'' when target_spec's host is not the live download host (by name or resolved address), else the refusal."""
+    import socket
+    from urllib.parse import urlparse
+    host = urlparse(target_spec).hostname if target_spec.startswith("sftp://") else None
+    if not host:
+        return f"--remove needs an sftp:// target of a retired host, not {target_spec!r}"
+    resolve = resolve or (lambda n: {i[4][0] for i in socket.getaddrinfo(n, None)})
+    try:
+        live = resolve(live_name)
+        mine = resolve(host)
+    except OSError as e:
+        return f"--remove: cannot resolve {live_name} or {host} ({e}); refusing"
+    return f"--remove refused: {host} is the live download host ({live_name})" if live & mine else ""
+
+
+def verify_loader(base, pin=None, log=print) -> str:
+    """Download <base>/launcher/d2rloader/<name> and check size and sha256 against the pin. -> the url."""
+    pin = loader_pin(pin)
+    url = base.rstrip("/") + "/" + pin["rel"]
+    verify_file(url, pin["size"], pin["sha256"].lower())
+    log(f"{url}: {pin['size']} bytes, sha256 ok")
+    return url
 
 
 def write_channel(target: Target, channel: str, version: str, man_sha: str, log=print):
@@ -1024,7 +1155,10 @@ def main(argv=None) -> int:
     p.add_argument("--dist", type=Path, default=ROOT / "dist", help="package_release.py output folder (default: dist)")
     p.add_argument("--stage", type=Path, help="read file bytes from this mxl2012/ folder instead of the 7z")
     p.add_argument("--work", type=Path, help="where the objects 7z is built and kept (default: <dist>/upload/<version>)")
-    p.add_argument("--launcher", type=Path, help="D2R-XL-2012-Downloader.exe to publish with this release")
+    p.add_argument("--launcher", type=Path, help=f"the launcher exe ({LAUNCHER_NEW_NAME}) to publish with this release")
+    p.add_argument("--launcher-name", choices=LAUNCHER_NAMES, default=LAUNCHER_NAME,
+                   help=f"its file name on the server (default {LAUNCHER_NAME}: the host's ingest accepts only that one "
+                        f"until its --launcher-name is changed, docs/hosting.md)")
     p.add_argument("--launcher-version", help="default: the exe's own version resource (must agree when given)")
     p.add_argument("--assets", type=Path, help="folder of asset-pack files for assets/ (uploaded directly)")
     p.add_argument("--allow-incomplete", action="store_true", help="accept a --no-data package (test channel / --no-channel only)")
@@ -1044,22 +1178,45 @@ def main(argv=None) -> int:
     p.add_argument("--keep", type=int, required=True, help="newest N versions to keep (channel versions are always kept)")
     p.add_argument("--dry-run", action="store_true")
 
+    p = sub.add_parser("loader", help="upload the pinned D2RLoader zip (package_release.py D2RLOADER) to launcher/d2rloader/")
+    common(p)
+    p.add_argument("--zip", type=Path, help="the official zip; its name, size and sha256 must be the pin's (needed to upload)")
+    p.add_argument("--force", action="store_true", help="upload even when the host has a file of the same name and size")
+    p.add_argument("--remove", action="store_true",
+                   help="instead delete the pinned zip from a RETIRED host (launcher/ and assets/d2rloader/); the live one is refused")
+
     p = sub.add_parser("verify", help="fetch channel, manifest, objects and the 7z over HTTP(S) and check the hashes")
     p.add_argument("--url", required=True, help="site root, e.g. https://dl.wyrd.games/mxl2012/")
+    p.add_argument("--loader", action="store_true", help="check only the pinned D2RLoader zip (size, sha256)")
     p.add_argument("--channel", choices=CHANNELS, default="stable")
     p.add_argument("--sample", type=int, default=0, help="check only N objects spread over the set (default: all)")
 
     a = ap.parse_args(argv)
     try:
         if a.cmd == "verify":
-            verify_url(a.url, a.channel, a.sample)
+            if a.loader:
+                verify_loader(a.url)
+            else:
+                verify_url(a.url, a.channel, a.sample)
             return 0
+        if a.cmd == "loader" and a.remove:
+            spec = a.target or os.environ.get("MXL_PUBLISH_TARGET", "")
+            refusal = live_host_refusal(spec)
+            if refusal:
+                raise PublishError(refusal)
         target = open_target(a.target, a.identity)
         if a.cmd == "publish":
             source = DirSource(a.stage) if a.stage else None
             channel = None if a.no_channel else a.channel
             publish(target, a.dist, a.version, channel, source, a.launcher, a.launcher_version, a.assets,
-                    a.allow_incomplete, a.force, a.retries, a.work)
+                    a.allow_incomplete, a.force, a.retries, a.work,
+                    launcher_name=a.launcher_name)
+        elif a.cmd == "loader" and a.remove:
+            remove_loader(target)
+        elif a.cmd == "loader":
+            if not a.zip:
+                raise PublishError("loader: --zip is needed to upload (or --remove)")
+            upload_loader(target, a.zip, force=a.force)
         elif a.cmd == "promote":
             promote(target, a.version, a.channel)
         elif a.cmd == "list":

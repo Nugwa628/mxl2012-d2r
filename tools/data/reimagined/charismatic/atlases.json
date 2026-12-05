@@ -1,0 +1,40 @@
+{
+ "about": "4x atlases of the classic-art maps (tools/maps_upscale.py, docs/maps-hd.md 'Classic maps at 4K'); objects in the art store, `maps_upscale.py fetch OUT` puts them back",
+ "origin": {
+  "map": "charismatic",
+  "slots": 117,
+  "scale": 4
+ },
+ "files": [
+  {
+   "path": "charismatic_floor_variants_atlas.png",
+   "sha256": "611a7650bb0ccd9f69f2530fd13c78fe51bac43dff80b5bb8da645cb86ab9695",
+   "size": 6889671
+  },
+  {
+   "path": "expansion-zakarum-exterior-a5-charismatic_atlas.png",
+   "sha256": "26110774c6a363ac6344f102f99016304dfb4730005e5fef3b68722a47fe6d66",
+   "size": 11529295
+  },
+  {
+   "path": "expansion-zakarum-foregate-a5-charismatic_atlas.png",
+   "sha256": "91163df48998d434fcc903c752460800f00169950c126b697a821768a61b3a6c",
+   "size": 15515002
+  },
+  {
+   "path": "expansion-zakarum-interior-a5-charismatic_atlas.png",
+   "sha256": "56ed71008e248985508e88349bb2d6d5dea9c9b31ce1c6039a3b4c6b40766b96",
+   "size": 4714628
+  },
+  {
+   "path": "expansion-zakarum-plaza-a5-charismatic_atlas.png",
+   "sha256": "3dc6f1b131f4f0310242f27d95c8f084abb6b7edefb24f9db487dd6c45028498",
+   "size": 1486460
+  },
+  {
+   "path": "expansion-zakarum-plaza-a5-charismatic-extra_atlas.png",
+   "sha256": "7107337714786381c5b44b7c47e6280975e1dc91de42fa83d3e98d473c00386f",
+   "size": 290483
+  }
+ ]
+}

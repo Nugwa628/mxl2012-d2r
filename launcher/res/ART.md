@@ -1,11 +1,11 @@
-# Downloader art (D2R-XL 2012)
+# Launcher art (D2R-XL 2012)
 
 The background is the owner's art; the panel and the icon are original and procedural, made by the scripts in
 `tools/launcher_art/` from noise, gradients and polygons (no source images, no AI image service).
 
 | File | Size / format | Used for |
 |---|---|---|
-| `background.png` | 960 x 640, PNG RGB | window background, drawn 1:1 (the canvas is its size). **Owner art**, made by the project owner for the downloader (2026-10-28, "option B"): a black eclipse over rune-carved spires, with the title "D2R-XL 2012" and the subtitle "MEDIAN XL 2012 FOR DIABLO II: RESURRECTED" baked in. Converted from the owner's `D2R_XL_top_center_loop.webp` (960 x 640, one frame) to PNG with no scaling. **MIT** as part of the downloader (owner, 2026-11-17; NOTICE.md). No generator: do not regenerate or edit it with the tools |
+| `background.png` | 960 x 640, PNG RGB | window background, drawn 1:1 (the canvas is its size). **Owner art**, made by the project owner for the launcher (2026-10-28, "option B"): a black eclipse over rune-carved spires, with the title "D2R-XL 2012" and the subtitle "MEDIAN XL 2012 FOR DIABLO II: RESURRECTED" baked in. Converted from the owner's `D2R_XL_top_center_loop.webp` (960 x 640, one frame) to PNG with no scaling. **MIT** as part of the launcher (owner, 2026-11-17; NOTICE.md). No generator: do not regenerate or edit it with the tools |
 | `popup-window.png` | 500 x 170, PNG RGBA (transparent corners, ~98 % opaque stone) | the status panel at (230,262) |
 | `icon.ico` | 256 (PNG), 128, 64, 48, 32, 16 (BMP), 32-bit alpha | exe icon |
 | `comment.svg` | SVG, viewBox 512 | the "report a problem" link icon: a speech bubble with three dots, drawn for this project (plain path data, MIT) |

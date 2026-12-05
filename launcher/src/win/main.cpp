@@ -1,4 +1,4 @@
-// D2R-XL 2012 Downloader: the window (window.cpp: D2R folder, D2RLoader check, Install / Update / Repair / Uninstall) or,
+// D2R-XL 2012 Launcher: the window (window.cpp: D2R folder, D2RLoader check, Install / Update / Repair / Uninstall) or,
 // with --cli, the same actions from a terminal (used by the tests, docs/launcher.md "Command line").
 #include "app.h"
 #include "../core/paths.h"
@@ -19,13 +19,13 @@ using namespace mxl;
 namespace {
 
 const wchar_t* Usage =
-	L"D2R-XL-2012-Downloader.exe [--cli status|detect|install|update|repair|uninstall|cleanup|self-update|fix-default-mod|remove-stray-plugins|install-loader|play] [options]\n"
-	L"  cleanup          after uninstall: remove the downloader's own files in the data folder (save copies stay)\n"
+	L"D2R-XL-2012-Launcher.exe [--cli status|detect|install|update|repair|uninstall|cleanup|self-update|fix-default-mod|remove-stray-plugins|install-loader|play] [options]\n"
+	L"  cleanup          after uninstall: remove the launcher's own files in the data folder (save copies stay)\n"
 	L"  --data-dir DIR   state, download and log (default %LOCALAPPDATA%\\mxl2012)\n"
 	L"  --site URL|DIR   download site root (default https://files.wyrd.games/mxl2012/; backup https://dl.wyrd.games/mxl2012/; http://, file:// or a folder for tests)\n"
 	L"  --channel NAME   release channel: stable (default) or test\n"
 	L"  --game-dir DIR   your D2R folder (default: found via Battle.net / Steam); D2R-XL 2012 goes into DIR\\mods\\mxl2012\n"
-	L"  --replace        replace a mods\\mxl2012 that the downloader did not install\n"
+	L"  --replace        replace a mods\\mxl2012 that the launcher did not install\n"
 	L"  --via auto|7z|objects  how files are fetched (default auto: the 7z for a fresh install, objects for an update)\n"
 	L"  --snapshot FILE  write the window as a PNG and exit\n";
 
@@ -80,13 +80,13 @@ Cli ParseArgs() {
 
 void SetupLog(const Options& o, bool console) {
 	std::wstring data = o.dataDir.empty() ? Wide(DefaultDataDir(Utf8(KnownFolder(0)))) : o.dataDir;
-	if (OfficialMedianXLFolder(data))  // never write into the official Median XL's folders (the downloader refuses them)
+	if (OfficialMedianXLFolder(data))  // never write into the official Median XL's folders (the launcher refuses them)
 		data = Wide(DefaultDataDir(Utf8(KnownFolder(0))));
 	LogInit(JoinPath(data, L"launcher.log"), console);
 }
 
 // A crash or an uncaught C++ exception writes one line before the process ends (Windows Error Reporting still sees the
-// crash). With WindowCloseLine and the exit line, every way the downloader ends by itself is in the log.
+// crash). With WindowCloseLine and the exit line, every way the launcher ends by itself is in the log.
 LONG WINAPI OnCrash(EXCEPTION_POINTERS* e) {
 	static LONG once = 0;
 	if (InterlockedExchange(&once, 1) == 0)
@@ -95,7 +95,7 @@ LONG WINAPI OnCrash(EXCEPTION_POINTERS* e) {
 }
 
 void OnTerminate() {
-	LogCrash("crash: an uncaught C++ exception; the downloader ends");
+	LogCrash("crash: an uncaught C++ exception; the launcher ends");
 	std::abort();
 }
 
@@ -111,7 +111,7 @@ int RunCli(Cli& c) {
 	if (!AttachConsole(ATTACH_PARENT_PROCESS))
 		AllocConsole();
 	SetupLog(c.opt, true);
-	Log(std::string("D2R-XL 2012 Downloader ") + LauncherVersion + " --cli " + Utf8(c.command) + " (" + ProcessOrigin() + ")");
+	Log(std::string("D2R-XL 2012 Launcher ") + LauncherVersion + " --cli " + Utf8(c.command) + " (" + ProcessOrigin() + ")");
 	if (c.command == L"detect") {
 		auto found = FindD2RInstalls();
 		if (found.empty())
@@ -189,15 +189,15 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
 	Launcher::RemoveOldExe();
 	Cli c = ParseArgs();
 	if (c.bad) {
-		MessageBoxW(nullptr, Usage, L"D2R-XL 2012 Downloader", MB_ICONINFORMATION);
+		MessageBoxW(nullptr, Usage, L"D2R-XL 2012 Launcher", MB_ICONINFORMATION);
 		return 2;
 	}
 	InstallCrashLog();
 	if (!c.command.empty())
 		return RunCli(c);
 	SetupLog(c.opt, false);
-	Log(std::string("D2R-XL 2012 Downloader ") + LauncherVersion + " (window, " + ProcessOrigin() + ")");
+	Log(std::string("D2R-XL 2012 Launcher ") + LauncherVersion + " (window, " + ProcessOrigin() + ")");
 	int code = RunWindow(inst, c.opt, c.snapshot);
-	Log("D2R-XL 2012 Downloader ends (exit code " + std::to_string(code) + ")");
+	Log("D2R-XL 2012 Launcher ends (exit code " + std::to_string(code) + ")");
 	return code;
 }

@@ -1053,11 +1053,12 @@ def release_seat(n, owner):
             shutil.rmtree(seat_path(k), ignore_errors=True)
 
 
-def acquire(n, owner, pid=None, seat_wait=None):
+def acquire(n, owner, pid=None, seat_wait=None, session=False):
     """Take the lock of slot N. Returns (ok, message). Stale locks (owner pid gone) are replaced. pid=0 marks a manual
     lock (command line `lock N`): it is never treated as stale and lasts until `unlock N`. With <locks>/budget.json a
     seat (game.seat.K) is taken first and released again when the slot lock cannot be taken (take_seat; seat_wait
-    seconds of waiting for one, default env MXL_SEAT_WAIT or 0)."""
+    seconds of waiting for one, default env MXL_SEAT_WAIT or 0). A live-PID session survives nested releases
+    until the outer owner calls release(manual=True)."""
     os.makedirs(LOCK_ROOT, exist_ok=True)
     pid = os.getpid() if pid is None else pid
     info = lock_info(n)
@@ -1098,7 +1099,7 @@ def acquire(n, owner, pid=None, seat_wait=None):
             return give_back(f"lock {p} taken just now")
         made.append(p)
         with open(os.path.join(p, "owner.txt"), "w", encoding="utf-8") as f:
-            f.write(f"{owner} pid={pid} {datetime.datetime.now():%Y-%m-%d %H:%M:%S}")
+            f.write(f"{owner} pid={pid} {datetime.datetime.now():%Y-%m-%d %H:%M:%S}" + (" session" if session else ""))
     return True, f"lock {made[0]} taken by {owner}{seat_note}"
 
 
@@ -1117,7 +1118,7 @@ def release(n, owner=None, manual=False):
     path, txt = info
     if owner is not None and (not txt or txt.split()[0] != owner):
         return False
-    if owner is not None and not manual and _owner_pid(txt) == 0:
+    if owner is not None and not manual and (_owner_pid(txt) == 0 or "session" in txt.split()[2:]):
         return True  # the lane's session lock: kept until its own `unlock N`
     import slot_share
     if slot_share.pending(n):  # a run's snapshot of the shared D2RLoader files: back before anyone else gets the slot

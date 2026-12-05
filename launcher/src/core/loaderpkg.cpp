@@ -52,8 +52,15 @@ bool LoaderPackageUsable(const Manifest::Loader& l, std::string& error) {
 	}
 	std::string host = u.substr(8, u.find_first_of("/?#:", 8) - 8);
 	std::string official = LoaderHost;
-	if (host != official && !(host.size() > official.size() + 1 && host.compare(host.size() - official.size() - 1, std::string::npos, "." + official) == 0)) {
-		error = "the D2RLoader download is not on " + official + " (d2rloader.url " + l.url + ")";
+	bool allowed = host == official ||
+	               (host.size() > official.size() + 1 && host.compare(host.size() - official.size() - 1, std::string::npos, "." + official) == 0);
+	std::string hosts = official;
+	for (const char* mirror : LoaderMirrorHosts) {
+		allowed = allowed || host == mirror;
+		hosts += std::string(" or ") + mirror;
+	}
+	if (!allowed) {
+		error = "the D2RLoader download is not on " + hosts + " (d2rloader.url " + l.url + ")";
 		return false;
 	}
 	if (LoaderZipName(l.url).empty()) {

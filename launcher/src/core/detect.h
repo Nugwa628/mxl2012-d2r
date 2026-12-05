@@ -7,7 +7,7 @@
 
 namespace mxl {
 
-// The downloader never refuses to install or to start the game because of D2R's version or build number: the plugins are
+// The launcher never refuses to install or to start the game because of D2R's version or build number: the plugins are
 // not tied to a game build or version (docs/plugin-plan.md 1.2). Each part of a plugin checks the running code itself and
 // turns itself off when it is not what it expects (plugin/src/image_guard_logic.h). The version found is shown as
 // information only.

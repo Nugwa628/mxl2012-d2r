@@ -7,7 +7,8 @@ screenshots. Viewer only: it never runs the game and never writes game files or 
 
 Code: `tools/hdkit/view/mapview/` (ds1.py, dt1.py, world.py, frame.py, classic.py, hd.py, edit.py, api.py, cli.py,
 webmap.py), the page `tools/hdkit/view/web/map.html` + `map.js`, the MCP tools in `tools/hdkit/view/mcp_server.py`, tests
-`tools/tests/test_mapview.py` (synthetic `.ds1` / `.dt1` only). Outputs: `/d2work/runs/mapview/<map>/` (`MAPVIEW_OUT`).
+`tools/tests/test_mapview.py` (synthetic `.ds1` / `.dt1` only). Outputs go under `MAPVIEW_OUT` or the site output folder. A standalone checkout defaults to `mapview-out/`. The MXL site uses the legacy sibling `runs/`
+when present or the project runs folder otherwise. The `mapview_runs` key in `machine.json` overrides that choice.
 
 ## Commands
 
@@ -39,14 +40,14 @@ sheet), `map_cell`, `map_edit_init`, `map_edit`. HD renders pass the GPU gate fi
 
 ## Data
 
-* Classic: the `.ds1` and tables from the mod's MPQ extract (`tools/maps_hd.default_extract()`) or D2R's extract
-  (`default_d2r()`); tile files: the lvlprest rows naming the map -> their level's LevelType -> lvltypes `File 1..32`
+* Classic: the `.ds1` and tables from the mod or base game extract (`MAPVIEW_MOD_EXTRACT` and `MAPVIEW_D2R_EXTRACT`
+  override the site defaults); tile files: the lvlprest rows naming the map -> their level's LevelType -> lvltypes `File 1..32`
   selected by `Dt1Mask` (the game's rule, as `tools/maps_hd.py`); maps no level uses fall back to the ds1edit file list
   stored in the `.ds1`. The first file that has a key wins. The act palette (`data/global/palette/actN/pal.dat`) is not
   in the extracts: it is read through hdkit's CASC root (slot 5's game folder, read-only, cached).
 * HD: the preset `hd/env/preset/mxl2012/<map>.json` (Median's own maps after the build, `tools/ds1_paths.py`) or
   `hd/env/preset/<map>.json`, over the roots: a working copy, the built mod data (`MAPVIEW_MOD_DATA`, default the newest
-  `/d2work/runs/relpkg/*/mxl2012/mxl2012.mpq/data`), CASC.
+  release package below the site runs folder), CASC.
 * Object names: type 1 through the act's MonPreset rows, else MonStats rows; type 2 through ObjPreset (D2R's, Median ships
   none) and Objects. Monster ids of Median maps are shown as Median numbered them (the extract is before the remap).
 
@@ -86,7 +87,7 @@ skipped).
   projection axis is within 45 degrees of vertical) as alpha-blended quads 0.03 units above the ground, scale.x x scale.z,
   alpha = albedo alpha x stomp (or weight). Decals on walls are counted, not drawn.
 * **Materials** (`gr2.material_params`): `AlphaThreshold` (or an enabled `PrimaryAlphaThreshold`) cuts, `AlphaIntensity`
-  blends (premultiplied, drawn after the opaque pass back to front), `EmissiveIntensity` adds albedo x MaskTexture x the
+  blends (premultiplied, drawn after the opaque pass back to front), `EmissiveIntensity` adds albedo x (1 - ORM alpha) x the
   intensity. Before this the blood, grunge and carpet overlays drew as opaque grey or red squares and sprite trees as
   rectangles.
 * **Light** (`--rig vis`): the biome's vis file (`day` when the biome has several) through `rig.from_vis` with the
@@ -122,7 +123,7 @@ rows); the cell's combined walk flags; the `.ds1` objects on it; the preset enti
 `--near` cells): index, name, components, model, prefab, transform, light.
 
 Working copies (`edit.py`): `map edit init <map>` copies the `.ds1` and the preset to
-`/d2work/runs/mapview/work/<map>/data/...` (same logical paths); `tile`, `obj-add/move/remove` (sub-tile coordinates),
+`<site output>/work/<map>/data/...` (same logical paths, `MAPVIEW_WORK` overrides the work root); `tile`, `obj-add/move/remove` (sub-tile coordinates),
 `ent-add/move/remove` (world units) edit the copy and log to `edits.jsonl`; `show` lists the edits and the changed
 cells. Renders and `cell` take `--work <folder>`. Writes are checked to stay inside the copy and never land in
 `/d2work/slots`, the extracts or `/games`. The `.ds1` writer copies everything but the layer stream and the object block,
@@ -152,7 +153,7 @@ address space.
 ### Rounds page (showing results)
 
 `http://127.0.0.1:8766/rounds` on the same server shows prepared pictures, read-only: a round folder
-(`$MXL_ROUNDS`, default `/d2work/runs/hdmaps2/rounds/<round>/<map or crop>/`) holds `<n>_<label>.png` pictures of one
+(`MAPVIEW_ROUNDS`, then `MXL_ROUNDS`, then the site rounds folder) holds `<n>_<label>.png` pictures of one
 frame (classic, shipped HD, new builds) and an optional `note.txt`. The page shows them side by side with one pan/zoom,
 as a flicker (keys 1-9, space) or as a wipe (the split follows the mouse); `1:1` is the 4K screen size when the
 pictures were rendered at scale 3.6. `[` / `]` step through the maps. `tools/maps_rounds.py crop|whole` renders such a

@@ -90,6 +90,15 @@ class Prior(unittest.TestCase):
             vanilla_only = [r for r in hm.parse_prior_report(f) if r["code"] in ("Q2", "Q3")]
             self.assertIsNone(hm.prior_entry(self.paths(Path(t)), vanilla_only, {}))
 
+    def test_shipped_unit_alone_keeps_the_prior_donor(self):
+        with tempfile.TemporaryDirectory() as t:
+            f = Path(t) / "r.md"
+            f.write_text(self.REPORT)
+            rows = [r for r in hm.parse_prior_report(f) if r["donor"] == "wolf"]
+            entry = hm.donor_entry(None, self.paths(Path(t)), "q1", {"class": "reused"}, [],
+                                   {"ship_unit": "panther"}, {"q1": rows}, {})
+        self.assertEqual((entry["donor"], entry["source"]), ("wolf", "reused"))
+
 
 class Classify(unittest.TestCase):
     def setUp(self):
@@ -378,8 +387,12 @@ class Committed(unittest.TestCase):
 
     def test_pins_are_used_and_new_tokens_are_all_pinned(self):
         for tok, p in self.pins["tokens"].items():
-            self.assertEqual(self.tokens[tok]["donor"], p["donor"], tok)
-            self.assertEqual(self.tokens[tok]["source"], "pin", tok)
+            if "donor" in p:
+                self.assertEqual(self.tokens[tok]["donor"], p["donor"], tok)
+                self.assertEqual(self.tokens[tok]["source"], "pin", tok)
+            else:
+                self.assertEqual(self.tokens[tok]["ship_unit"], p["ship_unit"], tok)
+                self.assertEqual(self.tokens[tok]["source"], "reused", tok)
         for tok, e in self.tokens.items():
             if e["class"] == "new":
                 self.assertIn(tok, self.pins["tokens"])

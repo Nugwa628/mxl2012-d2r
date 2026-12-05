@@ -245,6 +245,56 @@ class HandleTest(unittest.TestCase):
         self.assertEqual(got, {(1, 1, 0): (1, 0, 3), (2, 1, 0): (15, 2, 1), (3, 3, 0): (12, 0, 1), (1, 1, 1): (12, 0, 1)})
         self.assertEqual({v.key for *_r, v in handle().walls({15})}, {(15, 2, 1)})
 
+    def test_a_north_corner_draws_both_parts_and_a_hidden_cell_nothing(self):
+        corner = dt1([(3, 1, 2, 1, 0, 0, (80, -200, 80, 200, 5)), (4, 1, 2, 1, 0, 0, (0, -200, 80, 200, 6)),
+                      (1, 0, 3, 1, 0, 0, (60, -200, 40, 200, 5))])
+        ds = FakeDs(8, 8, [{(2, 2): (dword(1, 2), 3), (4, 4): (dword(0, 3), 1), (5, 5): (dword(0, 3) | 1 << 31, 1),
+                            (6, 6): (dword(0, 3) & ~0xFF, 1)}], [{}])
+        h = ss.MapHandle("x/c.ds1", ds, [("x/c.dt1", corner)], 1, PALETTE)
+        got = [(x, y, v.key) for x, y, _n, v in h.walls()]
+        self.assertEqual(got, [(2, 2, (3, 1, 2)), (2, 2, (4, 1, 2)), (4, 4, (1, 0, 3))])   # the game draws 4 with every 3
+        self.assertEqual([v.key for *_r, v in h.walls({3})], [(3, 1, 2)])                  # 4 only when it is drawn at all
+        h.walls()
+        self.assertEqual((h.extra_keys, h.tile_group((4, 1, 2)), h.tile_group((3, 1, 2))),
+                         ({(4, 1, 2)}, ss.group_of("x/c.dt1", 1) + ss.EXTRA, ss.group_of("x/c.dt1", 1)))
+        ds._walls[0][(7, 7)] = (dword(1, 2), 4)                                             # stored in a cell: its own group
+        h.walls()
+        self.assertEqual(h.extra_keys, set())
+
+    def test_doorway_maps_are_classic_maps_and_keep_their_atlases(self):
+        """Every DOOR_MAPS stem is a map of sprite_classic.json; all but rockisdead (doorways in its own atlas since it was
+        listed) draw them from EXTRA groups, so the atlases of main and of the repaints keep their layout."""
+        stems = {Path(m).stem.lower() for m in ss.listed_maps(ss.CLASSIC_LIST)}
+        self.assertLessEqual(ss.DOOR_MAPS, stems)
+        self.assertEqual(ss.DOOR_MAPS - ss.LATE_DOORS, {"rockisdead"})
+        self.assertIn("desertpeak", ss.LATE_DOORS)
+
+    def test_late_doorways_are_drawn_from_the_extra_group(self):
+        tiles = dt1([(11, 1, 0, 1, 0, 0, (0, -100, 80, 100, 5)), (1, 0, 3, 1, 0, 0, (60, -200, 40, 200, 5))])
+        ds = FakeDs(8, 8, [{(2, 2): (dword(1, 0), 11), (3, 3): (dword(0, 3), 1)}], [{}])
+        self.assertIn("inarius", ss.LATE_DOORS & ss.DOOR_MAPS)
+        late = ss.MapHandle("act1/cathedrl/inarius.ds1", ds, [("x/c.dt1", tiles)], 1, PALETTE)
+        old = ss.MapHandle("expansion/icecave/rockisdead.ds1", ds, [("x/c.dt1", tiles)], 5, PALETTE)
+        for h in (late, old):
+            self.assertEqual(sorted(v.key for *_r, v in h.walls(ss.DRAWN | ss.SPECIAL)), [(1, 0, 3), (11, 1, 0)])
+        self.assertEqual((late.extra_keys, old.extra_keys), ({(11, 1, 0)}, set()))
+        self.assertTrue(late.tile_group((11, 1, 0)).endswith(ss.EXTRA))
+
+    def test_extra_art_takes_the_tone_of_its_repainted_right_part(self):
+        names = {"r": ss.tile_name((3, 1, 2), 0), "l": ss.tile_name((4, 1, 2), 0)}
+        base = np.zeros((64, 64, 4), np.uint8)
+        base[:20, :10] = (100, 100, 100, 255)
+        base[:20, 4:6, :3] = 120                                        # classic right part: mean 102, some spread
+        art = base.repeat(2, 0).repeat(2, 1)
+        art[..., :3] = np.where(art[..., 3:] > 0, art[..., :3] // 2, 0)  # the repaint is half as bright
+        left = np.zeros((64, 64, 4), np.uint8)
+        left[:20, :10] = (110, 110, 110, 255)
+        got = ss.extra_art(left, {names["l"]: (0, 0)}, {names["l"]: (0, -20, 10, 0)},
+                            (base, {names["r"]: (0, 0)}, {names["r"]: (0, -20, 10, 0)}, art, 2))
+        self.assertEqual(got.shape, (128, 128, 4))
+        self.assertTrue(50 <= got[5, 5, 0] <= 60)                     # 110 toned as 102 -> 51 with half the spread
+        self.assertEqual(got[100, 100, 3], 0)
+
     def test_floors_drawn_are_those_that_block(self):
         h = handle()
         self.assertEqual([(x, y, v.key) for x, y, _n, v in h.floors("blocked")], [(1, 1, (0, 0, 2)), (6, 6, (0, 0, 2))])
@@ -378,6 +428,130 @@ class AtlasTest(unittest.TestCase):
 
 # ---- scene ---------------------------------------------------------------------------------------------------------------------
 class FloorEdgeTest(unittest.TestCase):
+    def test_tran_paving_uses_each_classic_variants_tone_after_repaint(self):
+        import maps_upscale
+        key = (0, 22, 0, 3)
+        source = np.full((79, 160, 4), (27, 23, 22, 255), dtype=np.uint8)
+        pixels = np.full((158, 320, 4), (15, 14, 13, 211), dtype=np.uint8)
+        pixels[:, ::2, :3] += 4
+        maps_upscale.match_paving_tone(pixels, source, {key: (0, 0)}, {key: (0, 0, 160, 79)}, 2)
+        np.testing.assert_array_equal(pixels[0, :2, :3].mean(axis=0), source[0, 0, :3])
+        self.assertTrue(np.all(pixels[:, ::2, :3] - pixels[:, 1::2, :3] == 4))
+        self.assertTrue(np.all(pixels[..., 3] == 211))
+
+    def test_duncraig_matches_every_complete_floor_variant(self):
+        import maps_upscale
+        source = np.full((79, 160, 4), (50, 46, 40, 255), dtype=np.uint8)
+        places, rects = {(0, 0, 10, 0): (0, 0)}, {(0, 0, 10, 0): (0, 0, 160, 79)}
+        pixels = np.full((158, 320, 4), (40, 38, 34, 200), dtype=np.uint8)
+        maps_upscale.match_paving_tone(pixels.copy(), source, places, rects, 2)    # Tran's mains: not a paving tile
+        maps_upscale.match_paving_tone(pixels, source, places, rects, 2, None)
+        np.testing.assert_array_equal(pixels[0, 0, :3], (50, 46, 40))
+        self.assertTrue(np.all(pixels[..., 3] == 200))
+        self.assertEqual(ss.TONE_MATCH["epicwhiners"], None)
+
+    def test_shadow_lift_raises_only_the_dark_end_to_classic(self):
+        import maps_upscale
+        source = np.zeros((20, 20, 4), dtype=np.uint8)
+        source[..., 3] = 255
+        source[..., :3] = np.linspace(6, 120, 400).reshape(20, 20, 1).astype(np.uint8)
+        pixels = np.repeat(np.repeat(source, 2, 0), 2, 1).copy()
+        pixels[..., :3] = np.clip(pixels[..., :3].astype(int) - np.where(pixels[..., :3] < 30, 4, 0), 0, 255)
+        pixels[..., 3] = 180
+        before = pixels.copy()
+        maps_upscale.lift_shadows(pixels, source, {"t": (0, 0)}, {"t": (0, 0, 20, 20)}, 2)
+        self.assertTrue(np.all(pixels[..., 3] == 180))
+        self.assertGreater(int(pixels[0, 0, 0]), int(before[0, 0, 0]))           # the darkest values come up
+        np.testing.assert_array_equal(pixels[-1, -1], before[-1, -1])          # highlights stay
+        order = np.argsort(before[..., 0].ravel(), kind="stable")
+        self.assertTrue(np.all(np.diff(pixels[..., 0].ravel()[order].astype(int)) >= 0))   # tone order kept
+
+    def test_shadow_lift_leaves_art_already_as_dark_as_classic(self):
+        import maps_upscale
+        source = np.full((20, 20, 4), 40, dtype=np.uint8)
+        source[..., 3] = 255
+        pixels = np.full((40, 40, 4), 40, dtype=np.uint8)
+        before = pixels.copy()
+        maps_upscale.lift_shadows(pixels, source, {"t": (0, 0)}, {"t": (0, 0, 20, 20)}, 2)
+        np.testing.assert_array_equal(pixels, before)
+
+    @staticmethod
+    def _void_atlas(scale=2):
+        """Two DT1 floor diamonds side by side: a void tile (flat (8, 4, 4)) and stone; imported art paints the void black."""
+        pad = ws.PAD
+        rows, cols = np.ogrid[:79, :160]
+        left = 2 * np.abs(rows - 39)
+        diamond = (cols >= left) & (cols < 160 - left)
+        source = np.zeros((79 + 2 * pad, 2 * (160 + 2 * pad), 4), np.uint8)
+        void, stone = (0, 4, 18, 0), (0, 20, 1, 0)
+        places = {void: (pad, pad), stone: (160 + 3 * pad, pad)}
+        rects = {void: (0, 0, 160, 79), stone: (0, 0, 160, 79)}
+        for key, rgb in ((void, (8, 4, 4)), (stone, (40, 31, 22))):
+            ax, ay = places[key]
+            source[ay:ay + 79, ax:ax + 160][diamond] = (*rgb, 255)
+        px = source.repeat(scale, 0).repeat(scale, 1)
+        vx, vy = places[void]
+        px[vy * scale:(vy + 79) * scale, vx * scale:(vx + 160) * scale, :3] = 0     # the repaint: black void
+        return source, px, places, rects, void, stone
+
+    def test_void_floors_are_flat_near_black_complete_diamonds(self):
+        import maps_upscale
+        source, _px, places, rects, void, stone = self._void_atlas()
+        self.assertEqual(maps_upscale.void_floors(source, places, rects), [void])
+        ax, ay = places[void]
+        tile = source[ay:ay + 79, ax:ax + 160]
+        tile[40, 80, :3] = (12, 4, 4)                       # one pixel at the cut: dark art, not fill
+        self.assertEqual(maps_upscale.void_floors(source, places, rects), [])
+
+    def test_void_floor_edges_stay_black_and_other_tiles_keep_their_padding(self):
+        import maps_upscale
+        scale, pad = 2, ws.PAD
+        source, px, places, rects, void, stone = self._void_atlas(scale)
+        old = px.copy()
+        maps_upscale.pad_floor_edges(old, source, places, rects, scale, pad, 16)
+        vx, vy = places[void]
+        box = (slice((vy - pad) * scale, (vy + 79 + pad) * scale), slice((vx - pad) * scale, (vx + 160 + pad) * scale))
+        self.assertGreater(int(old[box][..., :3].max()), 0)  # the bug: DT1 colour blended back along the void's edges
+        new = px.copy()
+        guide = maps_upscale.clear_void_floors(new, source, places, rects, scale, pad)
+        maps_upscale.pad_floor_edges(new, guide, places, rects, scale, pad, 16)
+        self.assertEqual(int(new[box][..., :3].max()), 0)    # plain black inside and in its padding
+        np.testing.assert_array_equal(new[..., 3], old[..., 3])     # alpha untouched
+        sx = places[stone][0]
+        np.testing.assert_array_equal(new[:, sx * scale:], old[:, sx * scale:])     # the stone tile as before
+        self.assertTrue((source[vy:vy + 79, vx:vx + 160, 0][source[vy:vy + 79, vx:vx + 160, 3] == 255] == 8).all())  # source kept
+        painted = px.copy()
+        painted[box[0], box[1], :3] = (90, 20, 20)           # the owner repainted the void tile: art, kept
+        guide = maps_upscale.clear_void_floors(painted, source, places, rects, scale, pad)
+        self.assertEqual(painted[box][..., 0].min(), 90)
+        np.testing.assert_array_equal(guide, source)
+
+    def test_every_imported_variant_is_matched_but_void_fill_and_native_art_are_not(self):
+        import maps_upscale
+        stone, void = (0, 31, 7, 0), (0, 4, 18, 0)
+        source = np.zeros((79, 320, 4), dtype=np.uint8)
+        source[:, :160] = (40, 30, 20, 255)
+        source[:, 160:] = (8, 4, 4, 255)
+        places, rects = {stone: (0, 0), void: (160, 0)}, {stone: (0, 0, 160, 79), void: (0, 0, 160, 79)}
+        pixels = np.zeros((158, 640, 4), dtype=np.uint8)
+        pixels[:, :320] = (30, 22, 12, 255)
+        pixels[:, 320:] = (0, 0, 0, 255)
+        native = pixels.copy()
+        maps_upscale.match_paving_tone(pixels, source, places, rects, 2, None)
+        np.testing.assert_array_equal(pixels[0, 0, :3], (40, 30, 20))                  # another style than Tran's 20 / 22
+        np.testing.assert_array_equal(pixels[:, 320:], native[:, 320:])                 # void fill stays black
+        one = source.copy()
+        maps_upscale.match_paving_tone(one, source, places, rects, 1, None)
+        np.testing.assert_array_equal(one, source)                                      # 1x art is the DT1 already
+
+    def test_the_default_matches_only_trans_paving(self):
+        import maps_upscale
+        key = (0, 31, 7, 0)
+        source = np.full((79, 160, 4), (40, 30, 20, 255), dtype=np.uint8)
+        pixels = np.full((158, 320, 4), (30, 22, 12, 255), dtype=np.uint8)
+        maps_upscale.match_paving_tone(pixels, source, {key: (0, 0)}, {key: (0, 0, 160, 79)}, 2)
+        self.assertTrue(np.all(pixels[..., :3] == (30, 22, 12)))
+
     def test_pinholes_of_one_or_two_texels_close_and_an_outline_stays(self):
         rgba = np.zeros((10, 10, 4), np.uint8)
         rgba[2:8, 2:8, 3] = 255
@@ -400,6 +574,115 @@ class FloorEdgeTest(unittest.TestCase):
         self.assertEqual(int(out[4, 4, 3]), 255)             # the diagonal neighbour: two steps
         self.assertEqual(int(out[3, 3, 3]), 0)
         self.assertEqual(int(rgba[5, 4, 3]), 0)              # the input is left alone
+
+    def test_floor_variants_relocate_old_art_and_export_repaint_slots(self):
+        import ast
+        from PIL import Image
+        from unittest.mock import Mock, patch
+        h = handle()
+        key = (0, 0, 1)
+        points = [(x, y) for y in range(79) for x in range(2 * abs(39-y), 160 - 2 * abs(39-y))]
+        first, last = [ss.Variant(key, n, 1, [(x, y, c) for x, y in points])
+                       for n, c in [(0, 5), (1, 9)]]
+        floors = [(0, 0, 0, first), (1, 0, 0, last), (2, 0, 0, first), (3, 0, 0, last)]
+        legacy, _, _ = ss.make_atlas({key: last.pixels}, h.palette)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            opts = SimpleNamespace(albedo=tmp, export=tmp, method="nearest", scale=1)
+            base = h.stem + "_floor"
+            Image.new("RGBA", (legacy.shape[1]*4, legacy.shape[0]*4), "red").save(out / (base + "_atlas.png"))
+            models = Mock()
+            with patch.object(ss, "write_texture", wraps=ss.write_texture) as write:
+                ss.write_floor(out, h, floors, models, opts, iter([1]))
+            _, pixels, scale = write.call_args.args
+            self.assertEqual(scale, 4)
+            table = json.loads((out / (base + "_variants_atlas.json")).read_text())
+            slots = {ast.literal_eval(k)[-1]: v["atlas_xy"] for k, v in table["tiles"].items()}
+            self.assertEqual(set(slots), {0, 1})
+            self.assertNotEqual(slots[0], slots[1])
+            verts = models.write.call_args.args[1]
+            for i, (_, _, _, v) in enumerate(floors):
+                ax, ay = slots[v.n]
+                self.assertEqual(verts[i*4][3], ((ax+80)/table["size"][0], ay/table["size"][1]))
+                colour = pixels[(ay+40)*4, (ax+80)*4, :3]
+                np.testing.assert_array_equal(colour, (255, 0, 0) if v.n else h.palette[5, :3])
+                self.assertEqual(pixels[(ay+8)*4, (ax+8)*4, 3], 255)
+            # A repaint in the exported layout takes priority over single-key art.
+            opts.export = None
+            Image.new("RGBA", tuple(table["size"]), "blue").save(out / (base + "_variants_atlas.png"))
+            with patch.object(ss, "write_texture", wraps=ss.write_texture) as write:
+                ss.write_floor(out, h, floors, models, opts, iter([1]))
+            _, pixels, scale = write.call_args.args
+            self.assertEqual(scale, 1)
+            for ax, ay in slots.values():
+                np.testing.assert_array_equal(pixels[ay+40, ax+80], (0, 0, 255, 255))
+
+    def test_floor_texture_mips_cover_the_diamond_and_its_tips(self):
+        import d2r_texture
+        from PIL import Image
+        from unittest.mock import Mock
+        h = handle()
+        key = (0, 0, 1)
+        pixels = [(x, y, 5) for y in range(79) for x in range(2 * abs(39 - y), 160 - 2 * abs(39 - y))
+                  if (x, y) != (60, 37)]
+        h.variants[key] = [ss.Variant(key, 0, 1, pixels, animated=True),
+                           ss.Variant(key, 1, 1, [(0, 0, 9)], animated=True)]
+        # Give a partial overlay the same bounding box as the full tile. Its left and right
+        # tips exist but the intervening rows and interior hole must stay transparent.
+        partial = (0, 0, 2)
+        overlay = [(x, y, c) for x, y, c in pixels if y in (0, 39, 78)]
+        h.variants[partial] = [ss.Variant(partial, 0, 1, overlay)]
+        floors = h.floors("all")
+        atlas, places, _ = ss.make_atlas({v.key: v.pixels for *_, v in floors}, h.palette)
+        ax, ay = places[key]
+        bx, by = places[partial]
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            filename = out / (h.stem + "_floor_atlas.png")
+            for scale in (1, 4):
+                with self.subTest(scale=scale):
+                    if scale == 4:
+                        size = (atlas.shape[1] * scale, atlas.shape[0] * scale)
+                        imported = Image.fromarray(atlas).resize(size, Image.Resampling.NEAREST)
+                        # Imported colour survives inside. DT1 still decides cutout coverage.
+                        imported.putpixel(((ax + 60) * scale, (ay + 37) * scale), (0, 255, 0, 255))
+                        imported.putpixel(((ax + 80) * scale, (ay + 40) * scale), (255, 0, 0, 255))
+                        imported.save(filename)
+                    opts = SimpleNamespace(scale=1, method="nearest", albedo=tmp, export=None)
+                    ss.write_floor(out, h, floors, Mock(), opts, iter(range(100)))
+                    path = out / (ss.FLOOR_ATLAS % h.stem).removeprefix("data/")
+                    fmt, width, height, mips = d2r_texture.parse_texture(path.read_bytes())
+                    self.assertEqual((width, height), (atlas.shape[1] * scale, atlas.shape[0] * scale))
+                    self.assertEqual(len(mips), ss.ws.SET_MIPS + (scale.bit_length() - 1))
+                    for level, data in enumerate(mips):
+                        rgba = d2r_texture.decode(fmt, width >> level, height >> level, data)
+                        if level == 0:
+                            # Both image corners are outside their respective mesh diamonds.
+                            # The full floor provides its own colour there, the overlay stays clear.
+                            corner = rgba[(ay + 8) * scale, (ax + 8) * scale]
+                            np.testing.assert_allclose(corner[:3], h.palette[5, :3], atol=6)
+                            self.assertEqual(corner[3], 255)
+                            self.assertEqual(rgba[(by + 8) * scale, (bx + 8) * scale, 3], 0)
+                            self.assertEqual(rgba[(ay + 37) * scale, (ax + 60) * scale, 3], 0)
+                            self.assertEqual(rgba[(by + 20) * scale, (bx + 80) * scale, 3], 0)
+                            if scale == 4:
+                                red, _, blue, _ = rgba[(ay + 40) * scale, (ax + 80) * scale]
+                                self.assertGreater(int(red), int(blue) + 40)
+                        # Bilinear samples along all four exact edges, including shared tips.
+                        t = np.linspace(0, 1, 161)
+                        factor = scale / (1 << level)
+                        x = (ax + np.r_[80 + 80*t, 160 - 80*t, 80 - 80*t, 80*t]) * factor - .5
+                        y = (ay + np.r_[40*t, 40 + 40*t, 80 - 40*t, 40 - 40*t]) * factor - .5
+                        x = x.clip(0, rgba.shape[1] - 1)
+                        y = y.clip(0, rgba.shape[0] - 1)
+                        ix, iy = x.astype(int), y.astype(int)
+                        dx, dy = x - ix, y - iy
+                        alpha = rgba[..., 3]
+                        right = (ix + 1).clip(max=alpha.shape[1] - 1)
+                        below = (iy + 1).clip(max=alpha.shape[0] - 1)
+                        top = alpha[iy, ix] * (1 - dx) + alpha[iy, right] * dx
+                        bottom = alpha[below, ix] * (1 - dx) + alpha[below, right] * dx
+                        self.assertGreaterEqual((top * (1 - dy) + bottom * dy).min(), 127.5, level)
 
 
 def ent(name, x, z, model=None, ident=1, kind="ModelDefinitionComponent"):
@@ -603,7 +886,35 @@ class GroundTest(unittest.TestCase):
         v = out["entities"][0]["components"][0]
         self.assertEqual((v["iblIntensity"], v["playerUnitLightPower"], v["playerUnitLightDistanceScaler"]), (2.0, 5000.0, 1.333))
         self.assertEqual((out["name"], ss.key_power(out), ss.key_power(self.vis(0.0))), ("n", 12.0, 0.0))
-        self.assertNotIn("specularContribution", key)                                          # not given: left as it is
+        self.assertEqual(key["specularContribution"], ss.LIGHT_RULE["spec"])
+
+    def test_rebuilding_an_old_classic_scene_updates_only_its_global_key(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base, out = Path(tmp) / "base", Path(tmp) / "out"
+            name = "mxl2012_classic_desertpeak"
+            rel = Path("hd/env/vis", name + ".json")
+            original = self.vis(20.0)
+            (base / rel).parent.mkdir(parents=True)
+            (base / rel).write_text(json.dumps(original))
+            ss.write_classic_biome(out, base, {"biomeFilename": name}, None, "desertpeak")
+            changed = json.loads((out / rel).read_text())
+            self.assertEqual(changed["entities"][1]["components"][0].pop("specularContribution"), ss.LIGHT_RULE["spec"])
+            self.assertEqual(changed, original)
+
+    def test_rebuilding_any_old_classic_scene_sets_its_key_power_from_its_gain(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            base, out = Path(tmp) / "base", Path(tmp) / "out"
+            ambient = (64, 255, 255, 0)
+            for key, gain in (("moskvich", 0.8), ("glados", 2.0)):
+                name = "mxl2012_classic_" + key
+                rel = Path("hd/env/vis", name + ".json")
+                (base / rel).parent.mkdir(parents=True, exist_ok=True)
+                (base / rel).write_text(json.dumps(self.vis(20.0)))
+                with mock.patch.dict(ss.CLASSIC_LIGHT, {key: {"gain": gain}}):
+                    ss.write_classic_biome(out, base, {"biomeFilename": name}, None, key, ambient)
+                power = json.loads((out / rel).read_text())["entities"][1]["components"][0]["power"]
+                self.assertEqual(power, round(ss.classic_light(ambient)["power"] * gain, 4))
 
     def test_a_maps_spec_sets_only_the_key_lights_specular_share(self):
         from unittest import mock

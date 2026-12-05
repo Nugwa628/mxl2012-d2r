@@ -80,7 +80,7 @@ Decisions and why:
 | Uploads (not served) | `/srv/dl/incoming-mxl2012` (chroot: `/incoming-mxl2012`; the publisher reaches it as `../incoming-mxl2012` from the site) |
 | Publish target | `sftp://mxlup@HOST/mxl2012` (add `:port` when sshd is not on 22) |
 | Player 7z | `releases/<v>/D2R-XL-2012-<v>.7z` (`-nodata` for a CI package) |
-| Downloader | `launcher/<v>/D2R-XL-2012-Downloader.exe` (+ `.sha256`) |
+| Launcher (the Downloader until 2026-12-04) | `launcher/<v>/D2R-XL-2012-Downloader.exe` (+ `.sha256`; built as `D2R-XL-2012-Launcher.exe`, published under the old name until the unit's `--launcher-name` changes, docs/launcher.md "Name") |
 | Mod folder in the manifest | `mxl2012` |
 | Units | `mxl2012-dl-ingest.service/.path/.timer`, `mxl2012-dl-sync.service/.path/.timer` |
 | Wrappers | `/usr/local/sbin/mxl2012-dl-ingest`, `/usr/local/sbin/mxl2012-dl-sync` |

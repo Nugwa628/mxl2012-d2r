@@ -1,0 +1,25 @@
+{
+ "about": "4x atlases of the classic-art maps (tools/maps_upscale.py, docs/maps-hd.md 'Classic maps at 4K'); objects in the art store, `maps_upscale.py fetch OUT` puts them back",
+ "origin": {
+  "map": "rockisdead",
+  "slots": 120,
+  "scale": 4
+ },
+ "files": [
+  {
+   "path": "expansion-icecave-interior-a5-rockisdead_atlas.png",
+   "sha256": "d650d42062f597fb8b83daa56fb5d85ef7dc23eb661c7834390f2eb5fbca222d",
+   "size": 7446127
+  },
+  {
+   "path": "rockisdead_floor_variants_atlas.png",
+   "sha256": "8a942626615572c50884dd731e18d3d4ec8a0cc97375e41422c47c56424c21e5",
+   "size": 16532190
+  },
+  {
+   "path": "expansion-icecave-interior-a5-rockisdead-extra_atlas.png",
+   "sha256": "bd63955aaa95c4a5e79fd130158c961bb91adca43351df44b3833f19ec7a8b31",
+   "size": 290091
+  }
+ ]
+}

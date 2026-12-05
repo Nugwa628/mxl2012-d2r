@@ -21,8 +21,7 @@ Other KEY=VALUE pairs are extra environment of the check.
 One code path on both systems: tools/game_slots.py picks the slot backend at run time. On Linux the check's game_ctl starts
 the game on a private Xvfb display (never the owner's), snapshots the whole slot and restores it byte-equal, and copies the
 slot's logs into the run folder before that restore (slot-logs-N/); this script reads the logs and crash reports from there.
-The lock is taken with `game_slots.py lock` (a session lock the check's own unlock keeps), so this script's restore of the
-overlay still runs under it.
+The wrapper takes a live-PID session lock and releases it after restoring the overlay.
 """
 import hashlib
 import json
@@ -37,7 +36,7 @@ import common
 
 WT = common.WT
 EV = common.HOME
-LOCK = "hdtools-monster3d"
+LOCK = os.environ.get("MXL_M3D_LOCK") or "hdtools-monster3d"   # the slot lock's name (another lane: its own)
 IDS = {"~k": "hardliner", "2(": "fungus1"}   # monstats Id: the key of hd/character/monsters.json
 ARGS = [a for a in sys.argv[1:] if a not in ("--token", common.TOKEN)]
 SLOT = int(ARGS[0])
@@ -105,14 +104,9 @@ def main() -> int:
     os.environ["MXL_RUNS"] = str(EV / "runs")      # the check's run folder: here, not in the other lane's worktree
     global game_slots
     import game_slots
-    # the slot lock and its seat (<locks>/budget.json) as a SESSION lock (pid 0, game_slots.release): the check's own
-    # game_ctl stop leaves it, so the slot stays ours from laying the overlay until its restore, with no gap in which
-    # another lane can take it (round 18: hdmaps2 took slot 5 between the check's unlock and our relock, and the
-    # overlay was restored under its lock). It is removed only by our manual release at the end. If this script is
-    # killed hard, the lock stays (never stale): `game_slots.py unlock N hdtools-monster3d` after restoring by hand
-    # from <scratch>/backup-<tag>/state.json.
+    # Keep a live-PID session lock across both the nested game check and the overlay restore.
     def relock(wait):
-        ok, msg = game_slots.acquire(SLOT, LOCK, pid=0, seat_wait=wait)
+        ok, msg = game_slots.acquire(SLOT, LOCK, pid=os.getpid(), session=True, seat_wait=wait)
         print("lock:", msg)
         return ok
 
@@ -138,18 +132,28 @@ def main() -> int:
             if not f.is_file():
                 raise SystemExit("the installed mod has no %s" % f.relative_to(mod))
         table = json.loads(table_file.read_text(encoding="utf-8"))
-        mid = IDS[common.TOKEN]
-        print("%s in the installed mod: %s -> %s" % (mid, table.get(mid), build["unit"]))
-        table[mid] = build["unit"]
+        # build.json `ids`: every monstats Id that draws the unit (a shared token), else the token's one
+        for mid in build.get("ids") or [IDS[common.TOKEN]]:
+            print("%s in the installed mod: %s -> %s" % (mid, table.get(mid), build["unit"]))
+            table[mid] = build["unit"]
         (over / "hd/character/monsters.json").write_text(json.dumps(table, indent=4), encoding="utf-8")
         lo, hi = build["bounds"]
-        u = build["u"]
-        (over / "hd/model_lod_desc.bin").write_bytes(model_lod_desc.add(
-            lod_file.read_bytes(), {build["model"]: build["donor_model"]},
-            {build["model"]: ([v * u for v in lo], [v * u for v in hi])}))
+        if "lod" in build:   # the unit's own LOD records (tools/m3d_ship.py `lod`)
+            lod = model_lod_desc.add_own(lod_file.read_bytes(), {build["model"]: {**build["lod"], "bounds": build["bounds"]}})
+        else:
+            u = build["u"]
+            lod = model_lod_desc.add(lod_file.read_bytes(), {build["model"]: build["donor_model"]},
+                                     {build["model"]: ([v * u for v in lo], [v * u for v in hi])})
+        (over / "hd/model_lod_desc.bin").write_bytes(lod)
         # (destination, source) of everything laid over the slot
         plan = [(mod / p.relative_to(over), p) for p in sorted(over.rglob("*")) if p.is_file()]
         backup.mkdir(parents=True, exist_ok=True)
+        saves = Path(game_slots.save_dir(SLOT))
+        save_backup = backup / "slot-saves"
+        if CHECK == "mon_pet" and saves.is_dir():
+            pending = backup / "slot-saves.partial"
+            shutil.copytree(saves, pending)
+            pending.rename(save_backup)
         if DLL:
             if not DLL.is_file():
                 raise SystemExit("dev plugin %s not found (dll=<path>, MXL_M3D_DLL or machine.json m3d_dll)" % DLL)
@@ -213,6 +217,18 @@ def main() -> int:
             print("ERROR: slot %d's lock is not ours (%s); the overlay is NOT restored. Restore from %s once the slot "
                   "is ours again." % (SLOT, game_slots.lock_info(SLOT), backup / "state.json"))
             return 4
+        save_backup = backup / "slot-saves"
+        if save_backup.is_dir():
+            saves = Path(game_slots.save_dir(SLOT))
+            for p in saves.iterdir():
+                if p.is_file() and not (save_backup / p.name).exists():
+                    p.unlink()
+            shutil.copytree(save_backup, saves, dirs_exist_ok=True)
+            expected = {p.relative_to(save_backup): sha(p) for p in save_backup.rglob("*") if p.is_file()}
+            restored = {p.relative_to(saves): sha(p) for p in saves.rglob("*") if p.is_file()}
+            if restored != expected:
+                raise RuntimeError("slot save restore mismatch")
+            print("save restore: %d files byte-equal" % len(expected))
         bad = []
         for key in state["added"]:
             p = Path(key)
@@ -230,7 +246,10 @@ def main() -> int:
         left = [k for k in state["added"] if Path(k).exists()] + [d for d in state["dirs"] if os.path.isdir(d)]
         print("restore: %d replaced files back byte-equal, %d added files removed; mismatches %s; left over %s"
               % (len(state["replaced"]) - len(bad), len(state["added"]), bad or "none", left or "none"))
-        game_slots.release(SLOT, LOCK, manual=True)
+        if bad or left:
+            return 4
+        if not game_slots.release(SLOT, LOCK, manual=True):
+            return 4
         print("lock released:", game_slots.lock_info(SLOT) is None or game_slots.lock_info(SLOT))
     return rc
 

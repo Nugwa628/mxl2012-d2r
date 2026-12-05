@@ -381,6 +381,56 @@ inline auto ParseUnitRef(const char* s, UnitRef* out) noexcept -> bool {
 	return false;
 }
 
+// --- `setstate <ref> <state> [0|1|frames] [frames]` (lane hdfx-r3-harness) ----------------------------------------------
+// player or mon:<id>; no third word or 1 / on = set until cleared (with an optional fourth word: frames); 0 / off = clear;
+// a number of 2 or more = set for that many server frames (25 a second). States 1..4095 (0 asserts in the game).
+struct SetStateSpec {
+	UnitRef ref;
+	long long state = 0;
+	bool on = true;
+	long long frames = 0;  // 0 = until cleared
+};
+inline constexpr long long MaxStateFrames = 25LL * 3600;
+inline auto ParseSetState(const Tokens& t, SetStateSpec* out) noexcept -> bool {
+	*out = SetStateSpec();
+	if (t.n < 3 || t.n > 5 || !ParseUnitRef(t.tok[1], &out->ref) || out->ref.kind == UnitRef::Merc || !ParseInt(t.tok[2], &out->state) ||
+	    out->state < 1 || out->state > 4095) {
+		return false;
+	}
+	if (t.n == 3) {
+		return true;
+	}
+	long long v = 0;
+	if (LowerEq(t.tok[3], "off")) {
+		v = 0;
+	} else if (LowerEq(t.tok[3], "on")) {
+		v = 1;
+	} else if (!ParseInt(t.tok[3], &v) || v < 0 || v > MaxStateFrames) {
+		return false;
+	}
+	if (v == 0) {
+		out->on = false;
+		return t.n == 4;
+	}
+	if (v >= 2) {
+		out->frames = v;
+		return t.n == 4;
+	}
+	if (t.n == 5) {
+		return ParseInt(t.tok[4], &out->frames) && out->frames >= 1 && out->frames <= MaxStateFrames;
+	}
+	return true;
+}
+
+// A trailing flag word ("force"): removed from the tokens when present (lane hdfx-r3-harness: setskill / cast / mcast).
+inline auto TakeTrailingWord(Tokens* t, const char* word) noexcept -> bool {
+	if (t->n >= 2 && LowerEq(t->tok[t->n - 1], word)) {
+		--t->n;
+		return true;
+	}
+	return false;
+}
+
 // --- tallies of the verify verbs ---------------------------------------------------------------------------------------
 // `itemroll`: items made in a loop and freed again; sockets 0..7+ and the ethereal flag counted.
 struct RollTally {

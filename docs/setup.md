@@ -17,7 +17,7 @@ base game files are taken from the D2R install and are never committed or packed
 | Python 3.12 | `py -3` | `python` is the Store stub |
 | CMake | `C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin` | not on PATH; add it for the build shells |
 | MSVC | Visual Studio 18 Community, "Desktop development with C++" | |
-| D2RLoader 1.3.1-beta | https://d2rloader.net/download.html | see below |
+| D2RLoader 1.3.1-beta | https://files.wyrd.games/mxl2012/launcher/d2rloader/D2RLoader-1.3.1-beta.zip (our unmodified copy of the official release) | see below |
 
 ## Steps
 
@@ -82,11 +82,15 @@ base game files are taken from the D2R install and are never committed or packed
    Floating Damage, Vendor Stock Refresh) build with `tools/build_thirdparty_linux.py` (MSVC under wine), see
    [bundled-plugins.md](bundled-plugins.md#building-on-linux).
 10. D2RLoader 1.3.1-beta (the pinned version):
-    - Download `https://d2rloader.net/download/D2RLoader-1.3.1-beta.zip` (47,652,455 bytes) into an empty folder.
-    - SHA-256 must be `9286c6b5bff7f1043658411dbea305faa9698b6a455e6441668fc6d02c22aad7` (the value on the download page).
+    - Download `https://files.wyrd.games/mxl2012/launcher/d2rloader/D2RLoader-1.3.1-beta.zip` (47,652,455 bytes; the same file is on
+      `https://dl.wyrd.games/mxl2012/launcher/d2rloader/D2RLoader-1.3.1-beta.zip`) into an empty folder. d2rloader.net no longer serves 1.3.1 (its
+      link now leads to 1.4.0-beta, which the mod does not support), so we host an unmodified copy of the official zip
+      (owner decision 2026-12-04; uploaded with `tools/publish_release.py loader`).
+    - SHA-256 must be `9286c6b5bff7f1043658411dbea305faa9698b6a455e6441668fc6d02c22aad7` (the value the official download
+      page published for 1.3.1-beta).
     - Unzip into a second folder and check `D2RLoader.exe` and `D2RCore.dll` with `Get-AuthenticodeSignature`:
       signer `CN=D2RLoader`, thumbprint `8001082E968FADAA58BF2F73EFA1810A11D0C28F` (the thumbprint the download page
-      publishes), file version 1.3.1-beta. Status shows `UnknownError` ("root certificate not trusted"): the
+      published), file version 1.3.1-beta. Status shows `UnknownError` ("root certificate not trusted"): the
       certificate is self-signed, so the check is the thumbprint plus an intact signature (not HashMismatch).
     - Copy the zip contents into the game folder (`D2RLoader.exe`, `D2RCore.dll`, `d2rloader.mpq`, `d2rloader\`).
       The zip has no `mods\` folder; `install_mod.py` creates it.

@@ -18185,7 +18185,7 @@ def check_mon_turn():
             msgs = pot_assert_lines(na or 0)
             fps = drawcap_stats.summary(drawcap_stats.read(csv_path)[n0:], mode).get("fps") if n0 is not None else None
             got = sorted({(r["before"].get("key"), r["before"].get("mode")) for r in index
-                          if r["graphics"] == mode and r["before"] and r["before"] == r["after"]})
+                          if r["graphics"] == mode and r["monster"] == mid and r["before"] and r["before"] == r["after"]})
             rows.append("%s (area %d, %s): %d of %d spawned, asserts %s%s, render fps %s, private MB %s, steady (key, unit mode) "
                         "pairs shot %d" % (mid, area, mode, seen, len(keys), na if na is not None else "?",
                                            " %s" % msgs if msgs else "", fps, game_private_mb(), len(got)))
@@ -18203,6 +18203,153 @@ def check_mon_turn():
 
 
 CHECKS += [("mon_turn", check_mon_turn)]
+
+
+def check_mon_pet():
+    """Bug #624 (lane bug624): a summoned pet's HD art in every mode it plays, as the player sees it. The character learns
+    skill MXL_MONPET_SKILL (default 544, SorcFamiliar) and casts it on itself in area MXL_MONPET_AREA (default 2), the area's
+    monsters near it killed first, in every graphics mode of MXL_MONPET_MODES (default hd,legacy). The pet (monstats Id
+    MXL_MONPET_ID, default devilcat) follows the character to MXL_MONPET_WALKS spots (default 4, MXL_MONPET_STEP sub-tiles
+    apart, default 8). The harness requests NU, A1, A2, GH and SC before spawning MXL_MONPET_FOES opponents of type
+    MXL_MONPET_FOE (default zombie1) for the fight (MXL_MONPET_LIVE shots a quarter second apart, default 12).
+    It clears the opponents, kills the pet and captures the corpse. Every shot is labelled with the
+    harness `facing` of the pet before and after it, written as monturn_index.json in the run folder (the layout
+    tools/monster_turn_sheet.py reads). Per graphics mode: engine asserts, render rate (MXL_DRAWCAP_PROBE=1), private MB.
+    PASS: the pet came in every mode, at least 8 labelled shots each, no assert, the game alive; the look is judged on the
+    shots."""
+    import drawcap_stats
+    import json
+    mark = engine_mark()
+    log, rows, bad, shots, index = [], [], [], [], []
+    skill = int(os.environ.get("MXL_MONPET_SKILL") or 544)
+    mid = os.environ.get("MXL_MONPET_ID") or "devilcat"
+    area = int(os.environ.get("MXL_MONPET_AREA") or 2)
+    modes = [m.strip().lower() for m in (os.environ.get("MXL_MONPET_MODES") or "hd,legacy").split(",") if m.strip()]
+    walks = int(os.environ.get("MXL_MONPET_WALKS") or 4)
+    step = int(os.environ.get("MXL_MONPET_STEP") or 8)
+    foe_id = os.environ.get("MXL_MONPET_FOE") or "zombie1"
+    foes = int(os.environ.get("MXL_MONPET_FOES") or 3)
+    live = int(os.environ.get("MXL_MONPET_LIVE") or 12)
+    _, csv_path = drawcap_files()
+    index_path = os.path.join(g.current_run(), "monturn_index.json")
+    pet_class = next((i for i, r in enumerate(table("monstats")) if r.get("Id") == mid), None)
+    foe = row_of("monstats", "Id", foe_id)
+    if pet_class is None or foe is None:
+        return finish("mon_pet", False, "%s or %s: not in the built monstats" % (mid, foe_id), mark)
+
+    def facing(uid):
+        ok, ln = H("facing %s" % uid)
+        f = kv(" ".join(ln)) if ok else {}
+        return {k: int(f[k]) for k in ("mode", "dir", "key", "x", "y", "px", "py") if re.fullmatch(r"-?\d+", f.get(k, ""))}
+
+    def snap(uid, graphics, what, t0, monster=mid, command_at=None):
+        before = facing(uid)
+        name = sh("monpet_%s_%s_%s" % (mid, graphics, what))
+        after = facing(uid)
+        shots.append(name)
+        index.append({"shot": name, "monster": monster, "id": uid, "graphics": graphics, "spawn_key": before.get("key", -1),
+                      "what": what, "t": round(time.time() - t0, 2), "command_at": command_at, "before": before, "after": after})
+        return bool(before and after)
+
+    if hstate()["player"].get("class") != 1:
+        return finish("mon_pet", False, "the Familiar check requires a Sorceress", mark)
+    enable_debug()
+    cheat("god 1")
+    goto(1)
+    Hl("asserttrace on", log)
+    if not Hl("setskill %d 20" % skill, log)[0]:
+        Hl("setskill %d 20 force" % skill, log)
+    with Tank():
+        for mode in modes:
+            goto(1)
+            if graphics_mode() != mode and not set_graphics(mode):
+                bad.append("graphics mode %s not reached" % mode)
+                continue
+            goto(area)
+            time.sleep(2.0)
+            for _ in range(12):  # the area's own monsters near the character
+                if not H("kill nearest")[0]:
+                    break
+            a0 = pot_asserts()
+            n0 = len(drawcap_stats.read(csv_path)) if os.path.isfile(csv_path) else None
+            pets0 = {m.get("id") for m in hstate()["mons"] if m.get("class") == pet_class}
+            Hl("cast %d self" % skill, log)
+            time.sleep(1.0)
+            new = [m for m in hstate()["mons"] if m.get("class") == pet_class and m.get("id") not in pets0]
+            if not new:
+                bad.append("%s (%s): no pet after the cast" % (mid, mode))
+                continue
+            uid = new[-1]["id"]
+            t0 = time.time()
+            read = sum(snap(uid, mode, "s%d" % i, t0) for i in range(2))
+            base = player_xy()
+            for w in range(walks):  # it follows: walk frames in the facings of the way
+                dx, dy = ((1, 0), (0, 1), (-1, 0), (0, -1))[w % 4]
+                H("move %d %d" % (base[0] + dx * step, base[1] + dy * step))
+                for i in range(4):
+                    time.sleep(0.3)
+                    read += snap(uid, mode, "w%d_%d" % (w, i), t0)
+            for m, what in ((1, "nu"), (4, "a1"), (5, "a2"), (3, "gh"), (7, "sc")):
+                command_at = time.time()
+                ok, _ = Hl("mcast 0 %d unit %s" % (m, uid), log)
+                if not ok:
+                    (log if m == 7 else bad).append("%s: %s on pet %s was refused" % (mode, what, uid))
+                for i, wait in enumerate((0.0, 0.05, 0.09)):
+                    time.sleep(wait)
+                    read += snap(uid, mode, "%s%d" % (what, i), t0, command_at=command_at)
+            px, py = player_xy()
+            foe_ids = []
+            for i in range(foes):
+                ox, oy = ((6, 0), (0, 6), (-6, 0), (0, -6))[i % 4]
+                _, sp = Hl("spawn %s 1 %d %d" % (foe["*hcIdx"], px + ox, py + oy), log)
+                if first(sp, r"id=(\d+)") is not None:
+                    foe_ids.append(first(sp, r"id=(\d+)"))
+            if foe_ids:
+                snap(foe_ids[0], mode, "hostile", t0, foe_id)
+            elif foes:
+                bad.append("%s: no %s spawned" % (mode, foe_id))
+            for i in range(live):  # it fights
+                time.sleep(0.25)
+                read += snap(uid, mode, "f%02d" % i, t0)
+            for f_id in foe_ids:
+                H("kill %s" % f_id)
+            if foe_ids:
+                time.sleep(2.0)
+            command_at = time.time()
+            H("kill %s" % uid)
+            for i, wait in enumerate((0.1, 0.2, 0.25, 0.25)):
+                time.sleep(wait)
+                read += snap(uid, mode, "d%d" % i, t0, command_at=command_at)
+            time.sleep(1.2)
+            read += snap(uid, mode, "c0", t0)
+            with open(index_path, "w", encoding="utf-8") as f:
+                json.dump(index, f, indent=1)
+            a1 = pot_asserts()
+            na = (a1 - a0) if a0 is not None and a1 is not None else None
+            msgs = pot_assert_lines(na or 0)
+            fps = drawcap_stats.summary(drawcap_stats.read(csv_path)[n0:], mode).get("fps") if n0 is not None else None
+            seen = sorted({(r["before"].get("mode"), r["before"].get("key")) for r in index
+                           if r["graphics"] == mode and r["monster"] == mid and r["before"] and r["before"] == r["after"]})
+            rows.append("%s (skill %d, area %d, %s): pet id %s, %d labelled shots, asserts %s%s, render fps %s, private MB %s, "
+                        "steady (unit mode, key) %s" % (mid, skill, area, mode, uid, read, na if na is not None else "?",
+                                                        " %s" % msgs if msgs else "", fps, game_private_mb(), seen))
+            if read < 8:
+                bad.append("%s (%s): %d labelled shots" % (mid, mode, read))
+            if na is None or na > 0:
+                bad.append("%s (%s): %s engine asserts" % (mid, mode, na))
+            if not game_alive():
+                bad.append("the game died (%s)" % mode)
+                break
+    if game_alive():
+        goto(1)
+        if graphics_mode() != "hd":
+            set_graphics("hd")
+        cheat("god 0")
+    finish("mon_pet", not bad, "; ".join(rows) + ("; PROBLEMS: " + "; ".join(bad) if bad else ""), mark, shots, rows + log[-300:],
+           partial="inspect the captures for the rendered pet and its animation in each graphics mode")
+
+
+CHECKS += [("mon_pet", check_mon_pet)]
 
 
 def check_mon_group():

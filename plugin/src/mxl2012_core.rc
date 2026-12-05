@@ -3,7 +3,7 @@
 
 D2RL_PLUGIN_MANIFEST_RESOURCE_ID RCDATA { D2RL_PLUGIN_RESOURCE_DWORD(D2RL_PLUGIN_ABI_VERSION) }
 
-// Version info: the D2R-XL 2012 Downloader finds copies of the plugin in other plugins folders by this too, also renamed ones
+// Version info: the D2R-XL 2012 Launcher finds copies of the plugin in other plugins folders by this too, also renamed ones
 // (docs/bugs.md #53). The numbers come from PluginVersion in mxl2012_core.cpp through CMakeLists.txt.
 1 VERSIONINFO  // 1 = VS_VERSION_INFO
  FILEVERSION MXL_PV_NUM

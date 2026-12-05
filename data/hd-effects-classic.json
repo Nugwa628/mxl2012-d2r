@@ -3,7 +3,7 @@
  "enabled": true,
  "scale": 2,
  "method": "lanczos",
- "skills": ["Bionetic Slam", "Phalanx New"],
+ "skills": ["Bionetic Slam", "Phalanx New", "Great Hunt", "Miasma", "Abyss_mxl"],
  "rows": {
   "bioneticstar": {
    "copy": "teethexplodeblue",
@@ -40,6 +40,267 @@
    "mode": "once",
    "parts": [{"ramp": "own", "tint": [1.2, 1.45, 2.4]}]
   },
+  "newgreathuntcougar": {
+   "name": "mxl_fx_vulturebolt",
+   "art": "missiles/VultureBolt",
+   "mode": "loop",
+   "direction": 4,
+   "opaque": "Great Hunt's bird (lane hdfx-easy) is drawn with Trans 0 in legacy: a brown bird with eight directions. The flipbook is alpha-blended (`blend` alpha) through its own colour ramp (`ramp` own: the alpha billboard reads one channel of its atlas, so the art's colours alone drew grey-white, lane hdfx-followups), tinted to classic's tan-brown, and shows the symmetric front view (direction 4), wings flapping, whatever way it flies; was Fire Bolt.",
+   "light": {"rgb": [1, 0.75, 0], "range": 2, "power": 120.0},
+   "parts": [{"blend": "alpha", "ramp": "own", "tint": [0.6, 0.4, 0.22]}]
+  },
+  "newhexgraphical": {
+   "name": "mxl_fx_gore20",
+   "art": "missiles/gore20",
+   "mode": "loop",
+   "light": {"rgb": [0, 1, 0.25], "range": 3, "power": 150.0},
+   "parts": [{"ramp": "own", "tint": [1.9, 1.55, 0.7]}]
+  },
+  "infernalboltvisual": {
+   "name": "mxl_fx_coldfuse",
+   "art": "missiles/ColdFuse",
+   "mode": "once",
+   "shared": "Abyss's sparkles (lane hdfx-easy2): the client hit of infernalmaker, which only infernalcenter makes, which only Abyss_mxl casts, so no other skill or monster draws it. ColdFuse is a byte copy of vanilla's Death Sentry overlay art dethsentry01, whose D2R HD definition (common/death_sentry) is an empty stub, so HD plays the classic sparkles.",
+   "parts": [{"ramp": "own"}]
+  },
+  "blastwavemissile": {
+   "name": "mxl_fx_soulforgenova_heading",
+   "art": "missiles/SoulForgeNova",
+   "texture": "mxl_fx_soulforgenova_heading",
+   "mode": "once",
+   "direction": "heading",
+   "size": 1.4,
+   "shared": "Blast Wave (lane hdfx-easy2, owner: way too bright): the ring pieces of Other Blast Wave, Mini Blast Wave, Mon Longer BW (Diablo, Baal's taunt, Terror, Shenk) and Death Speech 3 Skill (via blastnovadelay), about 448 a cast; all draw the same art in legacy, so all get this look. SoulForgeNova is a vanilla file no vanilla row draws, so D2R has no HD version; main flew D2R's Baal tadpole (expansion_impmissile_2, a goo-ball mesh, a fire trail and a light) on each piece, hundreds of lights and fire trails on top of each other. Classic draws a small orange dash that fades in 17 frames, in the piece's own direction (the dash lies along the ring). Since lane hdfx-leftovers the flipbook is `direction` heading: each piece plays the direction it travels in (the first 8 of the art's 16 directions, the 8-direction order), so the dashes lie along the rings as classic's; was direction 7 at size 2 (upright bars on the near and far sides). `lift` 2.6: a southward dash lies below the piece's anchor, so at the default lift the camera-facing billboard put it under the ground and the near half of every ring was missing (run checks-20261204-015540-s7); size 1.4 closes most gaps between the dashes. Additive like classic, so the overlap adds up as it does there, and no light per piece.",
+   "parts": [{"lift": 2.6, "ramp": "own"}]
+  },
+  "dirgewavemissile": {
+   "name": "mxl_fx_soulforgenova_heading",
+   "art": "missiles/SoulForgeNova",
+   "texture": "mxl_fx_soulforgenova_heading",
+   "mode": "once",
+   "direction": "heading",
+   "size": 1.4,
+   "shared": "Dirge Wave (lane hdfx-followups): its ring piece draws SoulForgeNova with Blast Wave's numbers (AnimSpeed 16, 17 frames, Trans 1), so it gets Blast Wave's flipbook (the same files, heading since lane hdfx-leftovers); it flew the Baal tadpole since bug #562. Only Dirge Wave reaches it (dirgewavecenter -> dirgewavedelay).",
+   "parts": [{"lift": 2.6, "ramp": "own"}]
+  },
+  "coupdegracetile": {
+   "name": "mxl_fx_soulforgenova_fast",
+   "art": "missiles/SoulForgeNova",
+   "texture": "mxl_fx_soulforgenova",
+   "mode": "once",
+   "direction": 7,
+   "size": 1.5,
+   "fps": 50,
+   "shared": "Soulshatter (lane hdfx-followups): its tiles draw SoulForgeNova at AnimSpeed 32 (two frames a game frame), so the flipbook plays Blast Wave's first atlas (direction 7; Blast Wave itself has a heading atlas since lane hdfx-leftovers) at 50 frames a second; it flew the Baal tadpole since bug #562. Only Soulshatter reaches it (coupdegracebomb -> coupdegracemini).",
+   "parts": [{"ramp": "own"}]
+  },
+  "beaconidolnovacenter": {
+   "name": "mxl_fx_firespikeexplode_loop",
+   "art": "missiles/expansion/FireSpikeExplode",
+   "mode": "loop",
+   "fps": 50,
+   "shared": "Beacon's ring (lane hdfx-beacon-soul): the gold ring of sparks under the strike is this row (vanilla's catapult spike explosion art, LoopAnim 1, AnimSpeed 32 = two frames a game frame, for its 85 frames), not beacongammaaura as earlier lanes thought. D2R's own expansion_fire_spike_explode plays once, so tools/missile_looks.py gave the row a campfire (ground_fire_small); the looped classic ring is what legacy draws. Only Beacon reaches the row (beaconidol -> beaconcreator -> beaconspawnmissile).",
+   "size": 1.2,
+   "light": {"rgb": [1, 0, 0], "range": 6, "power": 250.0},
+   "parts": [{"lift": 2.4, "ramp": "own", "tint": [1.5, 0.95, 0.3]}]
+  },
+  "baalbaconidolnovacenter": {
+   "name": "mxl_fx_firespikeexplode_loop",
+   "art": "missiles/expansion/FireSpikeExplode",
+   "mode": "loop",
+   "fps": 50,
+   "shared": "Beacon's ring twin (lane hdfx-campfire): the same art, LoopAnim, AnimSpeed 32 and light as beaconidolnovacenter (Range 170 instead of 85), so legacy draws the same gold ring; it is Mon Beacon's ring (Dark Master and evil4spw monsters: baalbaconidol -> baalbaconcreator -> baalbaconspawnmissile). Same flipbook and files as Beacon's ring, no new bytes; was a campfire (ground_fire_small) since bug #562.",
+   "size": 1.2,
+   "light": {"rgb": [1, 0, 0], "range": 6, "power": 250.0},
+   "parts": [{"lift": 2.4, "ramp": "own", "tint": [1.5, 0.95, 0.3]}]
+  },
+  "mirv center": {
+   "name": "mxl_fx_firespikeexplode_loop",
+   "art": "missiles/expansion/FireSpikeExplode",
+   "mode": "loop",
+   "fps": 50,
+   "shared": "Beacon's ring twin (lane hdfx-campfire): the same art, LoopAnim, AnimSpeed 32 and light as beaconidolnovacenter (Range 170 instead of 85), so legacy draws the same gold ring; it is the Mirv sentinel's ring (monster sentinelmirv, skill Smirv: mirv in air). Same flipbook and files as Beacon's ring, no new bytes; was a campfire (ground_fire_small) since bug #562.",
+   "size": 1.2,
+   "light": {"rgb": [1, 0, 0], "range": 6, "power": 250.0},
+   "parts": [{"lift": 2.4, "ramp": "own", "tint": [1.5, 0.95, 0.3]}]
+  },
+  "mirvidolnovacenter": {
+   "name": "mxl_fx_firespikeexplode_loop",
+   "art": "missiles/expansion/FireSpikeExplode",
+   "mode": "loop",
+   "fps": 50,
+   "shared": "Beacon's ring twin (lane hdfx-campfire): the same art, LoopAnim, AnimSpeed 32 and light as beaconidolnovacenter (Range 170 instead of 85), so legacy draws the same gold ring; it is no skill, monster or missile reaches it (kept for the day one does). Same flipbook and files as Beacon's ring, no new bytes; was a campfire (ground_fire_small) since bug #562.",
+   "size": 1.2,
+   "light": {"rgb": [1, 0, 0], "range": 6, "power": 250.0},
+   "parts": [{"lift": 2.4, "ramp": "own", "tint": [1.5, 0.95, 0.3]}]
+  },
+  "bartemplecontrol": {
+   "name": "mxl_fx_izual20",
+   "art": "missiles/Izual20",
+   "texture": "mxl_fx_winged_avatar",
+   "mode": "loop",
+   "shared": "Other Avatar's figure (lane hdfx-campfire): legacy draws a blue winged angel (Izual20, 20 frames, LoopAnim, AnimSpeed 16, additive) for the row's 125 frames, under a red light; only the skill Other Avatar makes the row. missile_looks.py (bug #562) had given it a looping D2R effect because the row's exact or nearest D2R model plays once; was an ice crack (mxl_icecrack_s130).",
+   "light": {"rgb": [1, 0, 0], "range": 12, "power": 200.0},
+   "parts": [{"ramp": "own"}]
+  },
+  "skarracenter": {
+   "name": "mxl_fx_izual20_skarra",
+   "art": "missiles/Izual20",
+   "texture": "mxl_fx_winged_avatar",
+   "mode": "loop",
+   "shared": "Shadow Avatar's figure (lane hdfx-campfire; monster hatred_special): the same blue angel as bartemplecontrol (Izual20, additive) for 50 frames under a blue light, so the same atlas (mxl_fx_winged_avatar). missile_looks.py (bug #562) had given it a looping D2R effect because the row's exact or nearest D2R model plays once; was an ice crack (mxl_icecrack_s130).",
+   "light": {"rgb": [0.32, 0.32, 1], "range": 18, "power": 200.0},
+   "parts": [{"ramp": "own"}]
+  },
+  "evilavatarcontrol": {
+   "name": "mxl_fx_avatar",
+   "art": "missiles/Avatar",
+   "texture": "mxl_fx_winged_avatar",
+   "mode": "loop",
+   "shared": "Plague Avatar's figure (lane hdfx-campfire; the Druid skill and monsters howlingire_special, anguish_special): legacy draws a green winged angel (Avatar, 20 frames, additive) for 50 frames under a green light. Avatar is Izual20 recoloured (the same drawn pixels, mean-level correlation 0.94), so the three angel rows share one level atlas (mxl_fx_winged_avatar, about 0.33 MB) and each colours it with its own art's ramp. missile_looks.py (bug #562) had given it a looping D2R effect because the row's exact or nearest D2R model plays once; was a poison catapult bomb (mxl_expansion_catapultpoisonbomb_s140).",
+   "light": {"rgb": [0.13, 1, 0.13], "range": 24, "power": 200.0},
+   "parts": [{"ramp": "own"}]
+  },
+  "mon super dc cloud": {
+   "name": "mxl_fx_mistfadeorb",
+   "art": "missiles/mist_Fade_Orb",
+   "mode": "once",
+   "fps": 12.5,
+   "shared": "Mon Super DC's cloud (lane hdfx-leftovers; monster orkshaman): legacy draws vanilla's Frozen Orb fade mist (mist_Fade_Orb, 14 frames, additive), a small dim grey ring with red embers, once at AnimSpeed 8 (12.5 frames a second) over its Range 28, about 40 of them a cast. D2R's mist_fade_orb draws nothing, so tools/missile_looks.py gave the row a bomb explosion (expansion_fire_trauma_xplosion): a bright white-yellow blast on every piece once the row became visible in HD (its name had capitals until lane hdfx-leftovers, so HD never drew it). Only Mon Super DC reaches the row (Mon Super DC control -> delay -> cloud).",
+   "parts": [{"ramp": "own", "tint": [1.8, 0.75, 0.4]}]
+  },
+  "chainguncenter": {
+   "name": "mxl_fx_turret_chainguncenter",
+   "art": "missiles/TurretStandingThere",
+   "texture": "mxl_fx_turret",
+   "mode": "loop",
+   "size": 0.8,
+   "shared": "A sentry turret (lane hdfx-campfire): legacy draws Median's turret (TurretStandingThere, 15 frames, loops) for the row's life, under the row's light; it is the Chaingun sentinels (monsters sentinelchain, sentinelwelcome, sentinelcore: chaingun in air). All four turret rows share one atlas. missile_looks.py (bug #562) had given it a looping D2R effect because the row's exact or nearest D2R model plays once; was poison sparks (mxl_poison_sparks_s120).",
+   "opaque": "The turret is drawn with Trans 0 in legacy (dark iron and a gold crossbow): the flipbook is alpha-blended (`blend` alpha) through its own colour ramp, tinted dark (0.45/0.4/0.32: untinted it drew grey-white, run checks-20261202-124752-s6), as Great Hunt's bird. `size` 0.8 (lane hdfx-leftovers): at 1 the turret read about 1.3x classic's size next to the characters; at 0.8 the crossbow spans what classic's does (run checks-20261204-014935-s7).",
+   "light": {"rgb": [0.25, 0.25, 1], "range": 18, "power": 200.0},
+   "parts": [{"blend": "alpha", "ramp": "own", "tint": [0.45, 0.4, 0.32]}]
+  },
+  "windwallcenter": {
+   "name": "mxl_fx_turret_windwallcenter",
+   "art": "missiles/TurretStandingThere",
+   "texture": "mxl_fx_turret",
+   "mode": "loop",
+   "size": 0.8,
+   "shared": "A sentry turret (lane hdfx-campfire): legacy draws Median's turret (TurretStandingThere, 15 frames, loops) for the row's life, under the row's light; it is Other Typhoon Sentry (monster quest_inarius). All four turret rows share one atlas. missile_looks.py (bug #562) had given it a looping D2R effect because the row's exact or nearest D2R model plays once; was poison sparks (mxl_poison_sparks_s120).",
+   "opaque": "The turret is drawn with Trans 0 in legacy (dark iron and a gold crossbow): the flipbook is alpha-blended (`blend` alpha) through its own colour ramp, tinted dark (0.45/0.4/0.32: untinted it drew grey-white, run checks-20261202-124752-s6), as Great Hunt's bird. `size` 0.8 (lane hdfx-leftovers): at 1 the turret read about 1.3x classic's size next to the characters; at 0.8 the crossbow spans what classic's does (run checks-20261204-014935-s7).",
+   "light": {"rgb": [0.25, 0.25, 1], "range": 18, "power": 200.0},
+   "parts": [{"blend": "alpha", "ramp": "own", "tint": [0.45, 0.4, 0.32]}]
+  },
+  "sentryfireball": {
+   "name": "mxl_fx_turret_sentryfireball",
+   "art": "missiles/TurretStandingThere",
+   "texture": "mxl_fx_turret",
+   "mode": "loop",
+   "size": 0.8,
+   "shared": "A sentry turret (lane hdfx-campfire): legacy draws Median's turret (TurretStandingThere, 15 frames, loops) for the row's life, under the row's light; it is the Assassin's Fireball Sentry. All four turret rows share one atlas. missile_looks.py (bug #562) had given it a looping D2R effect because the row's exact or nearest D2R model plays once; was poison sparks (mxl_poison_sparks_s120).",
+   "opaque": "The turret is drawn with Trans 0 in legacy (dark iron and a gold crossbow): the flipbook is alpha-blended (`blend` alpha) through its own colour ramp, tinted dark (0.45/0.4/0.32: untinted it drew grey-white, run checks-20261202-124752-s6), as Great Hunt's bird. `size` 0.8 (lane hdfx-leftovers): at 1 the turret read about 1.3x classic's size next to the characters; at 0.8 the crossbow spans what classic's does (run checks-20261204-014935-s7).",
+   "light": {"rgb": [1, 0.25, 0.25], "range": 18, "power": 200.0},
+   "parts": [{"blend": "alpha", "ramp": "own", "tint": [0.45, 0.4, 0.32]}]
+  },
+  "sentrycloud": {
+   "name": "mxl_fx_turret_sentrycloud",
+   "art": "missiles/TurretStandingThere",
+   "texture": "mxl_fx_turret",
+   "mode": "loop",
+   "size": 0.8,
+   "shared": "A sentry turret (lane hdfx-campfire): legacy draws Median's turret (TurretStandingThere, 15 frames, loops) for the row's life, under the row's light; it is no skill, monster or missile reaches it (kept for the day one does). All four turret rows share one atlas. missile_looks.py (bug #562) had given it a looping D2R effect because the row's exact or nearest D2R model plays once; was poison sparks (mxl_poison_sparks_s120).",
+   "opaque": "The turret is drawn with Trans 0 in legacy (dark iron and a gold crossbow): the flipbook is alpha-blended (`blend` alpha) through its own colour ramp, tinted dark (0.45/0.4/0.32: untinted it drew grey-white, run checks-20261202-124752-s6), as Great Hunt's bird. `size` 0.8 (lane hdfx-leftovers): at 1 the turret read about 1.3x classic's size next to the characters; at 0.8 the crossbow spans what classic's does (run checks-20261204-014935-s7).",
+   "light": {"rgb": [0.25, 0.5, 1], "range": 18, "power": 200.0},
+   "parts": [{"blend": "alpha", "ramp": "own", "tint": [0.45, 0.4, 0.32]}]
+  },
+  "diseased cattle control": {
+   "name": "mxl_fx_cow_eating",
+   "art": "missiles/Cow_Eating",
+   "mode": "loop",
+   "direction": 4,
+   "fps": 3.125,
+   "shared": "Diseased Cattle's cow (lane hdfx-campfire; monsters shadowwarrior, shadowmaster, zakarumcleric4): legacy draws a ghostly brown cow grazing (Cow_Eating, 10 frames, additive) at AnimSpeed 2 (3.1 frames a second) for 125 frames, under a green light. The art has 8 directions; the flipbook shows the front view (direction 4). missile_looks.py (bug #562) had given it a looping D2R effect because the row's exact or nearest D2R model plays once; was a lava meteor (meteorlavadown).",
+   "light": {"rgb": [0.13, 1, 0.13], "range": 24, "power": 200.0},
+   "parts": [{"ramp": "own"}]
+  },
+  "lyncher": {
+   "name": "mxl_fx_watersnake",
+   "art": "missiles/WaterSnake",
+   "mode": "loop",
+   "direction": "heading",
+   "shared": "Medusa's water snake (lane hdfx-campfire, redone by lanes medusa-snake and medusa-snake2; skill Medusa: lynchmobcenter -> lynchmobbolt): legacy draws a blue snake rearing (WaterSnake, 15 frames, 8 directions, additive) for 50 frames under a blue light, each in its travel direction. The atlas holds all 8 directions and each snake plays the one of the screen sector its missile faces (the effect's orientation, read in the evolve script), as classic; lane medusa-snake's random pick of the two side views (5, 7) came first, and the front view alone (4) read as a pillar and was rejected by the owner. missile_looks.py (bug #562) had given it a looping D2R effect because the row's exact or nearest D2R model plays once; was an ice crack (icecrack).",
+   "light": {"rgb": [0.5, 0.5, 1], "range": 12, "power": 200.0},
+   "parts": [{"ramp": "own"}]
+  },
+  "thenyoudie": {
+   "name": "mxl_fx_summonah",
+   "art": "missiles/Summonah",
+   "mode": "loop",
+   "direction": 4,
+   "shared": "Death Speech 3's summoner (lane hdfx-campfire; speech3delaymissile -> getoutorelse): legacy draws a robed summoner raising his staff (Summonah, 12 frames, additive) for 200 frames under an orange light. The art has 8 directions; the flipbook shows the front view (direction 4). missile_looks.py (bug #562) had given it a looping D2R effect because the row's exact or nearest D2R model plays once; was a large rock (mxl_rock_large_s150).",
+   "light": {"rgb": [1, 0.5, 0], "range": 30, "power": 200.0},
+   "parts": [{"ramp": "own"}]
+  },
+  "fallingrock": {
+   "name": "mxl_fx_megalith",
+   "art": "missiles/Megalith",
+   "mode": "loop",
+   "shared": "Megalith Rain's standing stone (lane hdfx-campfire; megalithcenter -> megalithinvisbolt -> fallingrockcenter): legacy draws one grey standing stone (Megalith, one frame, additive, no light) for 60 frames. missile_looks.py (bug #562) had given it a looping D2R effect because the row's exact or nearest D2R model plays once; was a large rock (mxl_rock_large_s160).",
+   "parts": [{"ramp": "own"}]
+  },
+  "inferno_flares": {
+   "name": "mxl_fx_discohover",
+   "art": "missiles/DiscoHover",
+   "mode": "loop",
+   "shared": "Disco Inferno's ball (lane hdfx-campfire; skill Dinferno: dinferno): legacy draws a disco ball changing colour every frame (DiscoHover, 5 frames: green, gold, blue, red, cyan; additive) for 100 frames under a blue light. The colours do not lie on one ramp, so three layers (red, green and blue level) add up to the picture. missile_looks.py (bug #562) had given it a looping D2R effect because the row's exact or nearest D2R model plays once; was a campfire (ground_fire_small).",
+   "light": {"rgb": [0.32, 0.32, 1], "range": 24, "power": 200.0},
+   "parts": [
+    {"ramp": "grey", "level": "r", "tint": [1.0, 0.0, 0.0]},
+    {"ramp": "grey", "level": "g", "tint": [0.0, 1.0, 0.0]},
+    {"ramp": "grey", "level": "b", "tint": [0.0, 0.0, 1.0]}
+   ]
+  },
+  "nihlathakbonechips": {
+   "name": "mxl_fx_bonepieces",
+   "art": "missiles/expansion/BonePieces",
+   "mode": "loop",
+   "shared": "Nihlathak's bone chips (lane hdfx-campfire; nihlithak1's client hit, as vanilla's row): legacy draws small white bone chips flying out (vanilla's BonePieces, 16 frames, loops) for 192 frames. D2R has no HD model for the row (vanilla's missiles.json has none). missile_looks.py (bug #562) had given it a looping D2R effect because the row's exact or nearest D2R model plays once; was a puff of smoke (mxl_b_r_smoke_n_u_s80).",
+   "opaque": "The chips are drawn with Trans 0 in legacy: alpha-blended through their own (white-grey) ramp.",
+   "parts": [{"blend": "alpha", "ramp": "own"}]
+  },
+  "binddemonchannel": {
+   "name": "mxl_fx_lightningbolt",
+   "art": "missiles/lightningbolt",
+   "mode": "loop",
+   "shared": "Bind Demon's channel (lane hdfx-campfire; the Warlock skill Bind Demon: binddemonchannelmaker; the Warlock is not a playable class in this mod): legacy draws vanilla's vertical lightning bolt (lightningbolt, 8 frames, loops) for 100 frames under a white light. missile_looks.py (bug #562) had given it a looping D2R effect because the row's exact or nearest D2R model plays once; was a shock field (expansion_shock_field).",
+   "opaque": "Median's row draws the bolt with Trans 0 (vanilla's Hand of God draws the same art additive): alpha-blended through its own blue-white ramp, so its dark halo stays dark as in legacy.",
+   "light": {"rgb": [1, 1, 1], "range": 12, "power": 200.0},
+   "parts": [{"blend": "alpha", "ramp": "own"}]
+  },
+  "beaconidolcast": {
+   "name": "mxl_fx_fowcenter",
+   "art": "missiles/expansion/FowCenter",
+   "mode": "once",
+   "fps": 12.5,
+   "shared": "Beacon's strike flash (lane hdfx-campfire): legacy draws a short orange flash with a ring (vanilla's FowCenter, AnimSpeed 8 = 12.5 frames a second, Range 11, additive) under a red light where the strike lands; the row is made by Beacon and MercBacon (beaconidol -> beaconcreator -> beaconspawnmissile). Was a fire-wall flame (mxl_diabwall_s120) that missile_looks.py chose because the art's prior model drew nothing.",
+   "light": {"rgb": [1, 0, 0], "range": 18, "power": 250.0},
+   "parts": [{"ramp": "own"}]
+  },
+  "baalbaconidolcast": {
+   "name": "mxl_fx_fowcenter",
+   "art": "missiles/expansion/FowCenter",
+   "mode": "once",
+   "fps": 12.5,
+   "shared": "Beacon's strike flash (lane hdfx-campfire): legacy draws a short orange flash with a ring (vanilla's FowCenter, AnimSpeed 8 = 12.5 frames a second, Range 11, additive) under a red light where the strike lands; the row is made by Mon Beacon (baalbaconidol -> baalbaconcreator -> baalbaconspawnmissile). Was a fire-wall flame (mxl_diabwall_s120) that missile_looks.py chose because the art's prior model drew nothing.",
+   "light": {"rgb": [1, 0, 0], "range": 18, "power": 250.0},
+   "parts": [{"ramp": "own"}]
+  },
+  "newgreathunttrail": {
+   "name": "mxl_fx_boneghosttrail",
+   "art": "missiles/BoneGhostTrail",
+   "mode": "once",
+   "parts": [{"ramp": "own", "tint": [1.25, 1.05, 0.3]}]
+  },
   "legiontile": {
    "name": "mxl_fx_legiontile",
    "art": "missiles/LegionTile",
@@ -55,6 +316,15 @@
   }
  },
   "overlays": {
+  "darkwytch": {
+    "name": "mxl_fx_darkwytch",
+    "art": "overlays/expansion\\nehlithakglow",
+    "mode": "loop",
+    "shared": "Rathmas Chosen's state rathmastwin (lane hdfx-easy2) is the only state with overlay darkwytch; every unit that has it draws Median's copy of Nihlathak's glow, a pulsing blue-white ring, in legacy. D2R has the art's own HD definition (expansion_nehlithak_glow) but it is an empty stub that draws nothing, so HD plays the classic ring.",
+    "opaque": "overlay.txt Trans 3 is the additive glow blend of vanilla's overlays (as Nihlathak's glow missile, Trans 1): the flipbook stays additive.",
+    "light": {"rgb": [0, 0, 1], "range": 5, "power": 150.0},
+    "parts": [{"ramp": "own"}]
+   },
   "barb_1": {
     "name": "mxl_fx_barb_1",
     "art": "overlays/vdfeathers",

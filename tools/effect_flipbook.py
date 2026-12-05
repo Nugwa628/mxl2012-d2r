@@ -70,14 +70,32 @@ UPSCALE_PAD = 8                 # black pixels round a frame given to a scaler (
 MARGIN = 2                      # black classic pixels round the art in a cell (no neighbour bleeds in when filtered)
 BLENDS = {"additive": 0, "alpha": 2}  # Transparent.Type of Diablo_Uber billboards (D2R's own: 2 on 1644 smoke-like ones)
 LAYER, FIELD, INPUT = "CLayerCompileCache", "CLayerCompileCacheField", "CLayerCompileCacheRendererParticleInput"
+# `direction` "heading" (lane medusa-snake2): all 8 directions of 8-direction art, packed by screen sector (0 = the
+# screen's bottom, then clockwise, as the game's facing keys: tools/hdkit/view/camera.py), and each particle plays the
+# one its effect travels in. Classic 8-direction art is ordered SW, NW, NE, SE, S, W, N, E (0..7): sector -> art direction.
+# 16-direction art starts with the same 8 (its other 8 lie between them), so it is packed from those (lane hdfx-leftovers:
+# Blast Wave's SoulForgeNova).
+HEADING_DIRS = [4, 0, 5, 1, 6, 2, 7, 3]
 
 
 # ---------------------------------------------------------------- picture
-def additive_frames(art: str, act: int = 1) -> dict:
-    """Direction 0 of a classic animation on black. -> {'frames': [(h, w, 3) uint8], 'box': (x0, y0, w, h), 'dirs': n}."""
+def additive_frames(art: str, act: int = 1, direction: int | list | str = 0) -> dict:
+    """One direction (default 0) of a classic animation on black. A flipbook is camera-facing and cannot turn with the
+    missile, so art with directions shows the one picked (lane hdfx-easy: Great Hunt's bird flies in its symmetric front
+    view). A list of directions gives their frames one after the other (lane medusa-snake: two side views, one picked
+    per particle). -> {'frames': [(h, w, 3) uint8], 'box': (x0, y0, w, h), 'dirs': n}."""
     a = effect_sheet.load(art, act)
-    frames = [f[..., :3] * (f[..., 3:] > 0) for f in a["dirs"][0]]
-    cover = [np.repeat((f[..., 3:] > 0).astype(np.uint8) * 255, 3, axis=2) for f in a["dirs"][0]]
+    if direction == "heading":
+        if len(a["dirs"]) not in (8, 16):
+            raise ValueError("%s has %d directions; a heading flipbook needs 8 (or 16)" % (art, len(a["dirs"])))
+        direction = HEADING_DIRS
+    picked = list(direction) if isinstance(direction, (list, tuple)) else [direction]
+    for d in picked:
+        if not 0 <= d < len(a["dirs"]):
+            raise ValueError("%s has %d directions, no direction %d" % (art, len(a["dirs"]), d))
+    src = [f for d in picked for f in a["dirs"][d]]
+    frames = [f[..., :3] * (f[..., 3:] > 0) for f in src]
+    cover = [np.repeat((f[..., 3:] > 0).astype(np.uint8) * 255, 3, axis=2) for f in src]
     return {"frames": frames, "cover": cover, "box": a["box"], "dirs": len(a["dirs"]), "bytes": a["bytes"], "raw": Path(a["path"]).read_bytes()}
 
 
@@ -271,15 +289,78 @@ def _script(s: cb.Script, head: list[str], consts: list[str], code: list[str]) -
     return new
 
 
+def _registers(head: list[str], code: list[str]) -> list[str]:
+    """The `.head` line with its per-particle register count (the last word: every corpus script has it = the highest
+    `sN` + 1, h7 likewise for `uN`) raised to what `code` uses; unchanged when the template's count is enough, so the
+    one- and two-direction files stay byte for byte as before."""
+    need = max([int(x) + 1 for ln in code for x in re.findall(r"\bs(\d+)\.", ln)] + [0])
+    out = []
+    for ln in head:
+        if ln.startswith(".head "):
+            w = ln.split()
+            w[-1] = str(max(int(w[-1]), need))
+            ln = " ".join(w)
+        out.append(ln)
+    return out
+
+
+def _heading_code(consts: list[str], frames: int, ctx: int) -> list[str]:
+    """Evolve code (after the frame number in s1) that adds `frames` x the screen sector the effect travels in (0 = the
+    screen's bottom, then clockwise; HEADING_DIRS). The effect's travel direction is its local +z in the world (the
+    template's own xform_l2w_f_masked, a second call with mask 18: rotation only, local -> world; D2R turns a missile's
+    effect to its direction, Fire Bolt's head reads the same orientation, lane hdfx-r3-calibfix). Only ops D2R's own
+    scripts use (no atan2, which no corpus script has): the ground direction d in screen terms, turned by half a sector
+    (22.5 degrees), p = d . (bottom), q = d . (left); v = p / (|p| + |q|); the sector is floor(q >= 0 ? 2 - 2v : 6 + 2v),
+    the 'diamond angle', exact at every 45 degree boundary. No direction (d = 0) gives sector 2, a side view.
+    Screen bottom = world (1, 0, 1), screen left = (-1, 0, 1) (tools/hdkit/view/camera.py)."""
+    c, s = math.cos(math.pi / 8), math.sin(math.pi / 8)
+    k = len(consts)
+    # (p', q') = (p, q) turned by +22.5 degrees towards q, with p = dx + dz and q = dz - dx
+    a = (c + s, c - s)            # p' = (c + s) dx + (c - s) dz
+    b = (s - c, s + c)            # q' = (s - c) dx + (s + c) dz
+    consts += ["f 0.0 0.0 1.0 0.0", "i 18", "f %r 0.0 %r 0.0" % a, "f %r 0.0 %r 0.0" % b,
+               "f 1e-06", "f -2.0", "f 2.0", "f 6.0", "f 7.5", "f %r" % float(frames)]
+    fwd, mask, ca, cb_, eps, m2, p2, p6, top, cf = range(k, k + 10)
+    return ["mfn1.floor s1.float, s1.float",
+            "ld s2.class, @%d" % ctx,
+            "call.6.-1 #0 s3.float3 <- 8:c%d.float3!, 0:c%d.int, 8:s2.class" % (fwd, mask),
+            "mfn2.dot s4.float, s3.float3, c%d.float3" % ca,
+            "mfn2.dot s5.float, s3.float3, c%d.float3" % cb_,
+            "mfn1.abs s2.float, s4.float",
+            "mfn1.abs s3.float, s5.float",
+            "add s2.float, s2.float, s3.float",
+            "add s2.float, s2.float, c%d.float" % eps,
+            "div s4.float, s4.float, s2.float",
+            "mop.12 s3.bool, s5.float, c0.float",
+            "madd s2.float, s4.float, c%d.float, c%d.float" % (m2, p2),
+            "madd s5.float, s4.float, c%d.float, c%d.float" % (p2, p6),
+            "sel s2.float, s2.float, s5.float, s3.bool",
+            "mfn2.min s2.float, s2.float, c%d.float" % top,
+            "mfn1.floor s2.float, s2.float",
+            "madd s1.float, s2.float, c%d.float, s1.float" % cf]
+
+
 def particles(template: bytes, texture: str, grid: tuple[int, int], frames: int, mode: str, size: float,
               intensity: float = 1.0, gain=(1.0, 1.0, 1.0, 1.0), fps: float = FPS, loop_life: float = LOOP_LIFE,
               gradient: str | None = None, alpha_remap: bool = False, cursor=(0.0, 0.0),
-              alpha_cursor=None, dissolve: bool | None = None, blend: str = "additive", alpha_mask: str | None = None) -> bytes:
+              alpha_cursor=None, dissolve: bool | None = None, blend: str = "additive", alpha_mask: str | None = None,
+              variants: int = 1, heading: bool = False) -> bytes:
     """TEMPLATE as a flipbook of `frames` cells of `texture` (`grid` columns x rows): see the module text. `blend`
     "alpha": the renderer's Transparent.Type is AlphaBlend (2) instead of the template's default Additive (0), so the
     texture's alpha covers the scene and dark art draws dark (classic `Trans` 5, the normal draw). `alpha_mask`: the atlas of
     the coverage, read as the alpha (AlphaMask with AlphaOnly, as D2R's own alpha-blended raven feathers,
-    vfx_druidraven_spawn: colour atlas + alpha atlas)."""
+    vfx_druidraven_spawn: colour atlas + alpha atlas). `variants` 2: the atlas holds two runs of frames / 2 (two directions
+    of the art) and each particle plays one of them, picked by the template's own coin flip (the spawn script's random
+    spin sign, stream 9: -360 or 360); the frame is whole, so the last frame of the first run never blends into the
+    second. `heading` (lane medusa-snake2): the atlas holds 8 runs (HEADING_DIRS order) and each particle plays the run
+    of the screen sector its effect travels in (see _heading_code); `variants` is then 8."""
+    if heading:
+        variants = 8
+    elif variants not in (1, 2):
+        raise ValueError("variants must be 1 or 2 (8 with heading)")
+    if frames % variants:
+        raise ValueError("%d runs do not divide the %d frames" % (variants, frames))
+    total, frames = frames, frames // variants
     if blend not in BLENDS:
         raise ValueError("no blend %r (%s)" % (blend, ", ".join(BLENDS)))
     pf = hp.ParticleFile(template)
@@ -365,6 +446,11 @@ def particles(template: bytes, texture: str, grid: tuple[int, int], frames: int,
         code[size_at - 1] = code[size_at - 1].replace(m.group(0), "<- a:c%d.float, a:c%d.float" % ((len(consts) - 1,) * 2))
         consts.append("f 0.0")
         code[zero_at - 1] = code[zero_at - 1].replace(z.group(0), "<- a:c%d.float, a:c%d.float" % ((len(consts) - 1,) * 2))
+        if variants == 2:
+            # the coin: the template's spawn script stores sel(rand < 0.5, -1, 1) * 360 in stream 9 (the spin sign)
+            coin = [k for k, ln in enumerate(code) if ln.startswith("st ") and ln.endswith("@%d" % spawn.ext("9"))]
+            if len(coin) != 1 or not code[coin[0] - 2].startswith("sel ") or not any(c.startswith("f 360.0") for c in consts):
+                raise ValueError("the template's spawn script does not store a random sign times 360 in stream 9")
         new[spawn.obj] = cb.payload(pf, _script(spawn, head, consts, code))
         # evolve: frame number, colour, the template's alpha cursor, position on the emitter, the rendering switch
         for ev in evolves:
@@ -381,6 +467,14 @@ def particles(template: bytes, texture: str, grid: tuple[int, int], frames: int,
                     "mul s1.float, s0.float, c1.float"]
             body += ["mfn1.frac s1.float, s1.float", "mul s1.float, s1.float, c3.float"] if mode == "loop" else \
                     ["mfn2.min s1.float, s1.float, c3.float"]
+            if heading:                                             # whole frame + `frames` x the travel sector
+                body += _heading_code(consts, frames, e("ParticleContextS"))
+            elif variants == 2:                                     # whole frame + 0 or `frames` (stream 9: -360 or 360)
+                consts += ["f %r" % (frames / 720.0), "f %r" % (frames / 2.0)]
+                body += ["mfn1.floor s1.float, s1.float",
+                         "ld s2.float, @%d" % e("9"),
+                         "madd s1.float, s2.float, c%d.float, s1.float" % (len(consts) - 2),
+                         "add s1.float, s1.float, c%d.float" % (len(consts) - 1)]
             body += ["st s1.float, @%d" % e(rot_name),
                      "mul s2.float, s0.float, c0.float",
                      "swz.d9.6d.11 s2.float4, s2.float",
@@ -392,7 +486,7 @@ def particles(template: bytes, texture: str, grid: tuple[int, int], frames: int,
                 consts.append("f %r %r" % (float(alpha_cursor[0]), float(alpha_cursor[1])))
                 body += ["mul s2.float, s0.float, c0.float",
                          "swz.1e.20.00 s2.float2, s2.float",
-                         "add s2.float2, s2.float2, c5.float2",
+                         "add s2.float2, s2.float2, c%d.float2" % (len(consts) - 1),
                          "st s2.float2, @%d" % e("E")]
             body += ["ld s2.class, @%d" % e("ParticleContextS"),
                      "call.6.-1 #0 s0.float3 <- 8:c0.float3!, 0:c2.int, 8:s2.class",
@@ -404,7 +498,7 @@ def particles(template: bytes, texture: str, grid: tuple[int, int], frames: int,
             for want in ("call.6.-1 #0 s0.float3 <- 8:c0.float3!, 0:c2.int, 8:s2.class", "call.6.-1 #1 u1.bool <- 8:u0.class"):
                 if want not in code:
                     raise ValueError("the template's evolve script is not the expected one: no %r" % want)
-            new[ev.obj] = cb.payload(pf, _script(ev, head, consts, body))
+            new[ev.obj] = cb.payload(pf, _script(ev, _registers(head, body), consts, body))
         done += 1
     if not done:
         raise ValueError("the template has no layer with a renderer")
@@ -480,23 +574,35 @@ def build(out: Path, name: str, art: str, mode: str, scale: int = 2, method: str
           kind: str = "rgb", colour=None, ramp: str | np.ndarray | None = None, alpha_remap: bool = False,
           cursor=(0.0, 0.0), alpha_cursor=None, dissolve: bool | None = None, response=RESPONSE,
           level: str = "mean", tint=(1.0, 1.0, 1.0), write_definition: bool = True, texture_key: str | None = None,
-          blend: str = "additive") -> dict:
+          blend: str = "additive", direction: int | list | str = 0, fps: float = FPS) -> dict:
     """Writes the texture, the particle file and the definition of ONE layer of an animation under `out` (`effect` makes
     a whole one). `texture_key`: the atlas's file name when layers of the same art share it (default: the layer's).
     -> facts (sizes, bytes)."""
-    src = additive_frames(art, act)
+    src = additive_frames(art, act, direction)
     x0, y0, w, h = src["box"]
-    big = upscale_cached(src["frames"], scale, method, esrgan, cache, src["raw"])
+    heading = direction == "heading"
+    variants = 8 if heading else len(direction) if isinstance(direction, (list, tuple)) else 1
+    if variants > 2 and not heading:
+        raise ValueError("a flipbook picks between at most two directions per particle, not %d" % variants)
+    raw = src["raw"] + (b"|heading" if heading else b"|dirs" + ",".join(map(str, direction)).encode() if variants > 1
+                        else b"|dir%d" % direction if direction else b"")   # the upscale cache's key: one per direction
+    big = upscale_cached(src["frames"], scale, method, esrgan, cache, raw)
     pixels, grid, cell = atlas(big, scale)
     if blend == "alpha":
         # the drawn pixels' coverage (Lanczos, as the colour) is the alpha; the colour is the art's own times `tint`
-        cover, _g, _c = atlas(upscale_cached(src["cover"], scale, "lanczos", None, cache, src["raw"] + b"|cover"), scale)
+        cover, _g, _c = atlas(upscale_cached(src["cover"], scale, "lanczos", None, cache, raw + b"|cover"), scale)
         pixels[..., 3] = cover[..., 0]
-        kind, ramp = "rgb", None
+        # in game the renderer reads ONE channel of the colour atlas here too (lane hdfx-followups: Great Hunt's brown
+        # bird drew grey-white, a pure red atlas white, a black one black, and the particle colour changed nothing), so
+        # a coloured picture needs a level atlas and a ramp (`ramp`), as an additive flipbook; without one the atlas
+        # keeps the art's colours (dark grey art, the stance feathers, reads right)
+        if ramp is None:
+            kind = "rgb"
         mask_tex = TEX_DIR + (texture_key or name.lower()).lower() + "_alpha.texture"
         (out / mask_tex[len("data/"):]).parent.mkdir(parents=True, exist_ok=True)
         d2r_texture.write_bc3(out / mask_tex[len("data/"):], np.dstack([cover[..., 0]] * 4), 1, linear=True)
-        colour = colour or tuple(float(v) for v in tint) + (1.0,)   # the particle's colour: an atlas stays shareable
+        if ramp is None:
+            colour = colour or tuple(float(v) for v in tint) + (1.0,)   # the particle's colour: an atlas stays shareable
     key = name.lower()
     texture, particle = TEX_DIR + (texture_key or key).lower() + ".texture", PARTICLE_DIR + key + ".particles"
     dest = out / texture[len("data/"):]
@@ -528,7 +634,7 @@ def build(out: Path, name: str, art: str, mode: str, scale: int = 2, method: str
     data = particles(template or fxpaths.d2r_file(TEMPLATE).read_bytes(), texture, grid, len(big), mode, half, intensity,
                      colour or (gain, gain, gain, 1.0), loop_life=loop_life, gradient=gradient, alpha_remap=alpha_remap,
                      cursor=cursor, alpha_cursor=alpha_cursor, dissolve=dissolve, blend=blend,
-                     alpha_mask=mask_tex)
+                     alpha_mask=mask_tex, fps=fps, variants=1 if heading else variants, heading=heading)
     dest_p = out / particle[len("data/"):]
     dest_p.parent.mkdir(parents=True, exist_ok=True)
     dest_p.write_bytes(data)

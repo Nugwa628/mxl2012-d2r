@@ -4,6 +4,159 @@ Changes that are built and installed but not yet confirmed in the game. Restart 
 "Confirmed" (or into docs/bugs.md) once tested. Console command `mxl` shows the plugin version and how many skill
 functions it installed.
 
+## Lane hdfx-leftovers: capitals in missile names, Blast Wave by heading, turret size (2026-12-04, slot 7, visual profile 1600x900, private display)
+
+Effect steps of `tools/build.py` on lane/hdfx-leftovers; `work/mod/data/hd` laid over the slot's mod by the scratch check
+`mxl2012-runs/hdfx-leftovers/checks_lo.py` (`run.sh 7 TAG LAYDIR MODES [CASES]`, from lane hdfx-campfire's
+`checks_cf.py`). The rename of the mixed-case missile rows is in the tables, so these lays also carry the slot's own
+missiles.txt, skills.txt and monstats.txt with those names lower-cased (`scratch/lowtables.py`; missiles.txt then equals
+the build's). Main's look is `lay-base` (this lane's first build, before any change). `WINEDLLOVERRIDES=winedbg.exe=d`.
+Every run restored the slot byte-equal, 0 focus grabs. Slot 7's plugin is 0.1.26: its `cast` has no `force` and its
+`mcast` no `give`.
+
+| Skill (row) | Result |
+|-|-|
+| Mon Super DC (`mon super dc control`, `… cloud`) | Fixed: the red ghost rises (smaller than classic's), the in-air skull's and the cloud's pictures draw (the cloud: classic's mist, tinted orange-red). Cause: capitals in the row names (docs/hd-effects-classic.md section 16): with the map keys also in the original case nothing drew (`checks-20261204-013643-s7`), with the names lower-cased everything drew (`-014039-s7`). Final `-020351-s7`, classic `-015141-s7`, main `-015320-s7` (nothing) |
+| Fireball Sentry, Chaingun sentinel (turret rows) | Fixed: `size` 0.8, the crossbow spans what classic's does. `-014935-s7`, classic `-015141-s7`, main `-015320-s7` |
+| Other Blast Wave, Mini Blast Wave, Mon Longer BW (`blastwavemissile`) | Better: dashes along the rings in each piece's direction, rings whole; the outer rings keep small gaps. `-020719-s7`, classic `-020042-s7` and `-015835-s7`, main `-015835-s7`; lift diagnosis `-015540-s7` (lift 0.36, near halves missing) and `-020351-s7` (lift 2.0). The first legacy cast after the switch from HD makes no missiles; a legacy-only run does |
+| Ghost Arrow (`goldchainA`, bug #571) | Not seen: `setskill 301` is refused (also with `force`). Same cause as Mon Super DC, fixed by the same rename |
+| Death Speech 3 (`thenyoudie`), Megalith Rain (`fallingrock`) | Not seen: `setskill` works, but the harness's `cast <id> x y` runs on the server only; the server makes the rows (`thenyoudie` 1, `fallingrockcenter` 122) and the client draws nothing (`-021120-s7`) |
+| Mon Beacon (`baalbaconidol…`) | Not seen: no idol from `cast 988` or a click. The Dark Masters cast Mon Beacon Target, which makes Beacon's own ring, not these rows |
+| Shadow Avatar (`skarracenter`), Typhoon Sentry (`windwallcenter`), Nihlathak (`nihlathakbonechips`) | Not judged: `mcast` by hatred_special and quest_inarius, and a spawned nihlathakboss, gave crowded scenes (minions, fire) with no figure to tell (`-021312-s7`) |
+| `sentrycloud`, `mirvidolnovacenter`, `binddemonchannel` | Unreachable: no skill or monster makes them (Bind Demon is the Warlock's) |
+| Engine asserts | `skillDescTbl` when Mini Blast Wave goes on the skill bar (also in lanes hdfx-easy2 and hdfx-followups on main's data), `wAuraState` once (lane hdfx-campfire saw it too): harness, not the HD files |
+
+## Lane hdfx-campfire: the rows bug #562 gave a campfire-style stand-in (2026-12-02, slots 5 and 6, visual profile 1600x900, private display)
+
+Effect steps of `tools/build.py` on lane/hdfx-campfire; `work/mod/data/hd` laid over the slot's mod by the scratch check
+`mxl2012-runs/hdfx-campfire/checks_cf.py` (`run.sh SLOT TAG LAYDIR MODES [CASES]`, from lane hdfx-beacon-soul); main's look
+is lane hdfx-beacon-soul's `lay-n4`. Item and monster skills are given to the player by `setskill` (all have a skilldesc row);
+the sentinels are spawned and left to attack (god mode). Harness-fired rows (`missile <row>`) draw nothing on the client,
+even with ClientSend, so only real casts count. Every run restored the slot byte-equal, 0 focus grabs.
+
+| Skill (row) | Result |
+|-|-|
+| Other Avatar (`bartemplecontrol`), Plague Avatar (`evilavatarcontrol`) | Fixed: classic's blue / green winged angel (main: ice crack, poison bomb). `checks-20261202-130919-s6`, main `-130924-s5` |
+| Dinferno (`inferno_flares`) | Fixed: the colour-cycling disco ball (main: campfire). `-130919-s6`, main `-130924-s5` |
+| Medusa (`lyncher`) | Fixed (lane medusa-snake2): each snake in its travel direction, all 8 directions as classic; in one cast with G pressed half way, the same snakes face the same way in HD and legacy. `/d2work/mxl2012-runs/medusa-snake2/runs/checks-20261202-164457-s6` (HD then legacy), `-164421-s7` (HD). Before (lane medusa-snake): rearing snakes in side view, about half turned left and half right (directions 5 and 7, one per snake). The first try used the front view (direction 4), which read as pillars and was held back from main. `/d2work/mxl2012-runs/medusa-snake/runs/checks-20261202-152617-s6` (new, HD and legacy), main `-152618-s7` |
+| Chaingun sentinel, Fireball Sentry (turret rows) | Fixed: a dark crossbow turret, a little larger than classic's (main: faint poison sparks; untinted it was grey-white, `-124752-s6`). `-133039-s6`, main `-130924-s5` |
+| Beacon (`beaconidolcast`) | Fixed: classic's FowCenter flash and ring at the strike, then Beacon's gold ring (main: a fire-wall flame). `-130919-s6`, main `-130924-s5` |
+| Mirv sentinel (`mirv center`) | Fixed: Beacon's gold rings where the mirvs land (main: campfires). `-124752-s6` |
+| Diseased Cattle (`diseased cattle control`) | Cast in both modes; the cow is too faint to see in either. Main's huge lava-meteor flash is gone. `-133039-s6`, main `-130924-s5` |
+| Mon Super DC (`mon super dc control`) | Open: legacy shows the red ghost; HD draws nothing for the row with main's meteor, D2R's `redemption_ghost` or a classic flipbook. `-130919-s6`, `-133039-s6` |
+| Shadow Avatar, Mon Beacon | Not seen: `setskill` and a click made no missile |
+
+## Lane hdfx-beacon-soul: Beacon's ring, Soulshatter (2026-12-02, slot 6, visual profile 1600x900, private display)
+
+Effect steps of `tools/build.py` on lane/hdfx-beacon-soul; lane hdfx-followups' `lay-fin` with this lane's
+`missiles.json` and flipbook files laid over the slot's mod by the scratch check
+`mxl2012-runs/hdfx-beacon-soul/checks_bs.py` (`run.sh SLOT TAG LAYDIR MODES [SKILLS]`, from lane hdfx-followups). Beacon
+is recorded 36 s (`FX_BSECS`): its strike lands about 22 s after the cast and the nuke about 4.6 s later; a first right
+click that makes no idol is retried once. Soulshatter: necromancer with Median's Blade (145), cast on a Death's Fury
+totem (the skill has `TargetPet`). Every run restored the slot byte-equal, 0 focus grabs.
+
+| Skill | Result |
+|-|-|
+| Beacon | Fixed: classic's gold ring under the strike is `beaconidolnovacenter`, now a looped classic flipbook (main: a campfire). `checks-20261202-120705-s6`, classic `-115240-s6`, main `-115708-s6`; the gamma chain drawn in HD `-113436-s6` |
+| Soulshatter | Seen and fixed: classic's three rings at size 1.5 (main: Baal tadpoles; size 2.0 read as blocks, `-114610-s6`). `-115240-s6` (HD and classic), main `-115708-s6` |
+
+## Lane hdfx-followups: Blast Wave's size, Dirge Wave, Merkabah's colour, Great Hunt's birds and bursts (2026-12-02, slots 6 and 7, visual profile 1600x900, private display)
+
+Effect steps of `tools/build.py` on lane/hdfx-followups; `work/mod/data/hd` (main's: lane hdfx-easy2's `lay-new5`) laid
+over the slot's mod by the scratch check `mxl2012-runs/hdfx-followups/checks_fu.py` (`run.sh SLOT TAG LAYDIR MODES
+[SKILLS]`, from lane hdfx-easy2). Great Hunt's Amazon holds Median's Spear (137). A skill's second cast in one run often
+makes nothing (its delay): Dirge Wave ran alone per run. Every run restored the slot byte-equal, 0 focus grabs.
+
+| Skill | Result |
+|-|-|
+| Other / Mini Blast Wave, Mon Longer BW | Better: inner ring continuous at flipbook size 2; outer rings bars with gaps. `checks-20261202-010424-s6`, classic `-002756-s6`, main `-003616-s7` |
+| Dirge Wave | Fixed: classic's rings (main: Baal tadpoles with streaks). `-011230-s7`, classic `-011045-s7`, main `-011333-s7` |
+| Merkabah | Fixed: orange-gold fireballs (main: red); smaller than classic. `-010424-s6`, main `-003616-s7` |
+| Great Hunt | Fixed: tan-brown birds and big yellow trail bursts. `-011806-s6`, classic `-004340-s7`, main `-003616-s7`; bird calibration `-004159-s6` to `-010140-s7` |
+| Beacon | Open: HD draws nothing for `beacongammaaura` (classic's gold ring), even a 2.5x flipbook. `-011603-s6`, `-010424-s6` |
+| Soulshatter | Not seen: no missiles by a click (scythe or knife); harness-fired ones (`missile <row> dx dy skill lvl`) do not draw on the client. `-005120-s7`, `-004340-s7` |
+
+## Lane hd-lightning: Median's blue and violet lightning in HD (2026-12-01, slot 7, visual profile 1600x900, private display)
+
+Effect steps of `tools/build.py` on lane/hd-lightning; `work/mod/data/hd` (missiles, overlays, mxl particles and textures;
+main's for "old HD": lane hdfx-easy's `lay-old`) laid over the slot's mod by the scratch check
+`mxl2012-runs/hd-lightning/checks_lt.py` (`run.sh SLOT TAG LAYDIR MODES`): the lane characters, Blood Moor, a zombie 5
+sub-tiles east, the skill by a real right click, 4 s at 25 fps. Every run restored slot 7 byte-equal, 0 focus grabs.
+
+| Skill | Result |
+|-|-|
+| Forked Lightning, Tempest | Fixed: deep blue branching bolts and glow with D2R's shape (main: white). `checks-20261201-221158-s7`, main `-212446-s7` |
+| Mind Flay | Fixed: salmon / red-violet bolts and forks (main: white-blue). `-221158-s7` |
+| Tries | Inserted colour code crashed the client on the edited Lightning Javelin (`-212005-s7`, `-213201-s7`, `-214232-s7`; unedited copy `-213842-s7` fine); one pick per art lost main's branching hits (`-212005-s7`); the luma-keeping and mid-blue shifts stayed white (`-215213-s7`, `-215633-s7`, `-220058-s7`, `-220447-s7`, `-220747-s7`) |
+
+## Lane hdfx-easy2: D2R's own HD art for Nova Charge, Beacon, Mythal, Merkabah; flipbooks for Rathmas Chosen and Abyss; Great Hunt's birds (2026-12-01, slot 6, visual profile 1600x900, private display)
+
+Effect steps of `tools/build.py` on lane/hdfx-easy2, the built `work/mod/data/hd` (or main's, for "old HD") laid over the
+slot's mod by the scratch check `mxl2012-runs/hdfx-easy2/checks_fx2.py` (`run.sh SLOT TAG LAYDIR MODES [SKILLS]`), as lane
+hdfx-easy's. Great Hunt's Amazon holds Median's Spear (code 137). Every run restored the slot byte-equal, 0 focus grabs.
+
+| Skill | Result |
+|-|-|
+| Nova Charge | Fixed: Baal's clone-death column and burst on the cast (main: lightning cracks). `checks-20261201-210929-s6`, main `-205912-s7` |
+| Mythal | Fixed: Tiger Strike's red sparkles, as classic. Same runs |
+| Rathmas Chosen | Fixed: the blue-white pulsing glow ring (classic flipbook). Same runs |
+| Abyss | Fixed: the closing speck cloud (classic flipbook). `-221525-s6`, main `-222117-s6` |
+| Merkabah | Better: three fireballs circling at classic's size (main drew nothing); red, where classic is orange-gold. Same runs |
+| Beacon | No visible change: classic's gold ring at the strike shows in neither main nor this lane's HD. `-222527-s6`, main `-222808-s6` |
+| Great Hunt | Birds seen: 3 per click in both modes; pale grey in HD where classic is brown (open). `-210929-s6`, `-221525-s6` |
+| Other Blast Wave, Mini Blast Wave, Mon Longer BW | Fixed: classic's orange rings as a flipbook, no glow floor or streaks (main: bright tadpole rings and streaks); dotted where classic's dashes join. 448 / 64 / 192 pieces a cast. `-223647-s6`, classic `-224238-s6`, main `-223924-s6`, tried `-224045-s6`, `-224424-s6`. The harness logs an engine assert (SkillSelectButtonWidget: a monster skill has no skill description) |
+
+## Lane hdfx-easy: HD effects of Bend the Shadows, Miasma, Great Hunt and the lightning recolours (2026-12-01, slots 6 and 7, visual profile 1600x900, private display)
+
+Effect steps of `tools/build.py` on lane/hdfx-easy; the built `work/mod/data/hd` (or main's, for "old HD") laid over the
+slot's mod for the run by the scratch check `mxl2012-runs/hdfx-easy/checks_fx.py` (`run.sh SLOT TAG LAYDIR MODES [SKILLS]`):
+each class's lane character, Blood Moor, a zombie 5 sub-tiles east (a Death's Fury totem on a corpse for Bend the Shadows),
+the skill by a real right click, 4 s at 25 fps. Every run restored the slot byte-equal, 0 focus grabs.
+
+| Skill | Result |
+|-|-|
+| Bend the Shadows | Fixed: Baal's HD spirit head where classic's skull is (main: faint wisps). `checks-20261201-175235-s6`, main `-180129-s6` |
+| Miasma | Fixed: golden gore patch under the target as in classic (main: none seen). `-183451-s7` |
+| Great Hunt | Not seen: no `newgreathuntcougar` made in either mode (`-180400-s7`, `-181353-s7`, `-183057-s7`) |
+| Forked Lightning, Tempest, Stormblast, Mind Flay | Lightning recolours tried in 5 runs (`-175235-s6` to `-182623-s7`): no visible colour change, dropped (docs/hd-effects.md section 14) |
+
+## Lane witch-hd-bright (2026-11-25, slot 5, private 1920 × 1080 display)
+
+In the full build, the Startled Witch and Vengeance glowed white. The cause was the unit's object-effect mesh pass
+(`witch_body.particles`), not the tables: every Witch table cell and art file matched the gray staged takes. That pass is
+unlit and ignores Fade. It drew on some spawns and not others. A variant with a 96-gray texture and `MonsterFade` on still
+drew bright white on two of three spawns. The pass is removed now. The model has light mask 19, and `witch_alb` is a
+lighter neutral silver.
+
+The full build validated with 0 errors in both banks, and 260 related tests passed. Run `final1` installed the
+checksum-compared build. It passed the encounter check: Terror warning, idle, windup, two pounces (128 rays), and 1 legacy
+pounce. The l4dwitch, l4dwitch2 and Vengeance spawns were gray, translucent and lit. Vengeance showed no lattice.
+Torso medians were 138–167 luma with chroma 17–20 (sand 60). The shipped build had 226. Remaining issues:
+
+- In a shaded gully, the Witch is hard to see behind the white cloud.
+- Her ground shadow is dithered, as for any translucent unit.
+- The legacy switch with Vengeance on screen stalled the game twice.
+
+Evidence is in `/d2work/runs/witch-model/witch-hd-bright/`.
+
+## Lane witch-hd-ship (2026-11-24, slot 5, private 1920 × 1080 display)
+
+The full `tools/build.py --charm-inventory invtabs` build ships `mxl_m3d_witch` for all three `@1` rows in both Excel
+banks. The build audit verified 31 art hashes, five skinned LODs, and the absence of the former Wraith stand-in from
+the HD monster index. The 14 classic body files and SlayerCloud DCC match v005 byte for byte. Both banks preserve
+Fade, each monster's skill routes, the 15% Terror roll, and the classic art referenced by the two private overlay clones.
+Vengeance uses Vengalific and gets the white cloud through its existing cloud property.
+
+The build validated with 0 errors in both banks. All 259 tests passed across the related build, art, and wiki suites.
+
+Slot 5 run `checks-20261124-173614-s5` checksum-compared the complete installed data tree to the build before launch.
+The Startled Witch in Terror Rocky Waste had Fade on, a looping idle, the white cloud, the Terror warning, and two
+Deadly Pounces (two centers and 128 rays). Legacy showed the original sprites and effects and one pounce (one center
+and 64 rays). Both screenshots for each class used the same camera and monster position. The encounter loaded the
+shipped Witch assets and showed no Wraith trails. The silver body was brighter in this run than in the preceding run.
+There were zero assertions and crashes. The harness verified the slot and its saves byte for byte after restoration.
+Logs, videos and the HD and legacy comparisons are in `/d2work/runs/witch-model/witch-hd-ship/`.
+
 ## Lane rel0130b: the health bars and damage number keys in game (2026-11-23, slot 6, test profile 1600x900, private display)
 
 `plugin/src/overlay_keys.cpp` (Controls actions "Enemy Health Bars Mode" and "Floating Damage Numbers"), Enemy Health Bars
@@ -1707,14 +1860,16 @@ for them (the server frames are driven from it). `menu` runs on the UI thread. A
 | `skill [left\|right <id>]` | selects the active left / right skill (packet 0x3c); no argument: the skills on both buttons. This plugin has no `skills` list verb (lane skilluse): the game's usability code (`0x33f360`, bug #397: 0 usable, 1 mana / cooldown, 2 item types, scroll quantity or item charges, 3 no InGame, 4 `restrict` / state, 5 passive, 6 aura, 8 delay) is printed only by `cast` |
 | `xp <amount>` | D2R's award function `0x44f2e0(game, player, level, amount)`: adds the experience and runs the level-ups (stat / skill points, the class level cap); prints `level`, `experience`, `statpoints`, `skillpoints` |
 | `setskill <id> <level>` | gives a skill levels with the game's own `0x438670` (stat 5 refilled each step, restored after); Median skills with prerequisites work, the prerequisite check is skipped |
+| `setskill <id> <level> force` | (lane hdfx-r3-harness) the skill without the point purchase: D2R's add-skill `0x33a010` (what `0x438670` calls after charging the points: no class, level, prerequisite or cost test), the base level written, the skill refresh `0x337890` and the skill packet 0x21 to the client (`0x47f330`). Any skills.txt row, any class. Note: Tempest is skill 463, Pagan Rites 388, Lava Pit 311 in Median XL 2012 (skills.txt `Id`) |
 | `skilldmg <skill> [level] [nomastery]` | the skill's damage at that level for the player through the damage hooks and through D2R's own functions (elemental and physical, min and max), with the inputs of Median's formula: flags (1 BaseSynergy, 2 StaticDamage), character level, energy, stat 514, the synergy percent columns, the BaseSynergy percent, the mastery stats (`docs/plugin-plan.md` "Skill damage scaling") |
 | `collide <row> <dx> <dy> [type]` | a missile of missiles.txt row `row` from the player towards (dx, dy) like `missile`, optionally with its collision type (the unit's mode, read by the tick `0x463100`) set to `type`, followed every server frame; prints the record's CollideType and the mode on creation. `collide result`: frames alive, start / last position, distance |
 | `collidetable [rows\|row <n>]` | the rows of the collide tables the server and client read now (types 0-10 and 255: check function RVA / mask), `rows`: missiles by CollideType, `row n`: one record's CollideType and the data-table-loaded counters |
 | `wallscan [max]` | for the eight directions from the player, the distance to the first wall cell of the missile tick's test (`0x364d50` flag 4) with room cells beyond it; the last line is the best direction |
 | `hasstate <state>` | the player's state bit, its stat list and end frame (float at list +0x24), and the game frame |
 | `startfn <slot> <skill> [level]` / `startstats` | calls a server start-function table entry (`0x238e710`) the way the cast path does and prints its answer / the plugin's counters for slots 71 and 72 |
-| `mcast <skill id> <mode 0-15> unit <id>\|nearest [class] [at <monster id>]` | a monster uses one of its own skills on the player (with `at`: on that monster; lane statefaith, Imp Teleport onto a Siege Beast) through the AI's skill use `0x4a7bc0` (mode as monstats `Sk<n>mode`: 6 = A1, 7 = A2, 9 = SC, 10 = S1); prints the answer, the monster's mode before / after, its stat 359 at layer = skill (the end frame of D2R's cooldown timer) and its states `0xb9` / `0x79`. The skill finish (and with it the cooldown start) comes a few frames later |
+| `mcast <skill id> <mode 0-15> unit <id>\|nearest [class] [at <monster id>] [give <level>]` | (lane hdfx-r3-harness: a monster without the skill gets it first through `0x33a010`, at level 1 or `give <level>`; the mode is the monmode.txt row, A2 = 5 for a monster's MissA2 attack)  a monster uses one of its own skills on the player (with `at`: on that monster; lane statefaith, Imp Teleport onto a Siege Beast) through the AI's skill use `0x4a7bc0` (mode as monstats `Sk<n>mode`: 6 = A1, 7 = A2, 9 = SC, 10 = S1); prints the answer, the monster's mode before / after, its stat 359 at layer = skill (the end frame of D2R's cooldown timer) and its states `0xb9` / `0x79`. The skill finish (and with it the cooldown start) comes a few frames later |
 | `cast <id> [x y\|unit <id>\|nearest [class]\|self]` | selects the skill as the left skill, then uses it the way the cast packets do (`0x4fdb40` at a position, `0x4f8de0` at a unit: a melee skill walks up to the monster first and the cast starts when it is in reach, so repeat it for a wandering target); prints the usability code, mode and mana at the call |
+| `cast <id> [x y\|unit <id>\|nearest [class]\|self] [item <id>] force` | (lane hdfx-r3-harness) when the usable test `0x33f360` refuses (another class's skill, item type or level requirements), the steps of the player action `0x42d2c0` after that test: the skill mode start `0x42bfb0`, the used skill `0x34f430` and the mode's start function (table `0x1d18fb0`, 0x18-byte rows) at the point (a unit target: its position). When the test passes, the normal cast |
 | `missiles [reset]` | live missile units (type 3, hash base `0x646`) and the distinct missiles seen by any server frame since `reset` (class ids; short-lived ones are counted); `state` ends with the same line |
 | `dump player` / `dump client` / `dump mon <class>` / `dump ground` | hex dumps for the RE work behind plugin offsets: the player's data block (`0x34b240`: the character name at +0), the client record of the player in the game, a monstats record (`0x976e0`; the treasure class words are u16 at +0xc0 + difficulty * 0x10 + (n - 1) * 2, n = 1..4; the quest class is n = 4), the items on the ground |
 | `merc` | the player's mercenary unit (`0x4ff1a0(game, player, 7, 0)`): id, class, level, mode, life, and every item in its inventory (equipped ones have page 255) |
@@ -1729,7 +1884,7 @@ for them (the server frames are driven from it). `menu` runs on the UI thread. A
 | `manamin [reset]` | the lowest and highest mana of the player on any server frame since `manamin reset` (a skill's mana is charged a frame or more after `cast` returns and regenerates within a few frames, so one read afterwards sees nothing) |
 | `manacharge` | what the mana cost hook decided at the last charge site: calls, room, town test, cost, charge, site (1 server, 2 client, 3 the loader's server copy), and the return address of the last other caller |
 | `rewardstep potion\|tome` | runs D2R's own grant step of the Potion of Life (`0x580680`, max life stat 7) or of Lam Esen's Tome (`0x5ed6d0`, unspent stat points stat 4; grants only while `quest 17 1` is set) on the player and prints the stat before and after, the difference and the points (life in whole points). The amounts are Median's +50 life and 10 points with the plugin part `potionamounts` (vanilla 20 and 5) |
-| `setstate <ref> <state> <0\|1>` | D2R's set-state call (`0x3355a0`) on a unit; prints whether the unit has the state afterwards. Gives the player the Stamina Shrine's state 136 without a shrine |
+| `setstate player\|mon:<id> <state> [0\|1\|off\|on\|<frames>] [frames]` | (lane hdfx-r3-harness, restored: the verb was missing from the plugin) a state on the player or any monster the way D2R's self buffs set one (`0x566640`): a stat list of flags 2 for the state (`0x2f7300`, state `0x2f72f0`, the skills' remove callback `0x436240`, attached `0x2f2cb0`), the update bit `0x3354c0` and the state bit `0x3355a0`; the client gets the state, its overlays and colour shift by the game's own state update. No third word or `1` = until cleared, a number of 2 or more (or a fourth word) = that many server frames (end frame `0x2f7ab0` and the end event 0xc, `0x48b720`), `0` / `off` clears (ends the list at the next frame). Prints whether the unit has the state afterwards. Examples: `setstate player 136` (Stamina Shrine), `setstate mon:<id> 11 150` (cold for 6 s: colour shift 108, ColorVariant 145), `setstate mon:<id> 2 150` (poison: 104 / 141) |
 | `itemroll <code> <n> [q=] [ilvl=]` | makes n items through the generator the way `item` does (quality default 2, item level default 110), reads sockets, the ethereal flag, defence and maximum durability, frees them; prints the socket histogram, the ethereal count, the defence sums and the durability ranges of normal and ethereal ones |
 | `colour <item id\|code>` | the item colour function `0x3710d0` (hooked for stat 368) on an item of the player: the colour byte, the item's colour kind and whether a palette entry came back |
 | `req <ref> [as <class>]` | the item requirement check `0x36bc50` (class lock stat 492, mercenary weapon / shield lists) of every backpack item against the player or the mercenary; `as` swaps the unit's class for the call (character class 0-6, or a hire monster class 271 / 338 / 359 / 561). Prints id, code, usable, lock, weapon / shield flags and the hireclasses list item types the item belongs to |

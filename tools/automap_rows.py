@@ -19,9 +19,10 @@ This adds, per level type, one row for every wall key (code, style, sequence) a 
            (NOT_WALLS: stock trees have no row either); keys no tile set of the map has (nothing is drawn there).
 Floors, roofs, shadows and lower walls keep no row (the automap draws none of them in stock maps).
 
-  python tools/automap_rows.py OUT_AUTOMAP_TXT [--plan PLAN_JSON] [--map MAP ...] [--base automap.txt] [--d2r DIR]
+  python tools/automap_rows.py OUT_AUTOMAP_TXT [--plan PLAN_JSON] [--map MAP ...] [--base automap.txt] [--d2r DIR] [--both-banks]
 writes D2R's automap.txt with the new rows appended (a mod's data/global/excel/automap.txt), the plan (maps, per-type
-cells, rows, report; read by automap_art.py and automap_void.py) and prints the report.
+cells, rows, report; read by automap_art.py and automap_void.py) and prints the report. --both-banks also writes the
+Classic/LoD bank when the two stock tables are identical.
   python tools/automap_rows.py --list      the map list with each map's level types
 """
 import argparse
@@ -363,8 +364,17 @@ def _mod_objects():
     return str(p) if p.is_file() else None
 
 
-def write(base: Path, rows: list, out: Path):
-    text = base.read_bytes().decode("utf-8", errors="replace")      # bytes: keep the table's own line ends (CRLF)
+def write(base: Path, rows: list, out: Path, *, both_banks: bool = False):
+    stock = base.read_bytes()
+    targets = [out]
+    if both_banks:
+        classic = base.parent / "base" / base.name
+        # The two editions share the same cel art. Copy the rows and cel assignments only
+        # when the stock tables agree on which cells they use and how they are mapped.
+        if classic.read_bytes() != stock:
+            raise SystemExit(f"automap_rows: stock automap banks differ: {base} and {classic}")
+        targets.append(out.parent / "base" / out.name)
+    text = stock.decode("utf-8", errors="replace")      # bytes: keep the table's own line ends (CRLF)
     head = text.splitlines()[0].split("\t")
     nl = "\r\n" if text.splitlines(True)[0].endswith("\r\n") else "\n"
     lines = [ln.rstrip("\r") for ln in text.rstrip("\r\n").split("\n")]
@@ -372,8 +382,10 @@ def write(base: Path, rows: list, out: Path):
         v = {"LevelName": lt, "TileName": code, "Style": str(st), "StartSequence": str(sq), "EndSequence": str(sq),
              "*Type1": "mxl %s" % code, "Cel1": str(cel), "Cel2": "-1", "Cel3": "-1", "Cel4": "-1"}
         lines.append("\t".join(v.get(h, "") for h in head))
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_bytes((nl.join(lines) + nl).encode("utf-8"))
+    data = (nl.join(lines) + nl).encode("utf-8")
+    for target in targets:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
 
 
 @lru_cache(maxsize=None)
@@ -436,6 +448,8 @@ def main(argv=None) -> int:
     ap.add_argument("--map", action="append", default=None)
     ap.add_argument("--base", default=None, help="the automap.txt to add to (default: D2R's)")
     ap.add_argument("--d2r", default=None, help="D2R's extract (the folder holding data/)")
+    ap.add_argument("--both-banks", action="store_true",
+                    help="also write the Classic/LoD table under the output folder's base/ subfolder")
     ap.add_argument("--objects", default=None, help="Median's objects.txt (default: the mod extract's)")
     ap.add_argument("--list", action="store_true", help="print the map list and stop")
     a = ap.parse_args(argv)
@@ -451,7 +465,7 @@ def main(argv=None) -> int:
     a.base = Path(a.base or ar.D2R / "global" / "excel" / "automap.txt")
     rows, plan = new_rows(a.map or map_list(), a.base)
     out = Path(a.out)
-    write(a.base, rows, out)
+    write(a.base, rows, out, both_banks=a.both_banks)
     problems, nmaps, ntiles = check_stock(a.base, out, list(plan["report"]))
     plan["stock_check"] = {"maps": nmaps, "keys": ntiles, "problems": problems}
     pp = Path(a.plan) if a.plan else (out.parents[3] / "automap_plan.json" if len(out.parents) > 3 else

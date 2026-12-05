@@ -88,6 +88,48 @@ int main() {
 	Split("cast 154 unit", &t);
 	Check(!ParseCastTarget(t, 2, &ct), "unit without id");
 
+	// setstate (lane hdfx-r3-harness)
+	SetStateSpec ss;
+	Split("setstate player 136", &t);
+	Check(ParseSetState(t, &ss) && ss.ref.kind == UnitRef::Player && ss.state == 136 && ss.on && ss.frames == 0, "setstate default on");
+	Split("setstate player 136 1", &t);
+	Check(ParseSetState(t, &ss) && ss.on && ss.frames == 0, "setstate 1 = on until cleared (old form)");
+	Split("setstate mon:42 11 0", &t);
+	Check(ParseSetState(t, &ss) && ss.ref.kind == UnitRef::Monster && ss.ref.id == 42 && ss.state == 11 && !ss.on, "setstate 0 = off");
+	Split("setstate mon:42 2 off", &t);
+	Check(ParseSetState(t, &ss) && !ss.on, "setstate off");
+	Split("setstate mon:42 2 250", &t);
+	Check(ParseSetState(t, &ss) && ss.on && ss.frames == 250, "setstate frames");
+	Split("setstate player 137 on 75", &t);
+	Check(ParseSetState(t, &ss) && ss.on && ss.frames == 75, "setstate on with frames");
+	Split("setstate player 137 1 75", &t);
+	Check(ParseSetState(t, &ss) && ss.on && ss.frames == 75, "setstate 1 with frames");
+	Split("setstate player 137 0 75", &t);
+	Check(!ParseSetState(t, &ss), "setstate off takes no frames");
+	Split("setstate player 137 250 5", &t);
+	Check(!ParseSetState(t, &ss), "setstate frames given twice");
+	Split("setstate merc 137", &t);
+	Check(!ParseSetState(t, &ss), "setstate on the mercenary is not a form");
+	Split("setstate player 0", &t);
+	Check(!ParseSetState(t, &ss), "state 0 asserts in the game");
+	Split("setstate player 4096", &t);
+	Check(!ParseSetState(t, &ss), "state over the bound");
+	Split("setstate player 2 90001", &t);
+	Check(!ParseSetState(t, &ss), "frames over an hour");
+	Split("setstate player", &t);
+	Check(!ParseSetState(t, &ss), "setstate without a state");
+	Split("setstate mon:x 2", &t);
+	Check(!ParseSetState(t, &ss), "bad monster id");
+
+	// trailing flag words (setskill / cast force)
+	Split("setskill 463 1 force", &t);
+	Check(TakeTrailingWord(&t, "force") && t.n == 3 && std::strcmp(t.tok[2], "1") == 0, "force taken");
+	Check(!TakeTrailingWord(&t, "force") && t.n == 3, "no second force");
+	Split("cast 463 4600 5400 FORCE", &t);
+	Check(TakeTrailingWord(&t, "force") && t.n == 4 && ParseCastTarget(t, 2, &ct) && ct.kind == CastTarget::Point, "cast force then target");
+	Split("force", &t);
+	Check(!TakeTrailingWord(&t, "force") && t.n == 1, "the verb itself is not a flag");
+
 	SeenUnits seen;
 	Check(seen.Add(10, 5) && seen.Add(11, 5) && seen.Add(12, 7) && !seen.Add(10, 5) && seen.n == 3, "seen units are distinct");
 	char sum[100];

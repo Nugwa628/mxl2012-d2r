@@ -240,3 +240,121 @@ slot 3 (`mxl2012-runs/fxlab/lab/`: `runlab.sh`, `lab.py`, `plan.json`, `sheet.py
   CASC) exported to glTF, scaled 3x and given the ice cave platform albedo (`hd_gltf.py edit`), imported back and put at
   D2R's path in the mod for one run: the stone flies three times bigger with the ice texture (sheet, last row). The file
   was only in that run's install, not in the build. `hd_gltf.py check`: 1,194 env and vfx models, 0 differ.
+
+## 10. D2R's own HD art for a Median overlay: Bend the Shadows (lane hdfx-easy, 2026-12-01)
+
+Median's overlay `floatingskull` (Bend the Shadows' cast) uses `baaldeathhead01`, a byte copy of vanilla's Baal death
+head, and D2R draws that art in HD as the missile `expansion_baaldeathhead_01` (one particle file whose mesh renderer
+draws Baal's spirit head with its skeleton and animation). `mxl_bendshadows_skull` is an overlay with that missile as its
+only layer (`"from": "missile:expansion_baaldeathhead_01"`, no edit), picked for the art in data/hd-effects-picks.tsv.
+So a particle file with a mesh and an animation works as an overlay layer, at the missile's own height (y 17). In game it
+appears where classic's skull does and stays about 1 s longer (the particle's own lifetime). Where Median reuses vanilla
+art that D2R has in HD, this is the first thing to try, before a flipbook.
+
+## 11. Colours computed in the scripts: D2R's lightning (`tools/hd_colour.py`, lane hd-lightning, 2026-12-01)
+
+**How D2R's lightning gets its colour.** Lightning Fury, Lightning Strike, Chain Lightning's bolt and Lightning Javelin
+draw `White.texture` ribbons and billboards (gradients only shape the falloff). A renderer's `Color.Color` (or
+`Light.Color`) input names a layer field; the layer's scripts compute that field and store it (`st R, @<field>`), and
+the colour is made of script constants:
+
+- Lightning Javelin: `vct R, 0.66, 0.73, 1.0, <alpha>` (three constant channels), for every layer and its light;
+- Lightning Fury's ribbons: `mul R, <curve sample>, (0.708, 0.776, 1.0, 1.0)` times a spawn-time stream `7`, itself
+  `vct 7, 0.77, 0.82, 1.0, <payload>` in the spawn script, then an sRGB conversion;
+- Lightning Strike's core ribbon: `mul R, <curve>, (0.35, 0.47, 1.13, 0.1)`; its light (0.22, 0.43, 1.0) and Fury's
+  (0.74, 0.80, 0.89) are constants in the light layer's constant table.
+
+These colours are already light blue, yet the bolts look white in game: the core ribbons draw at
+`Exposure.ExposureMultiplier` 5 with a computed `PhysicalIntensity` of hundreds to thousands, so every channel that is
+not near zero clips and the tonemap shows white. Recolouring the gradients changed nothing (lane hdfx-easy, five runs).
+
+**The edit** (`hd_colour.recolour(data, to, from, strength, gain, keep)`). Over every platform graph
+(`hdkit.fx.graph`), for each layer with a renderer colour input:
+
+- each float3 / float4 store of a colour field is walked back through the instructions it is computed from (a backward
+  slice over registers). The colour constants found are shifted: the three constant channels of a `vct`, and float3 /
+  float4 constants with differing channels in `mul` / `madd` / `add` / `sub` / `sel`. A float3 / float4 stream the slice
+  loads is followed into the scripts that store it (Fury's `7`);
+- each shifted value is a NEW constant and only that operand is repointed (D2R's constant, often shared, stays). No
+  instruction or register is added: the script header's counts (word 0 instructions, 6 `u` and 7 `s` registers, 8 the
+  functions) stay D2R's;
+- the colour constants of those layers' constant tables (`graph.color_constants`) get the same shift.
+
+Two shifts: `keep: "luma"` (default) x + luma(x) U, U = to/luma(to) - from/luma(from), keeps the luma; `keep: "value"`
+multiplies each channel by (to/max(to)) / (from/max(from)), so the strongest channel (HSV value) stays and red / green
+follow the target. Lightning needs `value` and a deeply saturated target: with the luma shift, or with Median's
+measured mid-band blue (0.30, 0.49, 1.0), the bolts still clipped to white in game (runs `new3`, `new4`, `g05`, `sat`
+in `mxl2012-runs/hd-lightning/runs/`).
+
+Recipe (an authored layer's `edit`): `{"colour": {"to": [r, g, b], "from": [r, g, b], "strength": 1, "gain": 1,
+"keep": "luma" | "value"}}`; `hd_authored.load` refuses anything else. CLI: `python tools/hd_colour.py <in> <out> R G B
+[--from R G B] [--keep value] [--gain G]`.
+
+**Do not insert code.** A first version added `mfn2.dot` / `dup` / `madd` (and `mfn2.max`) before each colour store,
+with two new registers: the colour turned in game, but the edited Lightning Javelin crashed the client with an access
+violation in the engine (runs `checks-20261201-212005-s7`, `-213201-s7`, `-214232-s7`; the unedited copy in the same
+place did not crash). Rewriting constants changes only values.
+
+**Picks.** Main draws Median's blue and violet lightning per row with three D2R effects (missile_looks and the hand
+picks), so the lane mirrors that per row (`rows` column) with a recoloured copy of each:
+
+| Art | Rows | D2R effect (main) | Authored | `to` (keep value) |
+|-|-|-|-|-|
+| `somebluething` | bzzzzt, electroboltron, shockquakenext | lightning_strike | `mxl_lightning_strike_blue` | 0.05, 0.18, 1.0 |
+| `somebluething` | spinninglightningflayelectro, manaflarebolt, tempeststormcenterbolt, ltngbarragereturning, lazltngreturning | furylightning | `mxl_lightning_blue` | 0.05, 0.18, 1.0 |
+| `somebluething` | spinninglightningflaybolt, thunderbzzztinitial, ionchannel | chainlightningBolt | `mxl_chainlightning_blue` | 0.05, 0.18, 1.0 |
+| `null` (carriers) | crazybolt, funkybolt, mageltngboltnew, newlcbolt, psi6actualbolt, sentrybounce2, sentrybounce3, sentrycloudbolt, succbossbolt, thunderbzzzt, trippybolt | chainlightningBolt at 1.5x | `mxl_chainlightning_blue_carrier` | 0.05, 0.18, 1.0 |
+| `violetlightning` | mindflaybolt, sharkswithlazorsbolt, spinningmindflaybolt | lightning_javelin | `mxl_mindflay_violet` | 1.0, 0.55, 0.7 |
+| `violetlightning` | mindflayelectro, sharkswithlazorselectro, spinningmindflayelectro | furylightning | `mxl_lightning_violet` | 1.0, 0.55, 0.7 |
+| `violetlightning` | zappertron, sharkswithlazorstron, tempestzappertron | lightning_strike | `mxl_lightning_strike_violet` | 1.0, 0.55, 0.7 |
+
+The carriers have no art; classic draws them only by their `somebluething` pieces, and `missile_looks` gives them D2R's
+white Chain Lightning bolt: those were the white branches of Forked Lightning and Tempest in HD. A `rows` pick on art
+`null` gives such rows an effect (tools/effects_hd.py), and `missile_looks` then keeps it. Lightning Javelin's particle
+file is now in `tools/data/d2r_vfx_files.txt` (read into the shared cache from slot 5, `lane_setup.py --cache-from-slot 5`).
+
+Tests: `tools/tests/test_hd_colour.py` (both shifts; a `vct` colour and a shared `mul` constant run through
+`hdkit.fx.vm`; a colour followed from the spawn script; grey and non-colour constants left; the rebuilt script
+round-trips with D2R's header counts; Lightning Fury from the cache: no instruction added, only constant operands
+changed; the recipe and its refusals).
+
+## 12. D2R's own HD art across kinds: Nova Charge, Beacon, Mythal (lane hdfx-easy2, 2026-12-01)
+
+The method of section 10, both ways. Median often reuses a vanilla file under another name and as the other kind: a
+missile whose art is a vanilla overlay, an overlay whose art is a vanilla missile. `tools/effects_hd.py`'s provenance
+step only looks for a D2R row of the same kind, so these rows fell to the prior or scored stand-ins. Each one below is a
+byte copy (same size and sha1) of the vanilla file, and D2R draws that file in HD:
+
+| Median row (kind, art) | Vanilla file | D2R's HD effect | Authored effect |
+|-|-|-|-|
+| overlay `superlightning` (Nova Charge, Supernova cast), `expansion\BaalTeleport` | missile art of `baalclonedeath` | missile `expansion_baalteleport` (Baal_clone_death.particles) | overlay `mxl_novacharge_baalteleport` |
+| missile `beacongammacenter` (Beacon), `RadField` | overlay art `expansion\venomclaws` | overlay `assassin/venomclaws` | missile `mxl_beacon_venomclaws` |
+| missile `beacongammaaura` (Beacon), `RadFieldAura` | overlay art `Expansion\rabies` | overlay `common/rabiesplague` | missile `mxl_beacon_rabies` |
+| missile `mythalsparkles` (Mythal, Mephisto), `Sparklez1` | overlay art `expansion\tiger_Strike_A` | overlay `common/tigerstrike_1` | missile `mxl_mythal_tigerstrike` |
+
+Each authored effect has one layer, `"from": "<kind>:<D2R definition>"`, with no edit, and a hand pick of data/hd-effects-picks.tsv
+names it for the art. None of these definitions has a light entity, so none adds a light per missile. Two of the
+lane's six candidates have no D2R effect to take, so they got classic flipbooks (docs/hd-effects-classic.md section 10):
+Rathmas Chosen's `nehlithakglow` (D2R's `expansion_nehlithak_glow` has no particles) and Abyss's `ColdFuse`
+(`common/death_sentry` is empty). Merkabah's `RedRing` copies the unused vanilla file `progressive red 3`, the first
+version of the third fire charge. Its pick is D2R's `common/progressive_fire_3`, scaled 1.3 (docs/hd-effects.md
+section 15).
+
+In game (docs/hd-effects.md section 15): Nova Charge's cast now shows Baal's clone-death column and burst, and Mythal's
+field the red Tiger Strike sparkles, as classic. Beacon's two rows change nothing visible: D2R's `rabiesplague` is a faint
+orange ring that the HD ground swallows, and `venomclaws` is a few hand-sized sparks, so classic's gold ring at the strike
+has no HD picture before or after. They stay as the faithful pick; a classic flipbook of `RadFieldAura` (a spec entry, about
+10 lines) is the fix if the ring should show.
+
+## 13. Merkabah's orange-gold: gradients and table colours (lane hdfx-followups, 2026-12-02)
+
+`progressive_fire_3`'s two ribbons draw `White.texture` through the flame gradients (`T_FX_flame_gradient`, and
+`T_FX_flame_gradient_09` on the core) at `GradientRemap.GradientCursor` -0.5, times a constant `Color.Color` from the
+layer table, (1.0, 0.85, 0.85) and (1.25, 0.48, 0.48). The cursor puts the lookups at the gradients' dark end, pure red
+(152, 0, 0), with no green or blue, so no shift of the colour constants can make it orange: lane hdfx-easy2's fire ramp
+on the gradients alone and this lane's first `colour` shift (table colours only, run `checks-20261202-002756-s6`) both
+stayed red. `mxl_merkabah_redring` does both: the two gradients go onto the `gold` ramp (`ramps`, dark end 120, 60, 0) and
+the table colours are shifted towards gold with `hd_colour` (`"to": [1.0, 0.8, 0.28], "from": [1.25, 0.478, 0.478],
+"keep": "value"`, giving (1.0, 1.78, 0.62) and (1.25, 1.0, 0.35)). Scale 1.3 moved from the pick into the layer. In game
+the three fireballs circle orange-gold, as classic (`-010424-s6`); they read smaller and without classic's white-hot
+core.

@@ -79,9 +79,10 @@ def save(settings: dict[str, str], path: Path | None = None) -> None:
 
 def default_runs_dir(root: Path | None = None) -> Path:
     """The runs folder next to the checkout: R/mxl2012-runs, where R is the folder holding the main checkout (R/MXL2012-D2R)
-    or two levels above a lane worktree (R/mxl2012-wt/<lane>). The first that exists; else the lane form."""
+    or two levels above a lane worktree (R/mxl2012-wt/<lane>), else any folder further up (a copy of the tree such as
+    /d2work/build/<lane>/<copy> finds /d2work/mxl2012-runs). The first that exists; else the lane form."""
     root = ROOT if root is None else Path(root)
-    for base in (root.parent, root.parent.parent):
+    for base in root.parents:
         if (base / "mxl2012-runs").is_dir():
             return base / "mxl2012-runs"
     return root.parent.parent / "mxl2012-runs"

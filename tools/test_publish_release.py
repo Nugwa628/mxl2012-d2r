@@ -16,6 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 import dl_ingest
+import dl_sync
 import package_release as pr
 import publish_release as pub
 import serve_dir
@@ -322,6 +323,99 @@ class PublishTests(Base):
         man = json.loads(t["releases/1.0.0/release-manifest.json"])
         self.assertEqual(man["launcher"]["path"], "launcher/0.3.0/D2R-XL-2012-Downloader.exe")
         self.assertEqual(man["launcher"]["sha256"], pub.sha256_file(exe))
+
+    def loader_zip(self, body=b"PK official zip"):
+        z = self.tmp / "D2RLoader-9.9.9.zip"
+        z.write_bytes(body)
+        pin = {"version": "9.9.9", "url": f"https://files.wyrd.games/mxl2012/launcher/d2rloader/{z.name}",
+               "size": len(body), "sha256": pub.sha256_file(z)}
+        return z, pin
+
+    def test_remove_loader_deletes_only_the_pinned_zip(self):
+        name = "D2RLoader-1.3.1-beta.zip"
+        pin = {"url": f"https://files.wyrd.games/mxl2012/launcher/d2rloader/{name}", "size": 3, "sha256": "0" * 64}
+        for d in ("launcher/d2rloader", "assets/d2rloader"):
+            (self.site / d).mkdir(parents=True, exist_ok=True)
+            (self.site / d / name).write_bytes(b"zip")
+        (self.site / "launcher/d2rloader/keep.txt").write_bytes(b"x")
+        (self.site / "launcher/0.1.7").mkdir(parents=True)
+        logs = []
+        removed = pub.remove_loader(pub.DirTarget(self.site), pin, log=logs.append)
+        self.assertEqual(removed, [f"launcher/d2rloader/{name}", f"assets/d2rloader/{name}"])
+        self.assertFalse((self.site / "assets/d2rloader").exists(), "the stray folder, now empty, goes")
+        self.assertTrue((self.site / "launcher/d2rloader/keep.txt").exists(), "other files stay")
+        self.assertTrue((self.site / "launcher/0.1.7").is_dir())
+        self.assertEqual(pub.remove_loader(pub.DirTarget(self.site), pin, log=logs.append), [])
+
+    def test_remove_refuses_the_live_host(self):
+        res = {"dl.wyrd.games": {"addr-live"}, "origin.example": {"addr-live"}, "retired.example": {"addr-old"},
+               "files.example": {"addr-live"}}.get
+        self.assertIn("live download host", pub.live_host_refusal("sftp://origin.example/mxl2012", resolve=res))
+        self.assertIn("live download host", pub.live_host_refusal("sftp://files.example/x", resolve=res))
+        self.assertEqual(pub.live_host_refusal("sftp://retired.example/mxl2012", resolve=res), "")
+        self.assertIn("retired host", pub.live_host_refusal("dir:/tmp/x", resolve=res))
+
+    def test_loader_upload(self):
+        z, pin = self.loader_zip()
+        logs = []
+        self.assertTrue(pub.upload_loader(pub.DirTarget(self.site), z, pin, log=logs.append))
+        t = tree(self.site)
+        self.assertEqual(t["launcher/d2rloader/D2RLoader-9.9.9.zip"], b"PK official zip")
+        self.assertIn("loader D2RLoader-9.9.9.zip", t[pub.SYNC_WANTED].decode(), "the Space sync is asked for")
+        self.assertTrue(dl_sync.mirrored("launcher/d2rloader/D2RLoader-9.9.9.zip"), "the Space mirror copies it")
+        f = self.site / "launcher" / "d2rloader" / z.name
+        self.assertEqual((f.stat().st_mode & 0o777, f.parent.stat().st_mode & 0o777), (0o644, 0o755), "readable by the web server")
+        f.chmod(0o440)
+        (self.site / pub.SYNC_WANTED).unlink()
+        self.assertFalse(pub.upload_loader(pub.DirTarget(self.site), z, pin, log=logs.append), "already there: not again")
+        self.assertEqual(f.stat().st_mode & 0o777, 0o644, "a rerun repairs the modes")
+        self.assertTrue(any("launcher/d2rloader/D2RLoader-9.9.9.zip 440" in ln for ln in logs), logs)
+        self.assertTrue((self.site / pub.SYNC_WANTED).exists(), "and asks for the sync again")
+        self.assertTrue(pub.upload_loader(pub.DirTarget(self.site), z, pin, force=True, log=logs.append))
+
+    def test_loader_upload_refuses_another_file(self):
+        z, pin = self.loader_zip()
+        for bad, words in ((dict(pin, sha256="0" * 64), "sha256"), (dict(pin, size=pin["size"] + 1), "size"),
+                           (dict(pin, url="https://files.wyrd.games/mxl2012/assets/D2RLoader-9.9.9.zip"), "launcher/d2rloader"),
+                           (dict(pin, url="https://files.wyrd.games/mxl2012/launcher/d2rloader/Other.zip"), "Other.zip")):
+            with self.assertRaisesRegex(pub.PublishError, words):
+                pub.upload_loader(pub.DirTarget(self.site), z, bad, log=lambda *_: None)
+        self.assertFalse((self.site / "launcher").exists(), "nothing uploaded")
+
+    def test_gc_keeps_the_loader(self):
+        z, pin = self.loader_zip()
+        pub.upload_loader(pub.DirTarget(self.site), z, pin, log=lambda *_: None)
+        exe = self.tmp / "launcher.exe"
+        exe.write_bytes(b"MZ launcher")
+        self.publish("1.0.0", launcher=exe, launcher_version="0.3.0")
+        self.publish("1.1.0")
+        self.publish("1.2.0", "stable")
+        pub.gc(pub.DirTarget(self.site), 1, log=lambda *_: None)
+        self.assertFalse((self.site / "launcher" / "0.3.0").exists(), "the old launcher went")
+        self.assertTrue((self.site / pub.LOADER_DIR / z.name).is_file(), "the loader stays")
+
+    def test_sftp_mode_text(self):
+        self.assertEqual(pub.SftpTarget.mode_text("-r--r-----    1 1001     1001     47652455 Dec  4 13:30 /mxl2012/a.zip"), "440")
+        self.assertEqual(pub.SftpTarget.mode_text("drwxr-xr-x    2 1001     1001         4096 Dec  4 13:30 /mxl2012/assets"), "755")
+        self.assertEqual(pub.SftpTarget.mode_text("Can't ls"), "?")
+
+    def test_loader_pin_is_the_packagers(self):
+        pin = pub.loader_pin()
+        self.assertEqual(pin["rel"], "launcher/d2rloader/D2RLoader-1.3.1-beta.zip")
+        self.assertEqual(pr.loader_problems(pr.D2RLOADER), [])
+
+    def test_launcher_built_under_its_new_name_keeps_the_hosts_name(self):
+        """The build makes D2R-XL-2012-Launcher.exe; the host's ingest still takes only the old name (docs/launcher.md "Name")."""
+        exe = self.tmp / pub.LAUNCHER_NEW_NAME
+        exe.write_bytes(b"MZ renamed")
+        dist = self.make_dist("1.0.0")
+        with self.assertRaises(pub.PublishError):
+            pub.publish(pub.DirTarget(self.site), dist, "1.0.0", "test", launcher=exe, launcher_version="0.3.0",
+                        launcher_name="other.exe", log=lambda *_: None)
+        self.publish("1.0.0", launcher=exe, launcher_version="0.3.0")
+        man = json.loads(tree(self.site)["releases/1.0.0/release-manifest.json"])
+        self.assertEqual(pub.LAUNCHER_NAME, "D2R-XL-2012-Downloader.exe")
+        self.assertEqual(man["launcher"]["path"], "launcher/0.3.0/D2R-XL-2012-Downloader.exe")
 
     def test_publish_from_a_stage_folder(self):
         dist = self.make_dist("1.0.0")
@@ -710,6 +804,19 @@ class ServeAndVerifyTests(Base):
             obj.write_bytes(obj.read_bytes() + b"!")
             with self.assertRaises(pub.PublishError):
                 pub.verify_url(base, "stable", log=lambda *_: None)
+
+    def test_verify_loader(self):
+        body = b"PK official zip"
+        pin = {"version": "9.9.9", "url": "https://files.wyrd.games/mxl2012/launcher/d2rloader/D2RLoader-9.9.9.zip",
+               "size": len(body), "sha256": pub.sha256_bytes(body)}
+        (self.site / "launcher" / "d2rloader").mkdir(parents=True)
+        f = self.site / "launcher" / "d2rloader" / "D2RLoader-9.9.9.zip"
+        f.write_bytes(body)
+        with serve_dir.running(self.site) as base:
+            self.assertEqual(pub.verify_loader(base, pin, log=lambda *_: None), base.rstrip("/") + "/launcher/d2rloader/D2RLoader-9.9.9.zip")
+            f.write_bytes(body[:-1] + b"?")
+            with self.assertRaises(pub.PublishError):
+                pub.verify_loader(base, pin, log=lambda *_: None)
 
     @unittest.skipUnless(REAL_7Z, "package_release.py needs 7-Zip")
     def test_end_to_end_with_a_real_package_release_run(self):

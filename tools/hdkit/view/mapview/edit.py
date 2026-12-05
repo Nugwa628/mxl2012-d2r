@@ -7,7 +7,7 @@ Never the extracts, a build output or a game folder: every write goes below the 
                                              data and CASC, so the HD render reads the edited copy)
   <work>/edits.jsonl                         one line per edit
 
-  python -m hdkit.view map edit init <map> [--work DIR] [--source ...]       default DIR /d2work/runs/mapview/work/<map name>
+  python -m hdkit.view map edit init <map> [--work DIR] [--source ...]       default DIR <site output>/work/<map name>
   python -m hdkit.view map edit tile <work> <x> <y> --layer floor|wall|shadow [--index 0] (--style S --seq Q
                        [--orientation O] [--prop1 P] [--hidden] | --clear)
   python -m hdkit.view map edit obj-add <work> <type> <id> <subtile x> <subtile y> [--flags F]
@@ -32,10 +32,20 @@ from pathlib import Path
 
 import numpy as np
 
+from . import config
 from . import ds1 as D
 
-WORK_ROOT = Path(os.environ.get("MAPVIEW_WORK") or "/d2work/runs/mapview/work")
-FORBIDDEN = ("/d2work/slots", "/d2work/extract", "/d2work/mxl2012-runs/extract-mpq", "/games", "/d2work/data", "/mnt")
+def work_root() -> Path:
+    explicit = os.environ.get("MAPVIEW_WORK")
+    return Path(explicit) if explicit else Path(config.site_settings().get("out", "mapview-out")) / "work"
+
+
+def _check_read_only(path: Path):
+    p = path.resolve()
+    for folder in config.site_settings().get("read_only", ()):
+        f = Path(folder).resolve()
+        if f == p or f in p.parents:
+            raise PermissionError("refusing to write %s: read-only game or extract folder %s" % (p, f))
 
 
 def _guard(path: Path, root: Path):
@@ -43,9 +53,7 @@ def _guard(path: Path, root: Path):
     r = Path(root).resolve()
     if r != p and r not in p.parents:
         raise PermissionError("refusing to write %s: outside the working copy %s" % (p, r))
-    for f in FORBIDDEN:
-        if str(p).startswith(f + "/"):
-            raise PermissionError("refusing to write %s: a game / extract folder" % p)
+    _check_read_only(p)
 
 
 @dataclass
@@ -77,8 +85,10 @@ class WorkCopy:
     @classmethod
     def open(cls, work) -> "WorkCopy":
         root = Path(work)
-        if not (root / "workcopy.json").exists() and (WORK_ROOT / str(work) / "workcopy.json").exists():
-            root = WORK_ROOT / str(work)
+        if not (root / "workcopy.json").exists():
+            named = work_root() / root
+            if (named / "workcopy.json").exists():
+                root = named
         meta = json.loads((root / "workcopy.json").read_text("utf-8"))
         return cls(root, meta)
 
@@ -87,10 +97,8 @@ class WorkCopy:
              roots=None):
         from . import world
         src = world.MapSource(name, source, roots=roots)
-        root = Path(work) if work else WORK_ROOT / src.key.replace("/", "_")
-        for f in FORBIDDEN:
-            if str(root.resolve()).startswith(f + "/") or str(root.resolve()) == f:
-                raise PermissionError("a working copy may not live in %s" % f)
+        root = Path(work) if work else work_root() / src.key.replace("/", "_")
+        _check_read_only(root)
         if (root / "workcopy.json").exists() and not force:
             raise FileExistsError("%s is a working copy already (force=True starts it again)" % root)
         root.mkdir(parents=True, exist_ok=True)

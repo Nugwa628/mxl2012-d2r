@@ -1,29 +1,32 @@
 #!/usr/bin/env python
-"""The downloader's release step between the build and tools/publish_release.py (docs/launcher.md "Release and signing").
+"""The launcher's release step (formerly the Downloader) between the build and tools/publish_release.py (docs/launcher.md "Release and signing").
 
-The build (launcher/CMakeLists.txt) leaves an UNSIGNED D2R-XL-2012-Downloader.exe and D2R-XL-2012-Downloader.exe.sha256. This
+The build (launcher/CMakeLists.txt) leaves an UNSIGNED D2R-XL-2012-Launcher.exe and D2R-XL-2012-Launcher.exe.sha256. This
 step takes that pair and writes the exe to publish into --out, unsigned or signed by whichever service we end up with:
 
-  py -3 tools/sign_launcher.py --exe build/launcher/Release/D2R-XL-2012-Downloader.exe --out dist-launcher
+  py -3 tools/sign_launcher.py --exe build/launcher/Release/D2R-XL-2012-Launcher.exe --out dist-launcher
         [--command "signtool sign /fd SHA256 /tr <timestamp url> /td SHA256 ... {file}"]   sign here (a local tool)
         [--signed FILE]                                                                   signed elsewhere (a CI job)
         [--allow-untrusted]                                                               test certificates
 
-  then: py -3 tools/publish_release.py publish ... --launcher dist-launcher/D2R-XL-2012-Downloader.exe
+  then: py -3 tools/publish_release.py publish ... --launcher dist-launcher/D2R-XL-2012-Launcher.exe
 
 Checks:
   - the exe still matches the build's .sha256 (the file that is signed is the file that was built and tested);
   - a signed exe is the same program: its bytes equal the unsigned build except the PE checksum, the security
     directory entry, the zero padding and the signature appended at the end (the parts Authenticode leaves out);
-  - on Windows, Get-AuthenticodeSignature must say Valid and show a timestamp (--allow-untrusted: any signature);
+  - the signature must be valid, SHA-256, timestamped (RFC 3161) and by the publisher (--publisher, default Wyrd: the
+    signer's O= or CN=, never a pinned thumbprint, because Artifact Signing certificates last 72 hours): on Windows
+    Get-AuthenticodeSignature, on Linux osslsigncode verify (tools/artifact_signing.py setup builds it);
+    --allow-untrusted: any signature, still timestamped on Linux unless no verifier is set up;
   - the version resource names the project (ProductName "D2R-XL 2012") and FileVersion equals ProductVersion: SignPath's
     artifact configuration enforces both (docs/code-signing-policy.md), so a build that would be refused there stops here.
 
 Azure Artifact Signing: tools/artifact_signing.py sign runs this with --command (signtool + the Artifact Signing dlib);
 the optional CI template docs/ci/artifact-signing.github.yml runs it with --signed.
 
-Writes --out/D2R-XL-2012-Downloader.exe, .sha256 (of the final file: publish_release puts that in the release manifest,
-and the downloader's self-update checks it, signed or not) and signing.json (what was done).
+Writes --out/D2R-XL-2012-Launcher.exe, .sha256 (of the final file: publish_release puts that in the release manifest,
+and the launcher's self-update checks it, signed or not) and signing.json (what was done).
 """
 import argparse
 import hashlib
@@ -37,7 +40,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-NAME = "D2R-XL-2012-Downloader.exe"
+TOOLS = Path(__file__).resolve().parent
+sys.path.insert(0, str(TOOLS))  # artifact_signing (Linux verification), also under python -I
+
+NAME = "D2R-XL-2012-Launcher.exe"  # the build output and OriginalFilename (published as publish_release.LAUNCHER_NAME)
 PRODUCT = "D2R-XL 2012"  # the project name in the version resource (launcher/res/launcher.rc, SignPath's metadata restriction)
 VERSION_KEYS = ("CompanyName", "FileDescription", "FileVersion", "LegalCopyright", "OriginalFilename", "ProductName",
                 "ProductVersion")
@@ -129,6 +135,29 @@ def authenticode(path: Path):
     return json.loads(r.stdout)
 
 
+def signature_problems(path: Path, publisher: str, allow_untrusted: bool, verify=None, windows=None):
+    """(record, problems) of the signed exe's signature. Windows: Get-AuthenticodeSignature; elsewhere osslsigncode
+    through tools/artifact_signing.py (valid chain, SHA-256, RFC 3161 timestamp, publisher)."""
+    import artifact_signing
+    windows = sys.platform == "win32" if windows is None else windows
+    if windows:
+        sig = authenticode(path)
+        problems = []
+        if sig["status"] != "Valid" and not allow_untrusted:
+            problems.append(f"signature status {sig['status']} (signer {sig.get('signer')})")
+        if not sig.get("timestamp") and not allow_untrusted:  # short-lived certificates (Azure: 72 hours) need one
+            problems.append("the signature has no timestamp (signtool /tr <timestamp url> /td SHA256)")
+        if publisher and not allow_untrusted and not artifact_signing.publisher_ok(sig.get("signer"), publisher):
+            problems.append(f"signer {sig.get('signer')!r} is not the publisher {publisher!r}")
+        return sig, problems
+    if verify is None and not artifact_signing.osslsigncode_bin().is_file():
+        if allow_untrusted:
+            return None, []
+        return None, ["no verifier on this PC: run `tools/artifact_signing.py setup` (osslsigncode), or --allow-untrusted"]
+    facts = (verify or artifact_signing.verify)(path, signer="jsign")
+    return facts, artifact_signing.problems_of(facts, publisher, allow_untrusted)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--exe", type=Path, required=True, help="the unsigned build output (its .sha256 next to it)")
@@ -137,6 +166,7 @@ def main() -> int:
     how.add_argument("--command", help="signing command; {file} is replaced by the exe to sign in place")
     how.add_argument("--signed", type=Path, help="the same exe, signed by an outside service")
     ap.add_argument("--allow-untrusted", action="store_true", help="accept a signature Windows does not trust (tests)")
+    ap.add_argument("--publisher", default="Wyrd", help="the signer's O= or CN= (default Wyrd; '' for any)")
     a = ap.parse_args()
 
     unsigned = a.exe.read_bytes()
@@ -181,21 +211,18 @@ def main() -> int:
         if not same_program(unsigned, final):
             print(f"{out}: differs from the unsigned build beyond the signature; refusing it")
             return 1
-        sig = authenticode(out)
+        sig, problems = signature_problems(out, a.publisher, a.allow_untrusted)
         if sig is not None:
             record["authenticode"] = sig
-            if sig["status"] != "Valid" and not a.allow_untrusted:
-                print(f"{out}: signature status {sig['status']} (signer {sig.get('signer')})")
-                return 1
-            if not sig.get("timestamp") and not a.allow_untrusted:  # short-lived certificates (Azure: 3 days) need one
-                print(f"{out}: the signature has no timestamp (signtool /tr <timestamp url> /td SHA256)")
-                return 1
+        if problems:
+            print(f"{out}: " + "; ".join(problems))
+            return 1
     (a.out / (NAME + ".sha256")).write_text(f"{record['sha256']}  {NAME}\n", encoding="utf-8")
     (a.out / "signing.json").write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
     print(f"{out}: {'signed' if signed else 'unsigned'}, {len(final)} bytes, sha256 {record['sha256']}")
     if signed and record.get("authenticode"):
         s = record["authenticode"]
-        print(f"  {s['status']}: {s.get('signer')}; timestamp {s.get('timestamp') or 'none'}")
+        print(f"  {s.get('status') or s.get('tool')}: {s.get('signer')}; timestamp {s.get('timestamp') or 'none'}")
     return 0
 
 

@@ -2,23 +2,21 @@
 Results are plain dicts (JSON-ready); images are written as PNG next to a JSON of the same name.
 
 Working copies: `work` names a folder made by mapview.edit (`map edit init`); the map's .ds1 and preset JSON are then read
-from it instead of the extracts. Outputs default to /d2work/runs/mapview/<map name>/ (MAPVIEW_OUT overrides).
+from it instead of the extracts. Outputs use MAPVIEW_OUT or the site output folder, with mapview-out as the standalone default.
 """
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 
-from . import classic, world
+from . import classic, config, world
 from .frame import parse_cells
 
-DEFAULT_OUT = Path(os.environ.get("MAPVIEW_OUT") or "/d2work/runs/mapview")
 _SOURCES = {}
 
 
 def out_dir(src, out=None) -> Path:
-    p = Path(out) if out else DEFAULT_OUT / src.key.replace("/", "_")
+    p = Path(out) if out else config.output_root() / src.key.replace("/", "_")
     p.mkdir(parents=True, exist_ok=True)
     return p
 

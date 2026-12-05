@@ -1,0 +1,35 @@
+{
+ "about": "4x atlases of the classic-art maps (tools/maps_upscale.py, docs/maps-hd.md 'Classic maps at 4K'); objects in the art store, `maps_upscale.py fetch OUT` puts them back",
+ "origin": {
+  "map": "macumba",
+  "slots": 38,
+  "scale": 4
+ },
+ "files": [
+  {
+   "path": "expansion-icecave-interior-a5-macumba_atlas.png",
+   "sha256": "6fafd45d8503bbd0300fb802f0273f217920fe9a1f580fb7fa7caacb203f65e4",
+   "size": 320477
+  },
+  {
+   "path": "expansion-terror-graveyrd-a5-macumba_atlas.png",
+   "sha256": "660164c0f9fa9d5a478926053ccb273c54ae0029f59917056f1239e7eb03ab3c",
+   "size": 7504030
+  },
+  {
+   "path": "expansion-voodoo-terraces-a5-macumba_atlas.png",
+   "sha256": "93e0eef7722ffab4ecdfc7819ca08c9a5b78d032dfed846d2827cbd653a4476d",
+   "size": 310445
+  },
+  {
+   "path": "macumba_floor_variants_atlas.png",
+   "sha256": "3e886144e2f9deff42898db2968c3c9d40e80087d0f237517f6f5b568104df44",
+   "size": 1789989
+  },
+  {
+   "path": "expansion-terror-graveyrd-a5-macumba-extra_atlas.png",
+   "sha256": "b247317b13c9d7e4b0cfc9aa914cba021f66fb34ba93e3c7c97cccf2c5f59e59",
+   "size": 490829
+  }
+ ]
+}

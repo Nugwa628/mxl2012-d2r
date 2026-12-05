@@ -127,7 +127,7 @@ class FakeDs:
 
 
 def dword(style, seq):
-    return style << 20 | seq << 8
+    return style << 20 | seq << 8 | 1      # prop1 1: a drawn cell (prop1 0 is a hidden one)
 
 
 class MapSpritesTest(unittest.TestCase):
@@ -136,6 +136,22 @@ class MapSpritesTest(unittest.TestCase):
         ds = FakeDs(4, 4, [{(1, 1): (dword(0, 17), 1), (2, 1): (dword(0, 3), 1)}],
                     [{(0, 0): dword(0, 5), (1, 0): dword(0, 6), (2, 2): dword(0, 5)}])
         return ws.MapSprites("m", ds, tiles, np.zeros((256, 4), np.uint8), steps, arches)
+
+    def test_corner_draws_its_left_part_and_hidden_cells_nothing(self):
+        """As the game (sprite_scene.MapHandle.walls): a north corner (3) also draws its left part (4) of the same style and
+        sequence, named and numbered apart from the right part; a cell with prop1 0 or bit 31 draws nothing."""
+        tiles = {(3, 2, 1): wall_tile(), (4, 2, 1): wall_tile(), (1, 0, 17): wall_tile()}
+        ds = FakeDs(4, 4, [{(1, 1): (dword(2, 1), 3), (2, 1): (dword(0, 17), 1), (3, 1): (dword(0, 17) & ~0xFF, 1),
+                            (0, 2): (dword(0, 17) | 1 << 31, 1)}, {(1, 1): (dword(0, 17), 1)}])
+        self.assertEqual(ws.map_placements(ds, tiles), [(1, 1, 0, (3, 2, 1)), (1, 1, 0, (4, 2, 1)), (2, 1, 0, (1, 0, 17)),
+                                                        (1, 1, 1, (1, 0, 17))])
+        s = ws.MapSprites("m", ds, tiles, np.zeros((256, 4), np.uint8))
+        ents = s.entities((1, 1), 5, {(3, 2, 1), (1, 0, 17)})      # walls_hd's `only` names the stored keys: the left part follows
+        self.assertEqual([e["name"] for e in ents], ["mxs_1_1_0", "mxs_1_1_4", "mxs_1_1_1"])
+        self.assertEqual([e["components"][1]["filename"] for e in ents][:2], [ws.model_path("m", (3, 2, 1)), ws.model_path("m", (4, 2, 1))])
+        self.assertEqual(ents[0]["components"][0]["position"], ents[1]["components"][0]["position"])   # the corner's layer
+        self.assertEqual(len({e["id"] for e in ents + s.entities((2, 1), 6)}), 4)
+        self.assertEqual([e["name"] for e in s.entities((1, 1), 5, {(1, 0, 17)})], ["mxs_1_1_1"])
 
     def test_model_paths_round_trip_and_name_the_cap_tier(self):
         import walls_hd

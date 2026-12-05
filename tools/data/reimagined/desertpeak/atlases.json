@@ -1,0 +1,55 @@
+{
+ "about": "4x atlases of the classic-art maps (tools/maps_upscale.py, docs/maps-hd.md 'Classic maps at 4K'); objects in the art store, `maps_upscale.py fetch OUT` puts them back",
+ "origin": {
+  "map": "desertpeak",
+  "slots": 106,
+  "scale": 4
+ },
+ "files": [
+  {
+   "path": "act2-tomb-talrasha-a2-desertpeak_atlas.png",
+   "sha256": "bc54a60357c6da0d6737c3f7fb93cab6cfeb9d8a92f983009e968cdce80e366d",
+   "size": 185281
+  },
+  {
+   "path": "act2-tomb-tomb-a2-desertpeak_atlas.png",
+   "sha256": "8150a6c5120c7b293adeda4c6f178330660f8223a269bfd48adf3d3dc78d10c5",
+   "size": 1671137
+  },
+  {
+   "path": "desertpeak_floor_variants_atlas.png",
+   "sha256": "2a5c77844a6061d69bc17658112f06cc5644a1a282857a92002a9e43136cb0c8",
+   "size": 9148363
+  },
+  {
+   "path": "expansion-dystopic-ruinwall-a2-desertpeak_atlas.png",
+   "sha256": "c1964a251e4138e682510ae2bff890f4fe6325f87d7198f6eeab07d95e3ee49e",
+   "size": 4792651
+  },
+  {
+   "path": "expansion-dystopic-terraces-a2-desertpeak_atlas.png",
+   "sha256": "fd53cabe25fde8bea6575faf5fe5fb00a9e427747694ec0d0f7feebf26d572a1",
+   "size": 152810
+  },
+  {
+   "path": "expansion-dystopic-treegrp-a2-desertpeak_atlas.png",
+   "sha256": "0e1673e4335c70ec544ac3bf6a552f6c13766164a49ac5a9abddad2d86dde0d7",
+   "size": 12272678
+  },
+  {
+   "path": "expansion-dystopic-trees-a2-desertpeak_atlas.png",
+   "sha256": "c1e282322728e34d693fe8ca84752048cafa28b715cd354a0351476bae2ad8ec",
+   "size": 5850029
+  },
+  {
+   "path": "expansion-neonmile-bridge-a2-desertpeak_atlas.png",
+   "sha256": "bbe35e6b6fae379022269aa98cb3f0380646d9a3c0c39a44575c7dd1a99a6e24",
+   "size": 147875
+  },
+  {
+   "path": "act2-tomb-stairs-a2-desertpeak-extra_atlas.png",
+   "sha256": "b0a924f2a418486974c21149d05bcd9467c7b052163db6189d496f2abfd59ad4",
+   "size": 609083
+  }
+ ]
+}

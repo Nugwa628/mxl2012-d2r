@@ -1,4 +1,4 @@
-// The downloader window (docs/launcher.md "Window"): its own art (launcher/res/ART.md), drawn with GDI+.
+// The launcher window (docs/launcher.md "Window"): its own art (launcher/res/ART.md), drawn with GDI+.
 #pragma once
 
 #include "app.h"

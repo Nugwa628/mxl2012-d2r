@@ -2,7 +2,7 @@
 stop with Ctrl+C). The page pans and zooms a whole map, switches classic / HD / overlay, shows a cell's info on click,
 and saves a dragged region as a screenshot (the view as shown) or a fresh render at any scale (classic, HD or sheet).
 
-Read-only GET API (renders are written below /d2work/runs/mapview/<map>/ and cached there):
+Read-only GET API (renders are written below the map output folder and cached there):
   /api/maps?source=mod|d2r                          map list
   /api/info?map=&source=&work=                      map facts and the whole-map frame at `base` scale
   /api/image?map=&kind=classic|hd&scale=&layers=    a whole-map PNG (rendered on first request)
@@ -11,7 +11,7 @@ Read-only GET API (renders are written below /d2work/runs/mapview/<map>/ and cac
   /rounds                                           the rounds page: side-by-side pictures per round (below)
   /api/rounds                                       rounds list: ROUNDS/<round>/<map>/<n>_<label>.png|jpg (+ note.txt)
   /rounds/<round>/<map>/<file>                      one picture (only below ROUNDS)
-ROUNDS: env MXL_ROUNDS, else /d2work/runs/hdmaps2/rounds. A round folder holds one folder per map (or per crop); its
+ROUNDS comes from MAPVIEW_ROUNDS, MXL_ROUNDS, or the site adapter. The standalone default is mapview-out/rounds. A round folder holds one folder per map (or per crop); its
 pictures are shown side by side in file-name order, all the same size, with one pan/zoom for all of them.
 Renders run one at a time (one lock); the HD ones use the GPU (no GPU gate from the page: the owner asked for it).
 """
@@ -26,7 +26,7 @@ import traceback
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import api, classic
+from . import api, classic, config
 
 WEB = Path(__file__).resolve().parents[1] / "web"
 LOCK = threading.Lock()
@@ -35,7 +35,8 @@ PICS = (".png", ".jpg", ".jpeg", ".webp")
 
 
 def rounds_root() -> Path:
-    return Path(os.environ.get("MXL_ROUNDS") or "/d2work/runs/hdmaps2/rounds")
+    return Path(os.environ.get("MAPVIEW_ROUNDS") or os.environ.get("MXL_ROUNDS")
+                or config.site_settings().get("rounds", "mapview-out/rounds"))
 
 
 def list_rounds(root: Path) -> list:

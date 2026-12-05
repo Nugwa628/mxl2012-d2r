@@ -728,6 +728,32 @@ Island of the Sunless Sea (`rockisdead`, lane maplight-rockisdead, 2026-11-18):
   alternating runs at the same spot the default build, the classic scene and the fixed scene overlapped (means 27-29 ms,
   spread 4-9 ms per build, following the other slot's game and CPU load). The map is CPU-bound (GPU 2-3 ms) in every build.
 
+North corners and Cathedral of Vanity's doorway (`inarius`, lane inarius-walls, 2026-12-02):
+- **Corner left parts.** The game draws a wall tile of orientation 4 (a north corner's left part) with every orientation-3
+  tile (its right part) of the same style and sequence; the .ds1 stores only the 3 (`hdkit/view/mapview/classic.py` draws
+  it so). The step drew the 3 alone, so the walls ended in a straight vertical cut with black behind, at 163 corners on 14
+  of the 17 maps (Inarius 3: the chapel gable at cell 4,4 and the joins at 10,2 and 6,10). `MapHandle.walls` now adds
+  the 4. A cell the game hides (prop1 byte 0 or bit 31, `hidden`) draws nothing (Kurast 3000 BA: 2 trees).
+- **Inarius's doorway** (`DOOR_MAPS`, `LATE_DOORS`): the arched door right of the chapel gable is two orientation-11
+  tiles (cells 5,4 and 6,4), drawn in classic (game check); left out, one cell stayed black.
+- **Atlas layout kept** (`EXTRA`). Tiles drawn only because of these two rules go into an atlas group of their own,
+  `<group>-extra`, so every other atlas, model and texture is byte for byte as before and the repaint art made for those
+  atlases (`--albedo`, `tools/reimagined_map.py`) still fits. When a group has `--albedo` art and its `-extra` group has
+  none, the extra tiles are moved to the art's colours (`extra_art`: per channel mean and spread of the corner's right part,
+  classic against art, else of the whole atlas) and upscaled to its scale. `--export` writes the `-extra` atlases too, so
+  they can be painted like the others.
+- Doorway tiles on the other maps (lane walls-doorways, 2026-12-02; classic and HD game frames at each cell,
+  `mxl2012-runs/walls-doorways/REPORT.md`, outside the repo). Tran Athulua (`desertpeak`) joins `DOOR_MAPS` and
+  `LATE_DOORS`: its tomb stairs arch (11/0/4, cell 26,26) stood as a black gap between two pillars; now it is drawn as in
+  classic. Classic also draws the doorway of downtown, cypherpunk, glados, moskvich, dungrm6a and temple5/6, but with
+  those maps listed the game showed nothing new at the cells (scene, model, LOD entry and atlas all present; the same
+  with the wall transparency component taken off). Each of those doorways lies at or next to where the player arrives in
+  the level; why D2R does not draw a piece there is open, so they stay off the list until a game frame shows one.
+  Kurast 3000 BA's 10/8/41 (`roofs.dt1`) is a one-colour marker diamond that classic does not draw; `macumba` and
+  `borgir` name a tile that resolves to nothing.
+- `walls_sprite.map_placements` (the old `walls_hd` gap-sprite path, no longer reaching the game) follows the same corner
+  and hidden-cell rules.
+
 - **Take one map off:** delete its line from `tools/data/sprite_classic.json` and build. Its scene is then the default
   build's, byte for byte (the step only writes the listed maps' scenes, biomes, light files and their models).
 - **Take all of it off:** leave `"maps": []`; the step prints "no map listed, nothing to do".

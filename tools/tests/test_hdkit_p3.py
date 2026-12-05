@@ -46,7 +46,7 @@ class Rigs(unittest.TestCase):
                  "lightMask": 68}]},
             {"name": "global_key", "components": [
                 {"type": "DirectionalLightDefinitionComponent", "power": 4.5, "color": {"x": 0.4, "y": 0.45, "z": 1},
-                 "lightMask": 9}]},
+                 "lightMask": 9, "specularContribution": 0.25}]},
             {"name": "monster_fill_light", "components": [
                 {"type": "TransformDefinitionComponent",
                  "orientation": {"x": -0.316228, "y": 0.632456, "z": -0.316228, "w": -0.632456}},
@@ -56,6 +56,8 @@ class Rigs(unittest.TestCase):
             p = Path(d) / "v.json"
             p.write_text(json.dumps(vis), "utf-8")
             r = rig.resolve("vis:" + str(p))
+            self.assertEqual(rig.from_vis(p, light_mask=1).light.spec_gain, 0.25)
+            self.assertEqual(r.light.spec_gain, 1.0)
             old = rig.from_vis(p, light_mask=None)
         self.assertAlmostEqual(r.exposure, rig.exposure_for_ev(3))
         self.assertEqual(len(r.lights), 3)

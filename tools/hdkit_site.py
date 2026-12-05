@@ -81,12 +81,34 @@ CASC_CACHE_GB = 4.0
 
 def casc_game_dir() -> str:
     """The game folder whose CASC is read: MXL_D2R_GAME / MXL_SLOT as tools/d2r_game.py, else slot 5 (a 3.3 test copy;
-    never the owner's slot 1 by default)."""
+    never the owner's slot 1 by default; while slot 5 is busy another free slot of its build, pick_free_slot_dir).
+    HDKIT_CASC_GAME (hdkit/view/casc.py's documented override) wins: another
+    test slot of the same build while slot 5 runs a game."""
     import game_slots
+    if os.environ.get("HDKIT_CASC_GAME"):
+        return os.environ["HDKIT_CASC_GAME"]
     if os.environ.get("MXL_D2R_GAME") or os.environ.get("MXL_SLOT"):
         import d2r_game
         return d2r_game.read_game_dir()
-    return game_slots.slot_dir(5)
+    return pick_free_slot_dir(5)
+
+
+def pick_free_slot_dir(default=5, slots=None) -> str:
+    """Slot `default`'s folder while it is free; else the first other present slot of the same build that is free (a lane
+    renders while another runs a game in slot 5). Nothing free: the default (CascRoot then waits on its lock)."""
+    import game_slots
+    from hdkit.view.casc import build_of_folder
+    first = game_slots.slot_dir(default)
+    if game_dir_free(first):
+        return first
+    build = build_of_folder(first)
+    for n in (game_slots.LINUX_SLOTS if slots is None else slots):
+        if n == default or not game_slots.present(n):
+            continue
+        g = game_slots.slot_dir(n)
+        if build != "unknown" and build_of_folder(g) == build and game_dir_free(g):
+            return g
+    return first
 
 
 def _hdtools_runs() -> Path:
@@ -107,6 +129,29 @@ def casc_seeds() -> list:
     """Read-only copies made before the cache existed: the dump research's 191 MB (shaders, env/vis)."""
     p = _hdtools_runs() / "re" / "casc" / "data"
     return [str(p)] if p.is_dir() else []
+
+
+def mapview_settings() -> dict:
+    """Project defaults for map viewer output, release packages and read-only paths."""
+    import localconfig
+    runs = localconfig.runs_dir()
+    legacy = runs.with_name("runs")
+    # Existing installations keep map evidence and release packages beside the project runs folder.
+    root = Path(_machine().get("mapview_runs") or (legacy if legacy.is_dir() else runs))
+    return {
+        "out": root / "mapview",
+        "rounds": root / "hdmaps2" / "rounds",
+        "relpkg": root / "relpkg",
+        "mod_data_glob": "*/mxl2012/mxl2012.mpq/data",
+        "mod_preset_dir": "mxl2012",
+        "read_only": (legacy.parent / "slots", legacy.parent / "extract", runs / "extract-mpq",
+                      "/games", legacy.parent / "data", "/mnt"),
+    }
+
+
+def mapview_extracts() -> tuple[Path, Path]:
+    import maps_hd
+    return Path(maps_hd.default_extract()), Path(maps_hd.default_d2r())
 
 
 class _CascStorage:

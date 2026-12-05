@@ -1,0 +1,75 @@
+{
+ "about": "4x atlases of the classic-art maps (tools/maps_upscale.py, docs/maps-hd.md 'Classic maps at 4K'); objects in the art store, `maps_upscale.py fetch OUT` puts them back",
+ "origin": {
+  "map": "moskvich",
+  "slots": 233,
+  "scale": 4
+ },
+ "files": [
+  {
+   "path": "act3-jungle-treegrp-a3-moskvich_atlas.png",
+   "sha256": "39d8a085a75196fdafa627474fff361e65da020e0be03fa7d9acceab6289e8a1",
+   "size": 6738847
+  },
+  {
+   "path": "act3-jungle-trees-a3-moskvich_atlas.png",
+   "sha256": "3db4fc951897d2bcc650533023809e8f1728ff15130d92615f1623d537be73e1",
+   "size": 5725884
+  },
+  {
+   "path": "act3-kurast-interior-a3-moskvich_atlas.png",
+   "sha256": "2a26eaf4f06109aefa4d8d3ac2366302bd7202f4b8c5525d49e1b0e6ba33725b",
+   "size": 6320222
+  },
+  {
+   "path": "act3-kurast-sets-a3-moskvich_atlas.png",
+   "sha256": "d985522a3ff1cf6de184dbae2c66c7186135a2475bbb68607f08005da6c61530",
+   "size": 184131
+  },
+  {
+   "path": "act3-kurast-terraces-a3-moskvich_atlas.png",
+   "sha256": "547eebc9cb4602e03981bf530bbabf5118f0be8170b14a548d0608adc500d69b",
+   "size": 433293
+  },
+  {
+   "path": "act3-kurast-walls-a3-moskvich_atlas.png",
+   "sha256": "a38975d79e11e054491c2fbb48406db88982ba6ee3f764cc50d85d0008a47762",
+   "size": 16906033
+  },
+  {
+   "path": "expansion-redsquare-brick_walls-a3-moskvich_atlas.png",
+   "sha256": "45538c0202e69592c4263bb4df0f1e96843315c9cdab1840b37e4b55a2a49782",
+   "size": 601031
+  },
+  {
+   "path": "expansion-redsquare-inv_wall-a3-moskvich_atlas.png",
+   "sha256": "e05f7f2335bf13f23b683c26699d421cdca93b13e37e6d8a607ef93c693bcab5",
+   "size": 3180188
+  },
+  {
+   "path": "expansion-zakarum-exterior-a3-moskvich_atlas.png",
+   "sha256": "e12df732b3f00798a06aad1d7198cc92f50f02502f7ed7839c7fb0e2660b80b2",
+   "size": 6089142
+  },
+  {
+   "path": "expansion-zakarum-foregate-a3-moskvich_atlas.png",
+   "sha256": "bc58f1939b7c77e323e0403f0bbe14bf93108276d3d02df46fc1b7ae3de67423",
+   "size": 2682245
+  },
+  {
+   "path": "moskvich_floor_variants_atlas.png",
+   "sha256": "cd391581fed6e8889d7368db1e20f8fa5f184237874f9efd412ced4a35c29f3b",
+   "size": 22420788
+  },
+  {
+   "path": "act3-kurast-walls-a3-moskvich-extra_atlas.png",
+   "sha256": "8871a6e8f41e56fc4e283b80f8697013a5f93754ff894d0d2d3e2abbf3b999a1",
+   "size": 346960
+  },
+  {
+   "path": "expansion-zakarum-exterior-a3-moskvich-extra_atlas.png",
+   "sha256": "7cb8c2c24cbebdeb83eae2f75208dd0c38c0f51b0a932dd59dbfcf6a57c2fc5d",
+   "size": 604213
+  }
+ ]
+}

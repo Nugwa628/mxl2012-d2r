@@ -66,7 +66,7 @@ bool ParseManifest(const std::string& text, Manifest& out, std::string& error) {
 	if (!m.launcher.path.empty() && !SafeRelativePath(m.launcher.path))
 		m.launcher = {};
 	if (m.schemaVersion != ManifestSchema) {
-		error = "release manifest schemaVersion " + std::to_string(m.schemaVersion) + ", this downloader reads " +
+		error = "release manifest schemaVersion " + std::to_string(m.schemaVersion) + ", this launcher reads " +
 		        std::to_string(ManifestSchema);
 		out = Manifest{};
 		out.schemaVersion = m.schemaVersion;

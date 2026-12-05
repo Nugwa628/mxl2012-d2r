@@ -47,13 +47,13 @@ int main() {
 	::Check(buf[0] == '\0', "no detail when ok");
 	env_guard::Detail(buf, sizeof(buf), Check(global, game, "MedianXL", 1), global, "MedianXL", old);
 	::Check(std::strncmp(buf, "WARNING:", 8) == 0 && std::strstr(buf, global) != nullptr && std::strstr(buf, "runs the mod MedianXL") != nullptr &&
-	            std::strstr(buf, old) != nullptr && std::strstr(buf, "D2R-XL 2012 Downloader") != nullptr,
+	            std::strstr(buf, old) != nullptr && std::strstr(buf, "D2R-XL 2012 Launcher") != nullptr,
 	        "detail names the path, the mod and the other copy");
 	env_guard::Notice(buf, sizeof(buf), Check(global, game, "mxl2012", 0), "0.69.9", "mxl2012");
-	::Check(std::strcmp(buf, "D2R-XL 2012 0.69.9: the D2R-XL 2012 plugin is loaded from outside mods\\mxl2012. Run the D2R-XL 2012 Downloader to fix it.") == 0,
+	::Check(std::strcmp(buf, "D2R-XL 2012 0.69.9: the D2R-XL 2012 plugin is loaded from outside mods\\mxl2012. Run the D2R-XL 2012 Launcher to fix it.") == 0,
 	        "notice, outside the mod");
 	env_guard::Notice(buf, sizeof(buf), Check(good, game, "MedianXL", 0), "0.69.9", "MedianXL");
-	::Check(std::strcmp(buf, "D2R-XL 2012 0.69.9: D2RLoader runs another mod (mod MedianXL). Run the D2R-XL 2012 Downloader to fix it.") == 0, "notice, other mod");
+	::Check(std::strcmp(buf, "D2R-XL 2012 0.69.9: D2RLoader runs another mod (mod MedianXL). Run the D2R-XL 2012 Launcher to fix it.") == 0, "notice, other mod");
 	env_guard::Notice(buf, sizeof(buf), Check(good, game, "mxl2012", 2), "0.69.9", "mxl2012");
 	::Check(std::strstr(buf, "two copies") != nullptr, "notice, two copies");
 	char tiny[8];

@@ -1,0 +1,25 @@
+{
+ "about": "4x atlases of the classic-art maps (tools/maps_upscale.py, docs/maps-hd.md 'Classic maps at 4K'); objects in the art store, `maps_upscale.py fetch OUT` puts them back",
+ "origin": {
+  "map": "temple5",
+  "slots": 42,
+  "scale": 4
+ },
+ "files": [
+  {
+   "path": "act3-kurast-interior-a3-temple5_atlas.png",
+   "sha256": "d1b07dc5661d581165012ee523e96f902352545fe62bf9aa57f547a8bf81acc2",
+   "size": 10009472
+  },
+  {
+   "path": "temple5_floor_variants_atlas.png",
+   "sha256": "f2b4f3a9a817fd89775733c13cf403c5e044c0d17679834f239edef903e6036b",
+   "size": 2167481
+  },
+  {
+   "path": "act3-kurast-interior-a3-temple5-extra_atlas.png",
+   "sha256": "b7c2542085817c13bd92c13554c1ee9ba2f2b3dac3f91fdeb4bbecd7abe37e5a",
+   "size": 945704
+  }
+ ]
+}

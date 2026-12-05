@@ -1,8 +1,8 @@
 # HD monster stand-ins for D2R-XL 2012 (lane `hdmon`, 2026-10-28)
 
 D2R's HD renderer needs a model per monster. Median XL 2012 draws its monsters from classic DCC/COF art (108 art sets, tokens like
-`!!`, `9x`, `~k`), which D2R cannot show. Until real HD models exist, every monster of the mod gets a **stand-in**: an existing D2R
-HD unit, rescaled and recoloured. Nothing here is new art; no model, texture or Median file is touched.
+`!!`, `9x`, `~k`), which D2R cannot show. The stand-in build gives each monster of the mod an existing D2R HD unit,
+rescaled and recoloured. The hand-built models in `tools/data/m3d_ship.json` replace these units in the full build.
 
 Tool: `tools/hd_monsters.py` (build step, section 5). Mapping (our own work, no Median art): `tools/data/hd_monster_tokens.json`
 (generated), hand picks and reasons: `tools/data/hd_monster_pins.json`. Output of `build` goes to the ignored `work/hd_monsters/`.
@@ -156,11 +156,11 @@ loaded at the peak, so roughly 50 tables would reach 120 of 128. Keep `COLOUR_TA
 | `5(` | deathmauler1 | x1; hue -0.04 sat -0.07 val -0.10 | high (review) | `toraja_morlufiend` | reused donors, 2012 names: the reference rows for this art disagree (50% for deathmauler1, others {'doomknight2': 9}); 2012 monster names pick deathmauler1 among them |
 | `7#` | councilmember1 | x1; hue +0.03 sat +0.13 val +0.68 | high | `sirens` | reused: same art files; reused donor councilmember1 (1 rows, 100% agree) |
 | `8#` | regurgitator1 | x0.8; hue -0.01 sat -0.17 val +0.16 | high | `oathbreaker_rean` | reused: same art files; reused donor regurgitator1 (1 rows, 100% agree) |
-| `8$` | sk_archer1 | x1.15; hue -0.00 sat -0.47 val -0.57 | high | `morph_blackpanther`, `blackpantherM`, `blackpantherM2` +1 | reused: same art files; reused donor sk_archer1 (3 rows, 100% agree) |
+| `8$` | `mxl_m3d_familiar` | hand-built | - | `morph_blackpanther`, `blackpantherM`, `blackpantherM2` +1 | `m3d_ship.py`; sk_archer1 fallback with `MXL2012_M3D=0` |
 | `9!` | clawviper1 | x1.3; hue +0.00 sat -0.90 val +0.30 tint 0.45 (hand) | low | `sumelite_1309`, `res_centaur1`, `res_centaur2` +4 | pin: lane hdmon2 (Act 1-2 pass): Centaur: horse body, human torso with a spear (101x97 px) |
 | `9(` | councilmember1 | x0.9; hue +0.10 sat -0.14 val +0.31 | high (review) | `runepriest1`, `runepriest2`, `hell_runepriest` +2 | reused donors, 2012 names: the reference rows for this art disagree (47% for foulcrow1, others {'councilmember1': 1, 'goatman1': 2}); 2012 monster names pick councilmember1 among them |
 | `9x` | cr_archer1 | x0.75; hue -0.00 sat +0.33 val +0.53 | high (review) | `karcheuspriestess`, `hefaetruspriestess`, `zeraepriestess` +1 | reused donors, 2012 names: the reference rows for this art disagree (64% for sk_archer1, others {'cr_archer1': 10, 'foulcrow1': 1}); 2012 monster names pick cr_archer1 among them |
-| `@1` | wraith1 | x1.4; hue -0.00 sat -0.26 val -0.18 | medium | `vengeances`, `l4dwitch`, `l4dwitch2` | pin: Vengeance / L4D Witch: pale long-haired ghostly woman; Wraith (the reference modal donor was colbarbwhirl, a barbarian). |
+| `@1` | `mxl_m3d_witch` | hand-built | - | `vengeances`, `l4dwitch`, `l4dwitch2` | `m3d_ship.py`; wraith1 fallback with `MXL2012_M3D=0` |
 | `@3` | fallenshaman1 | x1.6; hue +0.08 sat -0.10 val +0.25 (hand) | high | `orkshaman` | pin: lane hdmon2 (Act 1-2 pass): Orc Shaman: small hunched horned caster (41x66 px) |
 | `@5` | warputriddefiler | x0.9; hue +0.03 sat +0.33 val +0.45 | medium | `assur` | reused: same art files; reused donor warputriddefiler (12 rows, 88% agree) |
 | `@6` | firegolem | x1.1; none | medium | `sumelite_1311`, `firewizard1`, `firewizard2` +7 | pin: lane hdmon2 (Act 1-2 pass): Fire Wizard: a humanoid of living flame (65x89 px) |
@@ -1089,10 +1089,27 @@ Other candidates with attack1 + attack2 + a cast clip (`tools/data/d2r_unit_clip
 `mummy1` (a mummy, no glow); `willowisp1` (a glowing orb) has no attack2. Review sheet for the owner (outside git):
 `mxl2012-runs/glowing/review.png` (legacy, HD before, HD now). Runs: docs/testing.md "Lane glowing".
 
+## Startled Witch and Vengeance (lane witch-hd-ship, 2026-11-24)
+
+The full build uses `mxl_m3d_witch` for `vengeances` (1319), `l4dwitch` (1722) and `l4dwitch2` (1729), which all
+use the classic `@1` token. The art store provides the silver body, skeleton, animation archive and five skinned LODs.
+The Witch's Fade, classic sprites, overlay light and blend settings and 15% Terror warning roll are preserved.
+All three already use `meslayer`, so the build routes them through a private copy (state 312) with the white HD cloud.
+The two Startled Witch rows use Deadly Pounce, which draws the HD windup and nova. Vengeance keeps Vengalific.
+
+The body is the native skinned mesh only (lane witch-hd-bright, 2026-11-25). The first ship also drew the mesh a second
+time through an object effect (`witch_body.particles`: two `Diablo_Uber_Mesh` renderers with the silver texture, no
+`FastLit`/`FullLit`, `MonsterFade` off). That pass is unlit and ignores Fade, so in the full build the Witch and Vengeance
+glowed white, and its masked cloth showed as a lattice on Vengeance. The unit now has no object effect, its model takes
+D2R's monster light mask 19 (the scene and local lights), and `witch_alb` is a lighter neutral silver (luma 156 -> 195,
+alpha mips unchanged). She is scene-lit, gray and translucent through Fade. Her ground shadow (monstats2 `Shadow=1`, as in
+classic) is drawn dithered in HD because she is translucent.
+
 ## 18. The Wraith's body: every model of a slot (lane witches, 2026-11-01, bug #524)
 
-The owner found the witches (`l4dwitch`, `l4dwitch2`, token `@1`) invisible in HD. D2R's `wraith1.json` has three model entities
-on the one part slot torso / lit: `torso.model` (the glowing body, spine and skull), `l_torso.model` and `r_torso.model` (the
+Before the hand-built model shipped, the owner found the witches (`l4dwitch`, `l4dwitch2`, token `@1`) invisible in HD.
+D2R's `wraith1.json` has three model entities on the one part slot torso / lit: `torso.model` (the glowing body, spine
+and skull), `l_torso.model` and `r_torso.model` (the
 arms with the bone blades). `hd_units.build_unit` indexed the donor's entities by (part, variant), so only the last one,
 `r_torso`, reached the Median unit: an arm and the particle wisps, no body. It now keeps all of a slot's entities (the first keeps
 its old name and id, the others get `_1`, `_2`), so the output of one-model donors is unchanged.

@@ -1,4 +1,4 @@
-// What the D2R-XL 2012 Downloader does (docs/launcher.md): find D2R, put the D2R-XL 2012 release into <D2R>\mods\mxl2012 (from the
+// What the D2R-XL 2012 Launcher does (docs/launcher.md): find D2R, put the D2R-XL 2012 release into <D2R>\mods\mxl2012 (from the
 // release's 7z or from single-file objects), check D2RLoader, Repair and Uninstall, update itself. Used by the window
 // (window.cpp) and the CLI (main.cpp). Play starts D2RLoader.exe -mod mxl2012 in the D2R folder.
 #pragma once
@@ -16,23 +16,25 @@
 namespace mxl {
 
 #ifndef MXL_LAUNCHER_VERSION
-#define MXL_LAUNCHER_VERSION "0.1.6"  // the downloader version; CMake reads it from here for the version resource
+#define MXL_LAUNCHER_VERSION "0.1.8"  // the launcher version; CMake reads it from here for the version resource
                                       // (cmake -DMXL_LAUNCHER_VERSION=x.y.z overrides both, for tests of the self-update)
 #endif
 constexpr const char* LauncherVersion = MXL_LAUNCHER_VERSION;
-constexpr const char* ProductTitle = "D2R-XL 2012 Downloader";
+constexpr const char* ProductTitle = "D2R-XL 2012 Launcher";
 // the download host (docs/release.md "Hosting layout"): channels/<channel>.json, releases/<v>/, objects/
 constexpr const char* DefaultSite = "https://files.wyrd.games/mxl2012/";  // Space mxl2012 behind Cloudflare; dl.wyrd.games/mxl2012/ is the origin and backup (--site)
 constexpr const char* DefaultChannel = "stable";
 constexpr int ObjectAttempts = 5;  // tries per object or 7z (resumed each time) before an install stops with "try again"
 constexpr const char* IssuesUrl = "https://github.com/Nugwa628/mxl2012-d2r/issues";
-// D2RLoader is never shipped: Install D2RLoader downloads the release manifest's d2rloader.url from its official site when
-// the player asks (docs/launcher.md "Install D2RLoader"); Get D2RLoader opens this page (also the fallback).
-constexpr const char* LoaderSite = "https://d2rloader.net/download.html";
+// D2RLoader is never shipped: Install D2RLoader downloads the release manifest's d2rloader.url (an unmodified copy of the
+// official release on our download host, loaderpkg.h) when the player asks (docs/launcher.md "Install D2RLoader"); Get D2RLoader
+// opens this link (also the fallback): the same pinned 1.3.1-beta ZIP on our download host, for a manual install, since
+// d2rloader.net now offers only 1.4 (which D2R-XL 2012 does not support).
+constexpr const char* LoaderSite = "https://files.wyrd.games/mxl2012/launcher/d2rloader/D2RLoader-1.3.1-beta.zip";
 constexpr const char* LoaderVersionDefault = "1.3.1-beta";  // when the manifest names none
 // The player's part (docs/launcher.md "Play"). Shown in the window and after an install; the release notes say the same.
 constexpr const char* HowToPlay =
-	"How to play: press Play. Without the downloader: start D2RLoader.exe and pick D2R-XL 2012 as Default Mod (gear).";
+	"How to play: press Play. Without the launcher: start D2RLoader.exe and pick D2R-XL 2012 as Default Mod (gear).";
 
 enum class Via { Auto, SevenZip, Objects };  // how files are fetched (docs/launcher.md "7z or objects")
 
@@ -41,7 +43,7 @@ struct Options {
 	std::string site;        // download site root: https://, http://, file:// or a local folder (default DefaultSite, or the saved one)
 	std::string channel;     // "stable" (default) or "test"
 	std::wstring gameDir;    // the player's D2R folder (default: the saved one, else detected)
-	bool replace = false;    // replace a mods\mxl2012 that the downloader did not make (the window asks first)
+	bool replace = false;    // replace a mods\mxl2012 that the launcher did not make (the window asks first)
 	Via via = Via::Auto;
 };
 
@@ -68,7 +70,7 @@ public:
 		std::string loaderNeeded;  // the release's d2rloader.version
 		bool loaderOk = false;
 		std::string installed;     // installed release ("" none)
-		bool foreignMod = false;   // mods\mxl2012 exists, but the downloader did not make it
+		bool foreignMod = false;   // mods\mxl2012 exists, but the launcher did not make it
 		bool feedOk = false;
 		std::string latest;        // the channel's release
 		bool latestComplete = true;  // false: a test package without game data (InstallableFromChannel)
@@ -101,7 +103,7 @@ public:
 	bool InstallOrUpdate(std::string& error);  // only what is missing or changed; removes files the release no longer has
 	bool Repair(std::string& error);           // the same with every file hashed again
 	bool Uninstall(std::string& error);        // mods\mxl2012 only (our marker required); never saves, D2RLoader, other mods
-	// docs/launcher.md "Uninstall and cleanup", after the player said yes: remove the downloader's own files in the data
+	// docs/launcher.md "Uninstall and cleanup", after the player said yes: remove the launcher's own files in the data
 	// folder (state, log, downloads, staging); the save copies and the "removed" plugin copies stay (KeptOnCleanup). Refused
 	// while our mods\mxl2012 is still installed (its marker id lives in the state). Afterwards nothing is written there again.
 	bool CleanUp(std::string& error);
@@ -128,13 +130,16 @@ public:
 	void SetReplace(bool replace) { opt_.replace = replace; }  // the player said yes
 
 	// Self-update (docs/launcher.md "Self-update"): the manifest's `launcher` entry, newer than this one, after a
-	// CheckFeed (also one that refused the release because it needs a newer downloader).
+	// CheckFeed (also one that refused the release because it needs a newer launcher).
 	bool LauncherUpdateAvailable() const;
 	std::string LauncherUpdateVersion() const { return offer_.version; }
 	// Downloads it next to this exe, checks size and sha256 against the manifest (whether or not it is signed), then
 	// swaps the files: this exe becomes <exe>.old, the new one takes its name. The caller starts it.
 	bool SelfUpdate(std::string& error);
 	static std::wstring ExePath();
+	// This exe's own file name: D2R-XL-2012-Launcher.exe, or D2R-XL-2012-Downloader.exe on an install that updated itself
+	// from a downloader (self-update keeps the file name, so the player's shortcuts keep working).
+	static std::wstring ExeFileName();
 	static void RemoveOldExe();  // <exe>.old of an earlier update, once that process has ended
 
 	std::wstring SavesDir();

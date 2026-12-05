@@ -1,4 +1,4 @@
-// The downloader's window: the owner's background art with the title in it (launcher/res/ART.md), a stone panel for
+// The launcher's window: the owner's background art with the title in it (launcher/res/ART.md), a stone panel for
 // status and progress, the big Install / Update and Play buttons and the smaller actions in Cinzel Decorative, body text in Roboto
 // Condensed, the "How to play" line, the "close after Play" check box, a link icon. Play starts D2RLoader.exe -mod mxl2012.
 //
@@ -80,7 +80,7 @@ Button buttons[] = {
 	{IdDefaultMod, L"Default mod", Small, gp::RectF(70, 457, 150, 34)},   // shown when D2RLoader's default_mod is not D2R-XL 2012 (#53)
 	{IdMovePlugins, L"Move plugin", Small, gp::RectF(740, 457, 150, 34)},  // shown when an old copy of the plugin is elsewhere (#53)
 	// under the how-to-play line; the setting is the state's close_after_play (default on)
-	{IdCloseAfterPlay, L"Close the downloader when the game starts", CheckBox, gp::RectF(325, 578, 310, 22)},
+	{IdCloseAfterPlay, L"Close the launcher when the game starts", CheckBox, gp::RectF(325, 578, 310, 22)},
 	{IdIssues, L"Report a problem", Icon, gp::RectF(918, 602, 28, 28)},
 };
 
@@ -243,7 +243,7 @@ void DrawScene(gp::Graphics& gr) {
 		gr.DrawImage(g.art->panel.get(), Px(PanelRect.X), Px(PanelRect.Y));
 	gr.ScaleTransform(g.s, g.s);
 	Text(gr, Wide(HowToPlay), *g.art->body, 14, Gold, HowToPlayRect, gp::StringAlignmentCenter);
-	std::wstring footer = L"Downloader " + Wide(LauncherVersion) +
+	std::wstring footer = L"Launcher " + Wide(LauncherVersion) +
 	                      L"  ·  D2R-XL 2012, a port of Median XL 2012 by Brother Laz. Diablo II by Blizzard Entertainment. Not affiliated with Blizzard.";
 	Text(gr, footer, *g.art->body, 12, Dim, FooterRect);
 	gr.ResetTransform();
@@ -476,13 +476,13 @@ void RunAction(int id) {
 		                 L")?\n\nOnly that folder is removed. Your characters, D2R, D2RLoader and other mods are not touched.";
 		if (MessageBoxW(g.wnd, q.c_str(), L"Uninstall D2R-XL 2012", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
 			return;
-		std::wstring c = L"Also remove the downloader's own files (settings, log, downloads) in " + g.launcher->options().dataDir +
+		std::wstring c = L"Also remove the launcher's own files (settings, log, downloads) in " + g.launcher->options().dataDir +
 		                 L"?\n\nYour save copies (save-copies) and plugin copies moved aside (removed) stay. Answer No to keep the "
-		                 L"downloader set up. Delete D2R-XL-2012-Downloader.exe yourself afterwards if you no longer want it.";
+		                 L"launcher set up. Delete " + Launcher::ExeFileName() + L" yourself afterwards if you no longer want it.";
 		g.cleanUpAfterUninstall = MessageBoxW(g.wnd, c.c_str(), L"Uninstall D2R-XL 2012", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
 	}
 	if (id == IdDefaultMod) {
-		std::wstring q = Wide(g.launcher->EnvironmentWarnings(g.view).front()) + L"\n\nMake D2R-XL 2012 the default mod? The downloader sets only "
+		std::wstring q = Wide(g.launcher->EnvironmentWarnings(g.view).front()) + L"\n\nMake D2R-XL 2012 the default mod? The launcher sets only "
 		                 L"default_mod = \"mxl2012\" in " + g.view.loaderConfig + L"; nothing else in it changes. You can pick another mod "
 		                 L"later in D2RLoader (gear, Default Mod).";
 		if (MessageBoxW(g.wnd, q.c_str(), L"Make D2R-XL 2012 the default mod", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
@@ -490,7 +490,7 @@ void RunAction(int id) {
 	}
 	if (id == IdInstallLoader) {
 		const Manifest::Loader& p = g.launcher->LoaderPackage();
-		std::wstring q = L"Download D2RLoader " + Wide(p.version) + L" from its official site and install it?\n\nSource: " + Wide(p.url) +
+		std::wstring q = L"Download D2RLoader " + Wide(p.version) + L" (an unmodified copy of the official release) and install it?\n\nSource: " + Wide(p.url) +
 		                 L"\nInto: " + g.launcher->D2RDir() + L"\n\nThe download (" + std::to_wstring((p.size + (1 << 19)) >> 20) +
 		                 L" MB) is checked against the sha256 in the D2R-XL 2012 release before anything is installed. D2RLoader.exe, "
 		                 L"D2RCore.dll, d2rloader.mpq and the d2rloader folder are written; your D2RLoader settings "
@@ -531,9 +531,9 @@ void RunAction(int id) {
 	});
 }
 
-// mods\mxl2012 exists without the downloader's marker: replace it only when the player says so.
+// mods\mxl2012 exists without the launcher's marker: replace it only when the player says so.
 void AskReplace(const std::string& text) {
-	if (MessageBoxW(g.wnd, Wide(text).c_str(), L"D2R-XL 2012 Downloader", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
+	if (MessageBoxW(g.wnd, Wide(text).c_str(), L"D2R-XL 2012 Launcher", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
 		return;
 	g.launcher->SetReplace(true);
 	RunAction(IdInstall);
@@ -554,7 +554,7 @@ void ChooseSource() {
 			if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
 				std::string err;
 				if (!g.launcher->SetD2RDir(path, err))
-					MessageBoxW(g.wnd, Wide(err).c_str(), L"D2R-XL 2012 Downloader", MB_ICONWARNING);
+					MessageBoxW(g.wnd, Wide(err).c_str(), L"D2R-XL 2012 Launcher", MB_ICONWARNING);
 				RefreshStatus();
 				CoTaskMemFree(path);
 			}
@@ -571,7 +571,7 @@ void CloseWindow(HWND h, WindowClose why) {
 	DestroyWindow(h);
 }
 
-// The new downloader after a self-update: the same exe path and arguments.
+// The new launcher after a self-update: the same exe path and arguments.
 bool Restart() {
 	std::wstring exe = Launcher::ExePath(), cmd = GetCommandLineW();
 	STARTUPINFOW si{sizeof(si)};
@@ -587,10 +587,10 @@ void OfferSelfUpdate() {
 	Launcher& l = *g.launcher;
 	if (!l.LauncherUpdateAvailable())
 		return;
-	std::wstring q = L"A newer downloader is available: " + Wide(l.LauncherUpdateVersion()) + L" (this is " + Wide(LauncherVersion) +
-	                 L").\n\nUpdate now? The downloader updates itself: the download is checked against the release's sha256 "
+	std::wstring q = L"A newer launcher is available: " + Wide(l.LauncherUpdateVersion()) + L" (this is " + Wide(LauncherVersion) +
+	                 L").\n\nUpdate now? The launcher updates itself: the download is checked against the release's sha256 "
 	                 L"before it replaces this one, which then restarts.";
-	if (MessageBoxW(g.wnd, q.c_str(), L"D2R-XL 2012 Downloader update", MB_YESNO | MB_ICONQUESTION) == IDYES)
+	if (MessageBoxW(g.wnd, q.c_str(), L"D2R-XL 2012 Launcher update", MB_YESNO | MB_ICONQUESTION) == IDYES)
 		RunAction(IdSelfUpdate);
 }
 
@@ -677,7 +677,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM lp) {
 			g.launcher->SetCloseAfterPlay(g.closeAfterPlay);
 			InvalidateRect(FindButton(IdCloseAfterPlay)->h, nullptr, FALSE);
 			return 0;
-		case IdMods: {  // opened, never created: the downloader writes only mods\mxl2012
+		case IdMods: {  // opened, never created: the launcher writes only mods\mxl2012
 			std::wstring d = g.launcher->ModDir();
 			if (!d.empty() && !DirExists(d))
 				d = ParentDir(d);
@@ -705,7 +705,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM lp) {
 		if (w == AnimTimer)
 			Tick();
 		if (w == GameTimer && GameStateChanged(g.busy, g.view.d2rFound, !ProcessesUnder(g.view.d2rDir).empty(), g.view.gameRunning))
-			RefreshStatus();  // the game started or ended outside the downloader: Play's state changes
+			RefreshStatus();  // the game started or ended outside the launcher: Play's state changes
 		return 0;
 	case WmProgress: case WmDone: {
 		std::unique_ptr<ProgressMsg> msg(reinterpret_cast<ProgressMsg*>(lp));
@@ -726,12 +726,12 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM lp) {
 					CloseWindow(h, WindowClose::SelfUpdate);
 					return 0;
 				}
-				MessageBoxW(h, L"The downloader was updated. Start it again.", L"D2R-XL 2012 Downloader", MB_ICONINFORMATION);
+				MessageBoxW(h, L"The launcher was updated. Start it again.", L"D2R-XL 2012 Launcher", MB_ICONINFORMATION);
 			}
 			if (w == 0 && msg->action == IdInstallLoader && !g.launcher->cancel.load()) {  // fallback: the official page
 				g.loaderFailed = true;
 				RefreshStatus();
-				std::wstring q = Wide(msg->text) + L"\n\nOpen the D2RLoader download page instead?";
+				std::wstring q = Wide(msg->text) + L"\n\nDownload the D2RLoader 1.3.1-beta ZIP in your browser instead?";
 				if (MessageBoxW(h, q.c_str(), L"Install D2RLoader", MB_YESNO | MB_ICONWARNING) == IDYES)
 					ShellExecuteW(h, L"open", Wide(LoaderSite).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 				InvalidatePanel();
@@ -750,7 +750,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM lp) {
 				return 0;
 			}
 			if (w == 0 && !g.launcher->cancel.load())  // after Stop, the panel's "Stopped. Install again ..." line is enough
-				MessageBoxW(h, Wide(msg->text).c_str(), L"D2R-XL 2012 Downloader", MB_ICONWARNING);
+				MessageBoxW(h, Wide(msg->text).c_str(), L"D2R-XL 2012 Launcher", MB_ICONWARNING);
 			if (msg->action == 0) {
 				InvalidatePanel();
 				OfferSelfUpdate();
@@ -761,7 +761,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM lp) {
 		return 0;
 	}
 	case WM_CLOSE:
-		if (g.busy && MessageBoxW(h, L"An installation is running. Stop it and quit? It continues where it stopped next time.", L"D2R-XL 2012 Downloader",
+		if (g.busy && MessageBoxW(h, L"An installation is running. Stop it and quit? It continues where it stopped next time.", L"D2R-XL 2012 Launcher",
 		                          MB_YESNO | MB_ICONQUESTION) != IDYES) {
 			Log("window: close asked during an action, the player kept it open");
 			return 0;
@@ -831,7 +831,7 @@ int RunWindow(HINSTANCE inst, const Options& opt, const std::wstring& snapshot) 
 	gp::GdiplusStartupInput gsi;
 	ULONG_PTR gdiplus = 0;
 	if (gp::GdiplusStartup(&gdiplus, &gsi, nullptr) != gp::Ok) {
-		MessageBoxW(nullptr, L"GDI+ could not be started.", L"D2R-XL 2012 Downloader", MB_ICONERROR);
+		MessageBoxW(nullptr, L"GDI+ could not be started.", L"D2R-XL 2012 Launcher", MB_ICONERROR);
 		return 1;
 	}
 
@@ -840,7 +840,7 @@ int RunWindow(HINSTANCE inst, const Options& opt, const std::wstring& snapshot) 
 	wc.hInstance = inst;
 	wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
 	wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
-	wc.lpszClassName = L"D2RXL2012Downloader";
+	wc.lpszClassName = L"D2RXL2012Launcher";
 	RegisterClassExW(&wc);
 
 	const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
@@ -876,7 +876,7 @@ int RunWindow(HINSTANCE inst, const Options& opt, const std::wstring& snapshot) 
 	ti.lpszText = const_cast<wchar_t*>(L"Make D2R-XL 2012 the default mod (D2RLoader's default_mod; asks first)");
 	SendMessageW(g.tip, TTM_ADDTOOLW, 0, LPARAM(&ti));
 	ti.uId = UINT_PTR(FindButton(IdInstallLoader)->h);
-	ti.lpszText = const_cast<wchar_t*>(L"Download D2RLoader from d2rloader.net and install it into the D2R folder (asks first; sha256 checked)");
+	ti.lpszText = const_cast<wchar_t*>(L"Download the D2RLoader version the mod needs (an unmodified copy of the official release) and install it into the D2R folder (asks first; sha256 checked)");
 	SendMessageW(g.tip, TTM_ADDTOOLW, 0, LPARAM(&ti));
 	ti.uId = UINT_PTR(FindButton(IdPlay)->h);
 	ti.lpszText = const_cast<wchar_t*>(L"Start D2R-XL 2012: D2RLoader.exe -mod mxl2012 in your D2R folder");

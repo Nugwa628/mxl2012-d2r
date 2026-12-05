@@ -70,10 +70,10 @@ until you set one).
   "Health bars: when damaged, uniques/bosses" or "Floating damage: off". No line is shown while an NPC is talking to you
   (it would stop the NPC's speech).
 - The choice takes effect at once and is saved in the plugin's file above, so it is kept when you restart the game, and
-  the downloader's Update and Repair keep it too.
+  the launcher's Update and Repair keep it too.
 
 To turn off the health bars or the damage numbers by hand instead: open the file named above in Notepad, change
-`enabled = true` to `enabled = false`, save, and start the game again. The downloader's Update and Repair keep your change.
+`enabled = true` to `enabled = false`, save, and start the game again. The launcher's Update and Repair keep your change.
 
 Shipped with the mod: **Monster Display** by **CelestialRayOne (Bogdan Bulai)**
 (<https://github.com/CelestialRayOne/d2rloader_plugins>, `plugins/monster-display`, MIT; licence in
@@ -97,7 +97,7 @@ Diablo II and Diablo II: Resurrected belong to Blizzard Entertainment. D2RLoader
 ## Playing it
 
 You need your own Diablo II: Resurrected and D2RLoader 1.3.1 (tested on D2R 3.3 and 3.4). Each release's notes (on the Releases page)
-explain the install step by step; the D2R-XL 2012 Downloader keeps the mod up to date. Characters live in their own save
+explain the install step by step; the D2R-XL 2012 Launcher keeps the mod up to date. Characters live in their own save
 folder and do not touch your normal D2R characters.
 
 Works with **Reign of the Warlock (RotW)**: with the expansion on your Battle.net account you can also play the Warlock,
@@ -106,8 +106,8 @@ its skills rescaled to Median XL 2012's rules (still lightly tested). Legacy gra
 This is an **alpha**: playable, but expect bugs. Known issues are listed in each release's notes and in
 [docs/bugs.md](docs/bugs.md). Report bugs with the issue templates (include `d2rloader.log` after a crash).
 
-**Code signing policy:** the D2R-XL 2012 Downloader is signed with Azure Artifact Signing under the project owner's
-validated identity. Team roles, how a release is built and signed, and the privacy statement (the downloader sends no
+**Code signing policy:** the D2R-XL 2012 Launcher is signed with Azure Artifact Signing under the project owner's
+validated identity. Team roles, how a release is built and signed, and the privacy statement (the launcher sends no
 data about you anywhere): [docs/code-signing-policy.md](docs/code-signing-policy.md). Removing everything again:
 [docs/launcher.md](docs/launcher.md) "Uninstall and cleanup".
 
@@ -116,7 +116,7 @@ data about you anywhere): [docs/code-signing-policy.md](docs/code-signing-policy
 - `plugin/`: the D2RLoader plugin `mxl2012-core` (C++), the engine parts Median XL needs that D2R lacks.
 - `tools/`: the build that turns Median XL 2012's files into a D2R mod (tables, strings, maps, HD art), the test harness
   and game checks, and the release tools.
-- `launcher/`: the D2R-XL 2012 Downloader.
+- `launcher/`: the D2R-XL 2012 Launcher.
 - `docs/`: how everything works and what is left. Start with [docs/PLAN.md](docs/PLAN.md), [docs/setup.md](docs/setup.md)
   and [docs/porting-playbook.md](docs/porting-playbook.md).
 

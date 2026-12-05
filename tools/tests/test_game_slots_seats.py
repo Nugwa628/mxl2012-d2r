@@ -104,6 +104,18 @@ class SeatsBase:
         self.assertIsNone(game_slots.lock_info(self.SLOT_A))
         self.assertEqual(game_slots.seats(), [])
 
+    def test_live_session_keeps_seat_through_nested_release(self):
+        self.budget(1)
+        self.alive.add(111)
+        self.assertTrue(game_slots.acquire(self.SLOT_A, "outer", pid=111, session=True)[0])
+        self.assertTrue(game_slots.acquire(self.SLOT_A, "outer", pid=222)[0])
+        self.assertTrue(game_slots.release(self.SLOT_A, "outer"))
+        self.assertEqual(self.seat_owners(), {1: ("outer", self.SLOT_A)})
+        self.assertFalse(game_slots.acquire(self.SLOT_A, "another", pid=333)[0])
+        self.assertTrue(game_slots.release(self.SLOT_A, "outer", manual=True))
+        self.assertIsNone(game_slots.lock_info(self.SLOT_A))
+        self.assertEqual(self.seat_owners(), {})
+
     def test_no_free_seat_refuses_and_takes_no_lock(self):
         self.budget(1)
         self.alive.add(111)

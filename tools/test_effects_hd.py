@@ -265,7 +265,9 @@ class Picks(unittest.TestCase):
             if own:
                 self.assertEqual(own["kind"], kind, hp)
             eff = own["base"] if own else hp["effect"]
-            self.assertTrue(((e.HDM if kind == "missile" else e.HDO) / f"{eff}.json").exists(), hp)
+            self.assertTrue(fxpaths.ci((e.HDM if kind == "missile" else e.HDO) / f"{eff}.json").exists(), hp)  # chainlightningBolt
+            if art == "null" and hp["rows"]:  # a row pick for logic rows without art (their pieces draw in legacy)
+                continue
             rel = Path(kind + "s") / (art.replace(e.BS, "/") + ".dcc")
             self.assertTrue(any((root / rel).exists() for root in (fxpaths.MXL, fxpaths.D2R_DATA / "global")),
                             f"{kind} {art}: no art file")

@@ -17,7 +17,10 @@
     renderers, `textures`, `props`), plus `ramps`: a gradient texture of the file mapped onto a colour ramp of
     tools/hd_recolour.py `RAMPS` (written as a new RGBA8 texture under data/hd/vfx/textures/mxl/authored/), and `tint`:
     the colour the effect's code computes multiplied by [r, g, b, a] (tools/hd_cbvm.py `tint`; a list tints every grey
-    colour stream, {"<stream>": [r, g, b, a]} names them). An edited file is written under
+    colour stream, {"<stream>": [r, g, b, a]} names them), and `colour`: {"to": [r, g, b], "from": [r, g, b], "strength",
+    "gain", "keep": "luma" | "value"}, the colour constants the scripts compute a renderer's colour from and those of the
+    layers' tables shifted to the hue `to` at their own brightness (tools/hd_colour.py: D2R's lightning). An edited
+    file is written under
     data/hd/vfx/particles/mxl/authored/<effect>/;
   - `base` is the D2R effect the hand pick's scale and reports count from; an overlay goes to its base's folder (the
     row's HD Character).
@@ -35,6 +38,7 @@ from pathlib import Path
 
 import fxpaths
 import hd_cbvm as hc
+import hd_colour
 import hd_particles as hp
 import hd_recolour as hr
 import d2r_texture
@@ -60,6 +64,11 @@ def load(path: Path | None = AUTHORED_JSON) -> dict[str, dict]:
         for ly in e["layers"]:
             if bool(ly.get("from")) == bool(ly.get("particles")):
                 raise SystemExit(f"{where}: a layer has either `from` or `particles`")
+            col = ly.get("edit", {}).get("colour")
+            if col is not None and (not isinstance(col, dict) or set(col) - hd_colour.KEYS or len(col.get("to", ())) != 3
+                                    or len(col.get("from", (1, 1, 1))) != 3 or col.get("keep", "luma") not in ("luma", "value")):
+                raise SystemExit(f"{where}: `colour` is {{\"to\": [r, g, b], \"from\": [r, g, b], \"strength\", \"gain\", "
+                                 f"\"keep\": \"luma\" or \"value\"}}")
             for t, ramp in ly.get("edit", {}).get("ramps", {}).items():
                 if ramp not in hr.RAMPS:
                     raise SystemExit(f"{where}: unknown ramp {ramp!r} for {t} (known: {', '.join(sorted(hr.RAMPS))})")
@@ -126,7 +135,7 @@ def edit_particles(out: Path | None, effect: str, path: str, edit: dict, written
             d2r_texture.write_rgba(out / n.split("/", 1)[1], hr.ramp_pixels(px, hr.RAMPS[ramp]), mips=len(mips))
             written[n] = t
         texs[t] = n
-    new = hp.apply(data, {k: v for k, v in edit.items() if k not in ("ramps", "textures", "tint")}, texs)
+    new = hp.apply(data, {k: v for k, v in edit.items() if k not in ("ramps", "textures", "tint", "colour")}, texs)
     if "tint" in edit:  # colour computed by the effect's code: tools/hd_cbvm.py tint (a list = every grey colour stream)
         tints = edit["tint"]
         if not isinstance(tints, dict):
@@ -135,6 +144,11 @@ def edit_particles(out: Path | None, effect: str, path: str, edit: dict, written
                 raise SystemExit(f"authored effect {effect}: {path} computes no grey colour to tint (name the stream)")
         for stream, rgba in tints.items():
             new, _n = hc.tint(new, stream, rgba)
+    if "colour" in edit:  # colours computed in the scripts and the layers' colour constants: tools/hd_colour.py
+        try:
+            new, _n = hd_colour.from_recipe(new, edit["colour"])
+        except ValueError as e:
+            raise SystemExit(f"authored effect {effect}: {path}: {e}") from None
     np_ = f"{PART_DIR}/{effect.replace('/', '_')}/{Path(path).name}"
     if out is not None:
         p = out / np_.split("/", 1)[1]

@@ -1,4 +1,4 @@
-// Unit tests of the downloader's portable core (no Windows headers): manifest parsing and the install plan, path
+// Unit tests of the launcher's portable core (no Windows headers): manifest parsing and the install plan, path
 // safety, the mod folder and its marker, the D2RLoader version check, D2R detection parsers and the build check, the
 // 7z decoder, TOML edits, the SVG path reader for the window's icons.
 // Built and run by CI on Linux (g++) and locally with MSVC: cmake -S launcher/tests -B build/launcher-tests.
@@ -37,7 +37,7 @@ const std::string H1(64, 'a'), H2(64, 'b'), H3(64, 'c'), H4(64, 'd');
 std::string ManifestText(const std::string& files, const std::string& extra = "") {
 	return R"({"schemaVersion": 2, "name": "mxl2012", "version": "0.70.0", "pluginVersion": "0.70.0", "complete": true,
 	  "d2r": {"build": "93847", "version": "3.3.0", "imageTimestamp": "0x6ab3782c"},
-	  "d2rloader": {"version": "1.3.1-beta", "url": "https://d2rloader.net/download/D2RLoader-1.3.1-beta.zip", "size": 47652455,
+	  "d2rloader": {"version": "1.3.1-beta", "url": "https://files.wyrd.games/mxl2012/launcher/d2rloader/D2RLoader-1.3.1-beta.zip", "size": 47652455,
 	                "sha256": "9286C6B5BFF7F1043658411DBEA305FAA9698B6A455E6441668FC6D02C22AAD7", "signerThumbprint": "8001082E968FADAA58BF2F73EFA1810A11D0C28F"},
 	  "launch": {"default_mod": "mxl2012", "launch_arguments": "-txt"}, "modFolder": "mxl2012", "saveFolder": "mxl2012/",
 	  "archive": {"format": "7z", "name": "D2R-XL-2012-0.70.0.7z", "size": 100, "sha256": ")" + H1 + R"("}, "someFutureField": {"x": [1]},
@@ -118,7 +118,7 @@ void TestManifest() {
 	v1.replace(v1.find(R"("schemaVersion": 2)"), 18, R"("schemaVersion": 1)");
 	Check(!mxl::ParseManifest(v1, m, err) && m.schemaVersion == 1 && m.version == "0.70.0" && m.files.empty(),
 	      "schemaVersion 1 (zip releases) refused");
-	std::string v3 = ManifestText(F("a.txt", H1), R"(, "launcher": {"version": "0.9.0", "path": "launcher/0.9.0/D2R-XL-2012-Downloader.exe", "size": 5, "sha256": ")" + H3 + R"("})");
+	std::string v3 = ManifestText(F("a.txt", H1), R"(, "launcher": {"version": "0.9.0", "path": "launcher/0.9.0/D2R-XL-2012-Launcher.exe", "size": 5, "sha256": ")" + H3 + R"("})");
 	v3.replace(v3.find(R"("schemaVersion": 2)"), 18, R"("schemaVersion": 3)");
 	Check(!mxl::ParseManifest(v3, m, err) && m.schemaVersion == 3 && m.launcher.version == "0.9.0" && m.launcher.sha256 == H3,
 	      "schemaVersion 3 refused, its launcher still offered");
@@ -146,7 +146,7 @@ void TestManifest() {
 void TestHosting() {
 	mxl::Manifest m;
 	std::string err;
-	std::string pub = R"(, "launcher": {"version": "0.2.0", "path": "launcher/0.2.0/D2R-XL-2012-Downloader.exe", "size": 5, "sha256": ")" + H3 + R"("})";
+	std::string pub = R"(, "launcher": {"version": "0.2.0", "path": "launcher/0.2.0/D2R-XL-2012-Launcher.exe", "size": 5, "sha256": ")" + H3 + R"("})";
 	std::string text = ManifestText(F("a.txt", H1) + "," + F("b/copy.txt", H1) + "," + F("c.txt", H2), pub);
 	text.replace(text.find(R"("name": "D2R-XL-2012-0)"), 0, R"("path": "releases/0.70.0/D2R-XL-2012-0.70.0.7z", )");
 	Check(mxl::ParseManifest(text, m, err), "published manifest parses");
@@ -321,7 +321,7 @@ void TestPlanPlayerPlugins() {
 	Check(hasS(plan.preserved, "d2rloader/config/legacy169.toml"), "the player's edit of our plugin's config is kept");
 	Check(plan.fetch.size() == 3, "changed core, new plugin and its config fetched");
 
-	// An install from 0.1.21 without the list (manual 7z install, or a state from an older downloader): only our known
+	// An install from 0.1.21 without the list (manual 7z install, or a state from an older launcher): only our known
 	// plugin names count as ours; a foreign DLL stays, outside d2rloader/ the folder is still mirrored.
 	disk = {{"data/a.txt", H1}, {"data/old.txt", H1}, {"d2rloader/plugins/mxl2012-core.dll", H1},
 	        {"d2rloader/plugins/invtabs.dll", H1}, {"d2rloader/config/invtabs.toml", H1}, {"d2rloader/plugins/drawcap.dll", H1},
@@ -461,6 +461,9 @@ void TestPaths() {
 	Check(mxl::CheckMarker(R"({"made_by": "another installer", "id": "id1"})", "id1") == mxl::MarkerVerdict::Unreadable,
 	      "another program's marker is not ours");
 	Check(mxl::CheckMarker(R"({"made_by": "D2R-XL 2012 Downloader"})", "id1") == mxl::MarkerVerdict::Unreadable, "marker without id");
+	Check(std::string(mxl::MarkerMadeBy) == "D2R-XL 2012 Downloader", "marker made_by unchanged by the rename (old installs stay ours)");
+	Check(mxl::CheckMarker(R"({"made_by": "D2R-XL 2012 Downloader", "id": "id1", "version": "0.1.30"})", "id1") == mxl::MarkerVerdict::Ours,
+	      "a marker an older downloader wrote is ours");
 	mxl::Json j;
 	std::string err;
 	Check(mxl::Json::Parse(m, j, err) && j["made_by"].Str() == mxl::MarkerMadeBy && j["version"].Str() == "0.70.0", "marker content");
@@ -607,7 +610,7 @@ void TestGameProcessName() {
 	Check(mxl::IsGameProcessName(R"(C:\Program Files (x86)\Diablo II Resurrected\d2r.EXE)"), "full path, any case");
 	Check(mxl::IsGameProcessName("D2RLoader.exe"), "D2RLoader.exe is the game");
 	Check(mxl::IsGameProcessName("D2RLoader-s2.exe"), "a slot's renamed loader is the game");
-	Check(!mxl::IsGameProcessName("D2R-XL-2012-Downloader.exe"), "the downloader is not the game");
+	Check(!mxl::IsGameProcessName("D2R-XL-2012-Launcher.exe"), "the launcher is not the game");
 	Check(!mxl::IsGameProcessName("Diablo II Resurrected Launcher.exe"), "Battle.net's launcher is not the game");
 	Check(!mxl::IsGameProcessName("BlizzardError.exe"), "the crash reporter is not the game");
 	Check(!mxl::IsGameProcessName("D2R.exe.bak"), "not an exe name");
@@ -622,7 +625,7 @@ void TestCoexist() {
 	Check(data == local + bs + "mxl2012", "data folder %LOCALAPPDATA%\\mxl2012");
 	const std::string mod = mxl::ModTargetDir("C:" + bs + "Program Files (x86)" + bs + "Diablo II Resurrected", "mxl2012");
 	for (const std::string& p : {data, mod, data + bs + "download"})
-		Check(!mxl::OfficialMedianXLPath(p, local, roaming), "the downloader's folders are not the official Median XL's");
+		Check(!mxl::OfficialMedianXLPath(p, local, roaming), "the launcher's folders are not the official Median XL's");
 	Check(mxl::OfficialMedianXLPath(local + bs + "mxl-launcher", local, roaming) &&
 	          mxl::OfficialMedianXLPath(local + bs + "MXL-Launcher" + bs + "game", local, roaming),
 	      "the official launcher folder is refused");
@@ -849,7 +852,7 @@ void TestEnvironment() {
 	      "plugin by file name");
 	Check(mxl::IsOurPluginFile("renamed.dll", "D2R-XL 2012", "") && mxl::IsOurPluginFile("x.dll", "", "D2R-XL 2012 core plugin (mxl2012-core)"), "plugin by version resource");
 	Check(!mxl::IsOurPluginFile("loot.dll", "Loot Filter", "Loot filter plugin") && !mxl::IsOurPluginFile("mxl2012-core.txt", "", "") &&
-	          !mxl::IsOurPluginFile("mxl2012-core-off.txt", "", "") && !mxl::IsOurPluginFile("D2R-XL-2012-Downloader.exe", "mxl2012", ""),
+	          !mxl::IsOurPluginFile("mxl2012-core-off.txt", "", "") && !mxl::IsOurPluginFile("D2R-XL-2012-Launcher.exe", "mxl2012", ""),
 	      "other plugins, text files and exes are not ours");
 
 	mxl::DefaultModCheck prior = mxl::CheckDefaultMod("[d2rloader]\ndefault_mod = \"PriorMod\"\n", true, "mxl2012");
@@ -907,8 +910,8 @@ void TestPlay() {
 	Check(blocked([](mxl::PlayInputs& in) { in.loaderFound = in.loaderOk = false; }, "install D2RLoader"), "play: no D2RLoader");
 	Check(blocked([](mxl::PlayInputs& in) { in.loaderOk = false; }, "D2RLoader is not the version"), "play: another D2RLoader version");
 	Check(blocked([](mxl::PlayInputs& in) { in.installed = false; }, "Install"), "play: not installed");
-	Check(blocked([](mxl::PlayInputs& in) { in.installed = false, in.foreignMod = true; }, "not installed by this downloader"),
-	      "play: a mod folder the downloader did not make");
+	Check(blocked([](mxl::PlayInputs& in) { in.installed = false, in.foreignMod = true; }, "not installed by this launcher"),
+	      "play: a mod folder the launcher did not make");
 	Check(blocked([](mxl::PlayInputs& in) { in.updateAvailable = true; }, "Update"), "play: an update is waiting");
 	Check(blocked([](mxl::PlayInputs& in) { in.pending = true; }, "Repair"), "play: a stopped install or repair");
 	Check(blocked([](mxl::PlayInputs& in) { in.gameRunning = true; }, "running"), "play: the game runs already");
@@ -955,7 +958,7 @@ void TestWindowClose() {
 	Check(!mxl::GameStateChanged(true, true, false, true), "game timer: not while an action runs");
 	Check(!mxl::GameStateChanged(false, false, false, true), "game timer: no D2R folder, nothing to watch");
 
-	Check(mxl::CrashLine(0xC0000005u, 0x7FF612345678ull) == "crash: exception 0xC0000005 at 0x7FF612345678; the downloader ends",
+	Check(mxl::CrashLine(0xC0000005u, 0x7FF612345678ull) == "crash: exception 0xC0000005 at 0x7FF612345678; the launcher ends",
 	      "crash line: code and address in hex");
 	Check(mxl::CrashLine(0xE06D7363u, 0).find("0xE06D7363") != std::string::npos, "crash line: a C++ exception's code");
 }
@@ -1083,6 +1086,19 @@ void TestLoaderPackage() {
 	refused([](mxl::Manifest::Loader& l) { l.url = "https://evild2rloader.net/D2RLoader.zip"; }, "d2rloader.net", "a host ending in the name");
 	refused([](mxl::Manifest::Loader& l) { l.url = "https://d2rloader.net/download.html"; }, ".zip", "a page, not a zip");
 	refused([](mxl::Manifest::Loader& l) { l.url = "https://d2rloader.net/download/"; }, ".zip", "no file name");
+	refused([](mxl::Manifest::Loader& l) { l.url = "http://files.wyrd.games/mxl2012/launcher/d2rloader/D2RLoader-1.3.1-beta.zip"; }, "https", "our host, plain http");
+	refused([](mxl::Manifest::Loader& l) { l.url = "https://evil." "files.wyrd.games/D2RLoader-1.3.1-beta.zip"; }, "files.wyrd.games", "a subdomain of our host");
+	refused([](mxl::Manifest::Loader& l) { l.url = "https://files.wyrd.games.example.com/D2RLoader-1.3.1-beta.zip"; }, "dl.wyrd.games", "a look-alike of our host");
+	refused([](mxl::Manifest::Loader& l) { l.url = "https://evil" "files.wyrd.games/D2RLoader-1.3.1-beta.zip"; }, "files.wyrd.games", "a host ending in our name");
+	refused([](mxl::Manifest::Loader& l) { l.url = "https://wyrd.games/D2RLoader-1.3.1-beta.zip"; }, "files.wyrd.games", "our parent domain");
+	refused([](mxl::Manifest::Loader& l) { l.url = "https://files.wyrd.games/mxl2012/launcher/d2rloader/"; }, ".zip", "our host, no file name");
+	for (const char* url : {"https://files.wyrd.games/mxl2012/launcher/d2rloader/D2RLoader-1.3.1-beta.zip",
+	                        "https://DL.wyrd.games/mxl2012/launcher/d2rloader/D2RLoader-1.3.1-beta.zip",
+	                        "https://d2rloader.net/download/D2RLoader-1.3.1-beta.zip"}) {
+		mxl::Manifest::Loader l = m.d2rloader;
+		l.url = url;
+		Check(mxl::LoaderPackageUsable(l, err) && mxl::LoaderZipName(l.url) == "D2RLoader-1.3.1-beta.zip", url);
+	}
 	{
 		mxl::Manifest::Loader l = m.d2rloader;
 		l.url = "https://dl.d2rloader.net/x/D2RLoader-1.3.2.zip?v=2";

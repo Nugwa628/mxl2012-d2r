@@ -223,7 +223,7 @@ std::vector<GameProcess> ProcessesUnder(const std::wstring& dir) {
 	const DWORD self = GetCurrentProcessId();
 	for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe)) {
 		// Only the game counts: D2R.exe and D2RLoader*.exe (slots run renamed copies like D2RLoader-s2.exe). The
-		// downloader itself (players do save it into the D2R folder), Battle.net's "Diablo II Resurrected Launcher.exe",
+		// launcher itself (players do save it into the D2R folder), Battle.net's "Diablo II Resurrected Launcher.exe",
 		// BlizzardError.exe and the like do not hold the mod's files.
 		if (pe.th32ProcessID == self || !IsGameProcessName(Utf8(pe.szExeFile)))
 			continue;

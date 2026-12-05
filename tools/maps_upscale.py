@@ -2,7 +2,7 @@
 """Upscaled atlases for the classic-art HD maps (lane hdmaps2): Median's own .dt1 art made 4x for 4K screens.
 
 The classic maps (tools/data/sprite_classic.json, docs/maps-hd.md "Classic maps") draw every tile from an atlas per tile
-file (`<group>_atlas.png`) and one floor atlas per map (`<map>_floor_atlas.png`), at 1x: one classic pixel is about 2.4
+file (`<group>_atlas.png`) and one floor atlas per map (`<map>_floor_variants_atlas.png`), at 1x: one classic pixel is about 2.4
 screen pixels at 3840x2160 (blurry). `sprite_scene.py build --export DIR` writes those atlases and their tile tables
 (`<name>_atlas.json`: atlas_xy and sprite_rect per tile); this tool makes a 4x picture of each, tile by tile, and
 `sprite_scene.py build --albedo OUT` builds the map from them (any whole multiple of the atlas is accepted).
@@ -50,6 +50,139 @@ MANIFEST = Path(__file__).resolve().parent / "data" / "maps_classic_4x.json"
 DEFAULT_EXE = "/d2work/tools/realesrgan-ncnn-vulkan-0.2.5.0/realesrgan-ncnn-vulkan"
 DEFAULT_METHOD = "esrgan:realesrgan-x4plus"   # compared with dedither+ (smears the grain) and Lanczos: scratch/upcmp
 FLOOR_W, FLOOR_H = 160, 80
+
+
+def match_paving_tone(pixels, source, places, rects, scale, mains=(20, 22)):
+    """Match the broad colour of each imported complete floor variant to its DT1 variant, keeping painted detail and
+    alpha: the tiles of main index `mains` (Tran's paving), every complete floor tile when mains is None. Native (1x)
+    art is the DT1 already; near-black void fill is left to clear_void_floors."""
+    if scale <= 1:
+        return
+    for key, (ax, ay) in places.items():
+        if (mains is not None and key[1] not in mains) or rects[key] != (0, 0, 160, 79):
+            continue
+        src = source[ay:ay + 79, ax:ax + 160]
+        if mains is None and src[..., :3][src[..., 3] == 255].max(initial=0) < VOID_DARK:
+            continue
+        tile = pixels[ay * scale:(ay + 79) * scale, ax * scale:(ax + 160) * scale, :3]
+        yy, xx = np.ogrid[:79, :160]
+        interior = (40 - abs(yy - 39) - abs(xx - 79.5) / 2 > 4) & (src[..., 3] == 255)
+        if not interior.any():
+            continue
+        reduced = tile.reshape(79, scale, 160, scale, 3).mean(axis=(1, 3))
+        delta = src[..., :3][interior].mean(axis=0) - reduced[interior].mean(axis=0)
+        if np.max(np.abs(delta)) > 2:
+            tile[:] = np.clip(np.rint(tile + delta), 0, 255)
+
+
+def lift_shadows(pixels, source, places, rects, scale, most: float = 6.0, least: int = 50):
+    """Lift the darkest values of each sprite in an imported atlas to its DT1 variant's, keeping midtones, highlights,
+    hue and alpha: a repaint whose mortar and ironwork go darker than classic's (Duncraig) reads near-black in HD, where
+    no key light can brighten it. Per sprite with at least `least` opaque DT1 pixels, the lift is the classic minus the
+    painted 2nd percentile of display luma (0 to `most`), added to every channel and fading to nothing at the classic
+    lower quartile (a quadratic toe, monotonic since the lift is at most half the quartile)."""
+    weights = np.array([0.2126, 0.7152, 0.0722])
+    for key, (ax, ay) in places.items():
+        x0, y0, x1, y1 = rects[key]
+        w, h = x1 - x0, y1 - y0
+        if w <= 0 or h <= 0:
+            continue
+        src = source[ay:ay + h, ax:ax + w]
+        opaque = src[..., 3] == 255
+        if opaque.sum() < least:
+            continue
+        tile = pixels[ay * scale:(ay + h) * scale, ax * scale:(ax + w) * scale, :3]
+        reduced = tile.reshape(h, scale, w, scale, 3).astype(np.float64).mean(axis=(1, 3))
+        classic = src[..., :3][opaque].astype(np.float64) @ weights
+        lo, knee = np.percentile(classic, [2, 25])
+        lift = float(np.clip(lo - np.percentile(reduced[opaque] @ weights, 2), 0.0, min(most, knee / 2)))
+        if lift < 1.0:
+            continue
+        luma = tile.astype(np.float64) @ weights
+        toe = lift * np.clip(1.0 - luma / knee, 0.0, 1.0) ** 2
+        tile[:] = np.clip(np.rint(tile + toe[..., None]), 0, 255)
+
+
+VOID_DARK = 12  # a floor whose every opaque DT1 pixel has all channels under this is void fill (sprite_scene.BLACK)
+
+
+def void_floors(source, places, rects, dark: int = VOID_DARK) -> list:
+    """The complete floor diamonds that are only near-black fill (Tran's (0, 4, 18): flat (8, 4, 4)). Classic shows them
+    as plain black under its ambient light."""
+    out = []
+    for key, (ax, ay) in places.items():
+        if rects[key] != (0, 0, 160, 79):
+            continue
+        tile = source[ay:ay + 79, ax:ax + 160]
+        opaque = tile[..., 3] == 255
+        if opaque.any() and is_diamond(tile) and tile[..., :3][opaque].max() < dark:
+            out.append(key)
+    return out
+
+
+def clear_void_floors(px, source, places, rects, scale, pad):
+    """Make void floors (void_floors) plain black in the final albedo and return the guide atlas for pad_floor_edges with
+    their colour black too. Imported 4x art painted them black inside, and pad_floor_edges blended the DT1's (8, 4, 4)
+    back in along every edge: a faint diamond outline around each void cell in game. A tile whose art was repainted
+    brighter (mean of any channel at or over VOID_DARK) is art, not void, and stays as painted. Alpha is kept."""
+    guide = source.copy()
+    for key in void_floors(source, places, rects):
+        ax, ay = places[key]
+        art = px[ay * scale:(ay + 79) * scale, ax * scale:(ax + 160) * scale]
+        if art[..., :3][art[..., 3] > 0].mean(axis=0).max() >= VOID_DARK:
+            continue
+        guide[ay:ay + 79, ax:ax + 160, :3] = 0
+        px[max(0, ay - pad) * scale:(ay + 79 + pad) * scale, max(0, ax - pad) * scale:(ax + 160 + pad) * scale, :3] = 0
+    return guide
+
+
+def pad_floor_edges(px, source, places, rects, scale, pad, mip_width):
+    """Prepare the final floor albedo for mip filtering, including already-imported 4x art.
+    source is the undilated DT1 atlas. The mesh clips a complete floor to its diamond, so
+    its rectangular packing space can carry opaque edge colour. Reserve every other tile's
+    allocation, including partial overlays. At shelf ends use free space for the largest
+    mip's box and bilinear footprints (in classic texels).
+    """
+    from PIL import Image
+    height, width = source.shape[:2]
+    free = np.ones((height, width), bool)
+    for key, (ax, ay) in places.items():
+        x0, y0, x1, y1 = rects[key]
+        free[ay - pad:ay + y1 - y0 + pad, ax - pad:ax + x1 - x0 + pad] = False
+
+    rows, cols = np.ogrid[:79, :160]
+    left = 2 * np.abs(rows - 39)  # The DT1 spans 4, 8, ..., 160, ..., 8, 4 pixels per row.
+    diamond = (cols >= left) & (cols < 160 - left)
+    reach = max(pad, 2 * mip_width)
+    for key, (ax, ay) in places.items():
+        if rects[key] != (0, 0, 160, 79):
+            continue
+        tile = source[ay:ay + 79, ax:ax + 160]
+        if not is_diamond(tile):
+            continue
+
+        x0, x1 = max(-ax, -reach), min(width - ax, 160 + reach)
+        y0, y1 = max(-ay, -reach), min(height - ay, 79 + reach)
+        y, x = np.ogrid[y0:y1, x0:x1]
+        sy = y.clip(0, 78)
+        inset = 2 * np.abs(sy - 39)
+        guide = tile[sy, np.clip(x, inset, 159 - inset)]
+        owned = free[ay + y0:ay + y1, ax + x0:ax + x1].copy()
+        owned |= (y >= -pad) & (y < 79 + pad) & (x >= -pad) & (x < 160 + pad)
+        allowed = (owned & (guide[..., 3] == 255)).repeat(scale, axis=0).repeat(scale, axis=1)
+        region = px[(ay + y0) * scale:(ay + y1) * scale, (ax + x0) * scale:(ax + x1) * scale]
+        yy, xx = np.ogrid[:region.shape[0], :region.shape[1]]
+        depth = 40 - abs((yy + .5) / scale + y0 - 40) - abs((xx + .5) / scale + x0 - 80) / 2
+        # Fade back to the selected art inside the 160 x 80 mesh diamond.
+        blend = (np.clip((5 - depth) / 3, 0, 1) * allowed)[..., None]
+        rgb = Image.fromarray(guide[..., :3]).resize((region.shape[1], region.shape[0]), Image.Resampling.BILINEAR)
+        region[..., :3] = np.rint(region[..., :3] * (1 - blend) + np.asarray(rgb) * blend)
+        region[..., 3][allowed & (depth < 3)] = 255
+
+        # Earlier alpha dilation (or imported diamond alpha) may have covered a DT1 cutout.
+        holes = diamond & (tile[..., 3] == 0)
+        alpha = px[ay * scale:(ay + 79) * scale, ax * scale:(ax + 160) * scale, 3]
+        alpha[holes.repeat(scale, axis=0).repeat(scale, axis=1)] = 0
 
 
 def esrgan_cfg(exe=None, work=None):

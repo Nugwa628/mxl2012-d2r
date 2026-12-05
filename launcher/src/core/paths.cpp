@@ -607,7 +607,7 @@ std::string PlayBlocked(const PlayInputs& in) {
 	if (!in.loaderOk)
 		return "D2RLoader is not the version D2R-XL 2012 needs";
 	if (in.foreignMod)
-		return "mods\\mxl2012 was not installed by this downloader; press Install";
+		return "mods\\mxl2012 was not installed by this launcher; press Install";
 	if (!in.installed)
 		return "press Install first";
 	if (in.pending)
@@ -632,8 +632,8 @@ std::string PlayCommandLine(const std::string& loaderExe, const std::string& mod
 std::string WindowCloseLine(WindowClose why) {
 	switch (why) {
 	case WindowClose::Closed: return "window: closed (title bar, Alt+F4 or WM_CLOSE)";
-	case WindowClose::AfterPlay: return "window: closed after Play (close the downloader when the game starts is on)";
-	case WindowClose::SelfUpdate: return "window: closed for the updated downloader";
+	case WindowClose::AfterPlay: return "window: closed after Play (close the launcher when the game starts is on)";
+	case WindowClose::SelfUpdate: return "window: closed for the updated launcher";
 	case WindowClose::Snapshot: return "window: closed after the snapshot";
 	case WindowClose::SessionEnd: return "window: closed, Windows signs out or shuts down";
 	}
@@ -650,7 +650,7 @@ bool GameStateChanged(bool busy, bool d2rFound, bool runningNow, bool runningSho
 
 std::string CrashLine(uint32_t code, uint64_t address) {
 	char text[96];
-	std::snprintf(text, sizeof(text), "crash: exception 0x%08X at 0x%llX; the downloader ends", unsigned(code),
+	std::snprintf(text, sizeof(text), "crash: exception 0x%08X at 0x%llX; the launcher ends", unsigned(code),
 	              static_cast<unsigned long long>(address));
 	return text;
 }

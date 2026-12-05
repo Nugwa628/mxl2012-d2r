@@ -1,0 +1,35 @@
+{
+ "about": "4x atlases of the classic-art maps (tools/maps_upscale.py, docs/maps-hd.md 'Classic maps at 4K'); objects in the art store, `maps_upscale.py fetch OUT` puts them back",
+ "origin": {
+  "map": "borgir",
+  "slots": 78,
+  "scale": 4
+ },
+ "files": [
+  {
+   "path": "borgir_floor_variants_atlas.png",
+   "sha256": "ee5289774154019556056f0441cb5de181b0cf42e7959d0d9791aad712dea0f4",
+   "size": 3104241
+  },
+  {
+   "path": "expansion-voodoo-terraces-a5-borgir_atlas.png",
+   "sha256": "12c55fa5279dff06c8cc9f931814b010f253b770c43508d3a6a267f3fc1981d7",
+   "size": 339263
+  },
+  {
+   "path": "expansion-voodoo-treegrp-a5-borgir_atlas.png",
+   "sha256": "6f276b6859e8708ba6da29f85a48ce65ab8ee608941bf8a986825b3b1ee965a0",
+   "size": 711974
+  },
+  {
+   "path": "expansion-voodoo-trees-a5-borgir_atlas.png",
+   "sha256": "f9509cd159c3ce3bc7ecd17c21c4d372c09132a673a295ca8e3c3b71862ecaa1",
+   "size": 2006567
+  },
+  {
+   "path": "expansion-voodoo-walls-a5-borgir_atlas.png",
+   "sha256": "849d6ac642cf8f0d845da26ad42e4c415f753e59db43e809b9de55bfdc89e56d",
+   "size": 19787588
+  }
+ ]
+}

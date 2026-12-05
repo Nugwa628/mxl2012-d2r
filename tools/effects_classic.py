@@ -19,9 +19,19 @@ Spec: {"enabled": bool, "scale": 2, "method": "lanczos", "skills": [skills.txt n
                               "shared": "<why>" (optional: every user of the row gets this look, see `confined`),
                               "opaque": "<why>" (optional: Trans 0 art, drawn as additive colour layers),
                               "light": {"rgb": [r, g, b] (0..1), "range": world units, "power": n},
+                              "direction": n (optional, default 0: which direction of the art the flipbook shows;
+                                         [a, b]: both, each particle plays one at random, e.g. Medusa's snakes'
+                                         two side views; "heading": all 8 directions of 8-direction art, each
+                                         particle plays the one its missile travels in, as classic),
+                              "size": k (optional, default 1: the billboard's size times k, e.g. to close the gaps
+                                      between many small pieces that classic draws as joined dashes),
+                              "fps": n (optional, default 25: frames a second, e.g. 50 for missiles.txt AnimSpeed 32),
                               "parts": [{"ramp": "own"|"grey", "level": "mean"|"r"|"g"|"b", "tint": [r, g, b],
                                          "blend": "additive" (default) | "alpha" (the art's own colours over the
                                          scene, its drawn pixels as alpha: dark art stays dark; ramp and level unused),
+                                         an alpha part with a `ramp` is a level atlas and that ramp, alpha-blended:
+                                         in game the alpha billboard reads one channel of its atlas, so coloured art
+                                         needs the ramp (lane hdfx-followups, Great Hunt's bird),
                                          "lift": world units (default: from the art's box)}]}}}
        "overlays": {"<overlay.txt row>": {"name": "<layer prefix>", "art": "overlays/<Filename>", "mode": "loop"|"once",
                                           "shared": "<why>" (required: every state, skill or monster that shows the
@@ -141,8 +151,8 @@ def problems(spec: dict, excel: Path) -> list[str]:
     for m, how in spec["missiles"].items():
         row = by_name.get(m.lower())
         if row and how.get("art"):
-            cel = (row.get("CelFile") or "").lower()
-            if cel != how["art"].split("/")[-1].lower():
+            cel = (row.get("CelFile") or "").replace("\\", "/").lower()  # art in a folder: expansion\FireSpikeExplode
+            if cel != how["art"].replace("\\", "/").partition("/")[2].lower():
                 bad.append(f"{m}: the row's CelFile is {cel!r}, the spec draws {how['art']!r}")
             if row.get("Trans") != "1" and not how.get("opaque"):
                 bad.append(f"{m}: Trans is {row.get('Trans')!r}; a flipbook is additive (Trans 1) unless the spec says `opaque`")
@@ -190,12 +200,13 @@ def build_missile(out: Path, how: dict, scale: int, method: str, templates: dict
     layers = how.get("parts", [])
     for k, p in enumerate(layers):
         layer = name if len(layers) == 1 else "%s_%s" % (name, p.get("level", str(k)))
-        ramp = GREY if p.get("ramp") == "grey" else p.get("ramp", "own")
-        f = ef.build(out, layer, how["art"], how["mode"], scale, method, size=ef.SIZE_FIT, lift=p.get("lift"),
+        ramp = GREY if p.get("ramp") == "grey" else p.get("ramp", None if p.get("blend") == "alpha" else "own")
+        f = ef.build(out, layer, how["art"], how["mode"], scale, method, size=ef.SIZE_FIT * float(how.get("size", 1.0)),
+                     lift=p.get("lift"), fps=float(how.get("fps", ef.FPS)),
                      template=templates.get("flipbook"), kind="index", ramp=ramp, level=p.get("level", "mean"),
                      tint=tuple(p.get("tint", (1.0, 1.0, 1.0))), write_definition=False,
                      texture_key=how.get("texture") and "%s_%s" % (how["texture"], p.get("level", "mean")),
-                     blend=p.get("blend", "additive"))
+                     blend=p.get("blend", "additive"), direction=how.get("direction", 0))
         parts.append({"particle": f["files"][1], "texture": f["files"][0], "pos": (0.0, f["lift_world"], 0.0),
                       "more_texture": [t for t in f["files"][2:] if t.endswith("_alpha.texture")]})
         files += f["files"]
@@ -236,13 +247,14 @@ def build(spec: dict, out: Path, templates: dict | None = None, excel: Path | No
     mj = out / "hd" / "missiles" / "missiles.json"
     table = fx.load_json(mj)
     facts = {}
+    counted: set = set()                                    # files (atlases) that rows share count once
     for row, how in spec["missiles"].items():
-        facts[row] = build_missile(out, how, spec.get("scale", 2), spec.get("method", "lanczos"), templates)
+        facts[row] = build_missile(out, how, spec.get("scale", 2), spec.get("method", "lanczos"), templates,
+                                   counted=counted)
         facts[row]["was"] = table.get(row.lower())          # what the steps before chose: the row's look with this switched off
         table[fx.norm_key(row)] = how["name"]
         table[row.lower()] = how["name"]
     fx.write_json(mj, table)
-    counted: set = set()
     for row, how in spec.get("overlays", {}).items():
         folder = overlay_folder(excel if excel is not None else out / "global" / "excel", row)
         path = out / "hd" / "overlays" / folder / (fx.norm_key(row) + ".json")

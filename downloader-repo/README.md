@@ -1,6 +1,6 @@
 # D2R-XL 2012 Downloader
 
-`D2R-XL-2012-Downloader.exe` installs, updates, repairs and uninstalls **D2R-XL 2012**, a free fan port of the Diablo II
+`D2R-XL-2012-Launcher.exe` (the D2R-XL 2012 Launcher, formerly the Downloader) installs, updates, repairs and uninstalls **D2R-XL 2012**, a free fan port of the Diablo II
 mod Median XL 2012 to Diablo II: Resurrected, in your own D2R folder (`<D2R>\mods\mxl2012`). It checks every file
 against the release's SHA-256, starts the game through D2RLoader, runs without administrator rights and sends no data
 about you anywhere.

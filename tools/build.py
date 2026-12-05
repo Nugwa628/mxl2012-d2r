@@ -45,6 +45,7 @@ plugin-header data generators (sigma_data.py, items_data.py, ...): Median XL 201
   missile_release.py after skill_looks: rows another missile makes (not the caster) get their model without D2R's glide from the hand
   skill_looks.py     every skill's chain (missiles, overlays, states) walked in HD: overlays with no picture get the closest D2R overlay that draws; report of every skill;
                      --check fails a skill that shows something in legacy and nothing in HD (docs/hd-effects.md section 11)
+  witch_effects.py rows adds private legacy overlay/state copies for the Witch before effects_hd.py.
   effects_classic.py rows (before effects_hd) + build (after missile_release): the skills of data/hd-effects-classic.json
                      drawn in HD by Median's own classic animation as a particle flipbook with the row's light
                      (docs/hd-effects-classic.md); `rows` adds their private copies of shared missiles.txt rows
@@ -93,8 +94,9 @@ plugin-header data generators (sigma_data.py, items_data.py, ...): Median XL 201
                      clearfonts), from the local repack archive (MXL2012_LEGACY_FONT_ARCHIVE, default under
                      <MXL2012_RUNS>/extract-merged; MXL2012_LEGACY_FONTS=0 leaves them out); stock dialogue/chat pairs
                      retained; checks classic line-height divisors (docs/legacy-font-research.md)
-  m3d_ship.py build  the approved 3D monsters (tools/data/m3d_ship.json: the Glowing Fungus) from the art store, with their
+  m3d_ship.py build  the approved 3D monsters and their authored art (tools/data/m3d_ship.json) from the art store, with their
                      monsters.json and model_lod_desc.bin entries (MXL_ART_STORE; MXL2012_M3D=0 leaves them out)
+  witch_effects.py build points the pounce missile row at the authored HD nova from m3d_ship.
   merge_string_overrides.py, strings_check.py   as above, after the writers
   validate.py        D2R schema checks        -> work/mod/validate_report.md
 
@@ -170,10 +172,10 @@ DATA_STEPS = [["mxl2012_prep.py", "--src", str(SRC)],
               ["level_entries.py", "apply", "--mod", str(MOD), "--d2r-lng", str(D2R_EXTRACT / "data" / "local" / "lng")],
               ["shared_icons.py", "tables", "--d2r", str(D2R_EXTRACT)],
               ["objstr.py", "--mod", str(SRC), "--tiles", str(SRC.parent / "tiles")],
-              # D2R's automap.txt plus rows for Median's own wall tiles in every Median map (automap_rows.map_list()); the
+              # The same automap rows in both edition banks, with a shared cel plan for Median's own wall tiles. The
               # plan (cells, rows) is read by automap_art.py below (and by automap_void.py, off since 0.1.29)
               ["automap_rows.py", str(MOD / "data" / "global" / "excel" / "automap.txt"), "--d2r", str(D2R_EXTRACT),
-               "--plan", str(MOD / "automap_plan.json")],
+               "--both-banks", "--plan", str(MOD / "automap_plan.json")],
               ["cube_rules_check.py", "--src", str(SRC)],
               ["strings_check.py", "--excel-dir", str(ROOT / "work" / "mod" / "data" / "global" / "excel"), "--rewritten", "--warn-missing",
                "--d2r-lng", str(D2R_EXTRACT / "data" / "local" / "lng")]]
@@ -191,6 +193,7 @@ FLAT_STEPS = [["maps_flat.py", "--lod-base", str(MOD / "data" / "hd" / "model_lo
 ART_STEPS = [["art_fix.py"], ["own_tokens.py", "tables"], ["gfx_placeholders.py"], ["art_provenance.py"],
              ["hd_monsters.py", "build", "--d2r", str(D2R_EXTRACT), "--out", str(MOD / "data")],
              ["hd_translvl.py", "build", "--d2r", str(D2R_EXTRACT)],
+             ["witch_effects.py", "rows", str(MOD / "data")],  # private classic rows for the Witch's HD flipbooks
              ["effects_classic.py", "rows"],  # before effects_hd: the private rows of data/hd-effects-classic.json exist for every later step
              ["animdata_merge.py"], ["hd_skill_anims.py"], ["missile_hd.py"], ["effects_hd.py"], ["missile_looks.py"], ["skill_looks.py"], ["missile_release.py"],
              ["effects_classic.py", "build"],  # after missile_release: those rows drawn by their classic animation, whatever the steps above chose
@@ -240,7 +243,8 @@ ART_STEPS = [["art_fix.py"], ["own_tokens.py", "tables"], ["gfx_placeholders.py"
              ["legacy_fonts.py", "--mod", str(MOD)],  # the clear set beside the stock names; unsafe dialogue/chat pairs excluded
              # last of the art: the approved 3D monsters (tools/data/m3d_ship.json, files from the art store) with their
              # monsters.json and model_lod_desc.bin entries, after every writer of those two files; MXL2012_M3D=0 leaves them out
-             ["m3d_ship.py", "build", str(MOD / "data")]]
+             ["m3d_ship.py", "build", str(MOD / "data")],
+             ["witch_effects.py", "build", str(MOD / "data")]]  # point the pounce lookup at the shipped nova
 # The steps that depend on the charm inventory (tools/charm_inventory.py). DATA_STEPS / ART_STEPS above are the `charminv` build.
 CHARMINV_STEP = ["charm_inv.py", "apply", "--mod", str(MOD)]
 INVTABS_STEPS = [["invtabs_tables.py", "build", "--out", str(MOD)],  # tabs.txt, types_<tab>.txt from invtabs/invtabs.toml

@@ -1,0 +1,60 @@
+{
+ "about": "4x atlases of the classic-art maps (tools/maps_upscale.py, docs/maps-hd.md 'Classic maps at 4K'); objects in the art store, `maps_upscale.py fetch OUT` puts them back",
+ "origin": {
+  "map": "downtown",
+  "slots": 83,
+  "scale": 4
+ },
+ "files": [
+  {
+   "path": "act1-crypt-basewall-a1-downtown_atlas.png",
+   "sha256": "c2e9e564e9580304c95ae8e3f946461a2039f746ec0471228ba8292a217f7eba",
+   "size": 226651
+  },
+  {
+   "path": "downtown_floor_variants_atlas.png",
+   "sha256": "ffdcdb3dfa5cf85fb918974ada34eee2da95cf3b667e7ab03b083a8549867e59",
+   "size": 5647212
+  },
+  {
+   "path": "expansion-neonmile-buildings-a1-downtown_atlas.png",
+   "sha256": "c05e6e504f61e8a1b2850c4e725167730d5f7ff2acce2c0b46046c311e32d794",
+   "size": 2929262
+  },
+  {
+   "path": "expansion-neonmile-keepwall-a1-downtown_atlas.png",
+   "sha256": "20a94c0e825bf46ee3a6ef699f382381b46254227c274ec4e93a1e6ada54811f",
+   "size": 1963973
+  },
+  {
+   "path": "expansion-neonmile-maingate-a1-downtown_atlas.png",
+   "sha256": "ab86e709a4505b488c1587bf0f695738b48d8dfea20e145c895613dfdfbb8992",
+   "size": 5399205
+  },
+  {
+   "path": "expansion-neonmile-townwalls-a1-downtown_atlas.png",
+   "sha256": "ee20639cf6a0ea708e6c4f91de5014914d11a4031533af933ebfa2968ac8dfed",
+   "size": 10593529
+  },
+  {
+   "path": "expansion-neonmile-trees-a1-downtown_atlas.png",
+   "sha256": "f2fb0a0ed2378ea7748fe68e742283128ddff60114426bb2833a79e00c148a1b",
+   "size": 498257
+  },
+  {
+   "path": "expansion-neonmile-walls2-a1-downtown_atlas.png",
+   "sha256": "1c50621ef775b52a5cb50f14059089f636a61a2b3603a1a4ed2cf8cd9bff6e2d",
+   "size": 2306934
+  },
+  {
+   "path": "expansion-redsquare-inv_wall-a1-downtown_atlas.png",
+   "sha256": "188293e1c8bba28a3b1e772d1abba117aaf88b4980c16f1c18e326691329a85a",
+   "size": 2768351
+  },
+  {
+   "path": "expansion-neonmile-townwalls-a1-downtown-extra_atlas.png",
+   "sha256": "11c4c939c5b2ce1003ee3916d64216253ad1288669b195eff403a442bd1251b9",
+   "size": 941554
+  }
+ ]
+}

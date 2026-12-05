@@ -1,0 +1,20 @@
+{
+ "about": "4x atlases of the classic-art maps (tools/maps_upscale.py, docs/maps-hd.md 'Classic maps at 4K'); objects in the art store, `maps_upscale.py fetch OUT` puts them back",
+ "origin": {
+  "map": "caveroom4",
+  "slots": 53,
+  "scale": 4
+ },
+ "files": [
+  {
+   "path": "act1-caves-cave-a1-caveroom4_atlas.png",
+   "sha256": "075c161caff1b0235468bf66b6b39b5d0f8d8afdd28a0578124bbace4628e06f",
+   "size": 314214
+  },
+  {
+   "path": "caveroom4_floor_variants_atlas.png",
+   "sha256": "f71121f1e24871326bff2369cedec308b96387f0ae29fac9924a5a33f1bf31b1",
+   "size": 8786584
+  }
+ ]
+}

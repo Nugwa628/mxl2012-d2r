@@ -575,3 +575,125 @@ missile columns, a monster's `MissA1`..`MissSQ` or an item's `missiletype`) and 
 too). `scaled_base()` and `build_effects.py` read `<model>_free` as its model, so the look checks and the picks see through it.
 `missile_release.py --check` and `tools/tests/test_missile_release.py` fail when such a row still tracks.
 In the build of 2026-11-13 the step moved 133 rows to 23 `_free` models.
+
+## 14. Classic animations and D2R's own art for three more skills, and the lightning colours (lane hdfx-easy, 2026-12-01)
+
+Full list of the player class skills whose missile or overlay art has a non-exact HD effect (258 nodes, 139 arts, 130
+skills), with a suggested method per art: `mxl2012-runs/hdfx-easy/LIST.md`.
+
+| Skill | Row (art) | Main | Now | In game (slot 6/7, visual profile, 1600 x 900) |
+|-|-|-|-|-|
+| Bend the Shadows | overlay `floatingskull` (`baaldeathhead01`) | `monster/willowispdeath`, pale wisps | authored overlay `mxl_bendshadows_skull` (data/hd-effects-authored.json): D2R's own HD version of the same art, Baal's spirit head (`expansion_baaldeathhead_01`: a mesh with its animation and fresnel glow) | the head floats where classic's skull does; it fades in white and stays about 1 s longer than classic's |
+| Miasma | missile `newhexgraphical` (`gore20`) | `sand_maggot_dirt_pile`, nothing seen | classic flipbook `mxl_fx_gore20` (data/hd-effects-classic.json), part tint 1.9/1.55/0.7 | a golden patch under the target as in classic; untinted it was pale beige |
+| Great Hunt | missile `newgreathuntcougar` (`VultureBolt`) | Fire Bolt (missile_looks) | classic flipbook `mxl_fx_vulturebolt`: the brown bird in its front view (`direction` 4), alpha-blended at 0.45 as the stance feathers | not seen: the server made no `newgreathuntcougar` in either mode (spear, raised attack rating, kills, harness `cast`) |
+
+For Bend the Shadows, D2R's own Baal head was chosen over a flipbook: the art is a byte copy of vanilla's, and D2R draws
+that art in HD, so a flipbook could only be worse.
+
+**Lightning colours stay as on main.** `somebluething` (Lightning Strike's frames in a deeper blue: Forked Lightning,
+Tempest, Psionic, Stormblast, Stormfront, the totems) and `violetlightning` (in salmon over violet: Mind Flay) were
+tried as hand picks of Lightning Strike's bolt with a gradient tint (`hd_recolour`), in five game runs: halo ramp only,
+halo and core ramps, core ramps at the effect's own brightness, per row on main's models. None changed the colour on
+screen, and Lightning Strike's bolt on Mind Flay's many client pieces blew the cast out white. D2R's lightning ribbons
+draw `White.texture` and take their colour from constants in their scripts (`hd_cbvm.colour_streams` finds no grey
+stream to `tint`), so blue or red-violet lightning needs a script-constant colour edit, a new tool. Runs and pictures:
+`mxl2012-runs/hdfx-easy/REPORT.md`.
+
+**Lightning colours, done (lane hd-lightning, 2026-12-01).** `tools/hd_colour.py` shifts the colour constants the
+scripts compute a renderer's colour from (docs/hd-effects-authoring.md section 11). Every row that draws Median's blue
+(`somebluething`, and the 11 art-less carriers of Forked Lightning, Tempest ...) or violet (`violetlightning`: Mind
+Flay) lightning keeps the D2R effect main gave it, recoloured: authored `mxl_lightning_strike_blue`, `mxl_lightning_blue`,
+`mxl_chainlightning_blue`, `mxl_chainlightning_blue_carrier`, `mxl_mindflay_violet`, `mxl_lightning_violet`,
+`mxl_lightning_strike_violet`. Runs and pictures: `mxl2012-runs/hd-lightning/REPORT.md`.
+
+## 15. D2R's own HD art for six more skills, and Great Hunt's trigger (lane hdfx-easy2, 2026-12-01)
+
+The six candidates of section 14's list (`mxl2012-runs/hdfx-easy/LIST.md`) draw art that is a byte copy (same size and
+sha1) of vanilla art. Each was checked, and the HD effect is D2R's own version of that art where D2R has one (authored
+effects, docs/hd-effects-authoring.md section 12), else a classic flipbook (docs/hd-effects-classic.md section 10):
+
+| Skill | Row (art) | Main | Now | In game (slot 6/7, visual profile, 1600 x 900) |
+|-|-|-|-|-|
+| Nova Charge | overlay `superlightning` (`expansion\BaalTeleport` = missile art of `baalclonedeath`) | `sorceress/light_cast_2`, lightning cracks | `mxl_novacharge_baalteleport`: D2R's Baal clone death (blue burst, lightning column) | the column and burst on the caster for about 0.4 s; classic shows a blue flash, then the nova rings |
+| Beacon | missiles `beacongammacenter` (`RadField` = Venom overlay), `beacongammaaura` (`RadFieldAura` = Rabies overlay) | `slug_missile_explode`, `grim_ward_large_stop` (prior) | `mxl_beacon_venomclaws`, `mxl_beacon_rabies` | no visible change: classic's gold ring at the strike (about 22 s after the cast) shows in neither old nor new HD; D2R's versions are too faint on the ground |
+| Mythal | missile `mythalsparkles` (`Sparklez1` = Tiger Strike charge 1) | `explosion_spark_small` | `mxl_mythal_tigerstrike`: Tiger Strike's red sparkles | red sparkle field, as classic |
+| Rathmas Chosen | overlay `darkwytch` (`nehlithakglow`, D2R stub is empty) | Holy Freeze ring | classic flipbook `mxl_fx_darkwytch`, additive, blue light | blue-white pulsing ring, as classic |
+| Abyss | missile `infernalboltvisual` (`ColdFuse` = Death Sentry overlay, D2R stub is empty) | ice glint | classic flipbook `mxl_fx_coldfuse` | the closing speck cloud, as classic |
+| Merkabah | overlay `redring` (`RedRing` = unused vanilla `progressive red 3`) | `common/curseweaken`, not seen | `common/progressive_fire_3` at 1.3 | three fireballs circling at classic's size; red where classic is orange-gold (the colour is a script constant, a ramp tint changed nothing) |
+
+**Great Hunt** spawns its bird through Charged Strike's server function (srvdofunc 11, 0x5db850 in 1.14d): on the attack
+frame, with a target and a spear in hand, it makes 3 (10 under `amazonfury`) `newgreathuntcougar` at the target. Lane
+hdfx-easy's check asked for item code `spr`, which Median lacks, so the Amazon fought bare-handed. With Median's Spear
+(code 137) every click made 3 birds in both modes. They read pale grey in HD where classic's are brown; a darker tint
+changed nothing (open, docs/hd-effects-classic.md section 10).
+
+**Blast Wave** (Diablo's Other Blast Wave, Mini Blast Wave, Mon Longer BW, Death Speech 3 Skill; owner: "way too
+bright"): the ring piece `blastwavemissile` flew D2R's Baal tadpole since section 10, hundreds of them a cast. It is now
+the classic flipbook `mxl_fx_soulforgenova` (no D2R version of the art exists): classic's concentric orange rings without
+the glow floor and streaks; a tadpole with its light off was as bright (docs/hd-effects-classic.md section 10). Runs and
+pictures: `mxl2012-runs/hdfx-easy2/REPORT.md`.
+
+## 16. Follow-ups: Blast Wave's size, Dirge Wave, Soulshatter, Merkabah's colour, Great Hunt (lane hdfx-followups, 2026-12-02)
+
+| Skill | Change | In game (slots 6/7, visual profile, 1600 x 900) |
+|-|-|-|
+| Other / Mini Blast Wave, Mon Longer BW | flipbook `size` 2.0 (docs/hd-effects-classic.md section 11) | inner ring continuous and as bright as classic; outer rings bars with gaps, upright where classic's dashes run along the ring |
+| Dirge Wave | Blast Wave's flipbook on `dirgewavemissile` (was the Baal tadpole) | classic's rings, 1007 pieces, no glow floor or streaks |
+| Soulshatter | the same flipbook at 50 fps on `coupdegracetile` | not seen: the skill made no missiles by a click (barbarian with a scythe, necromancer with a knife), and harness-fired missiles do not draw on the client (section 17: it needs its own pet; seen) |
+| Merkabah | gold gradients + `hd_colour` (docs/hd-effects-authoring.md section 13) | orange-gold fireballs (main: red) |
+| Beacon | none kept (a classic ring flipbook drew nothing) | HD does not draw `beacongammaaura` at all; open (section 17: the ring is `beaconidolnovacenter`; fixed) |
+| Great Hunt | bird: level atlas + own ramp, alpha-blended; trail `newgreathunttrail`: classic flipbook | tan-brown birds (main: grey-white); big yellow bursts as classic (main: small glows) |
+
+## 17. Beacon's ring and Soulshatter (lane hdfx-beacon-soul, 2026-12-02)
+
+**Beacon: the ring was another row.** Classic's gold ring of sparks under the strike is `beaconidolnovacenter` (art
+`expansion\FireSpikeExplode`, vanilla's catapult spike explosion, LoopAnim 1, AnimSpeed 32, Range 85: the 14-frame ring
+looped about every 7 game frames for 3.4 s), not `beacongammaaura`. In legacy the ring shows at the strike and the gamma
+chain (`beacongammacenter` -> `beacongammadelay` -> 64 `beacongammanova` through client hit 30, Frozen Orb's spread ->
+`beacongammaaura` as their `ExplosionMissile`) comes about 4.6 s later, with the nuke. Earlier lanes recorded 26 s after
+the cast; the strike lands at about 21.8 s, so the gamma chain started at the very end of those recordings or after
+them. Given a fireball model, the 64 gamma pieces did draw in HD at 26.2 s (`mxl2012-runs/hdfx-beacon-soul`, run d1),
+so the HD client does draw that chain; it was never the ring.
+
+`beaconidolnovacenter` maps to D2R's own `expansion_fire_spike_explode` by its art (exact), but that model plays once,
+so `tools/missile_looks.py` (bug #562) gave the row, which stays 85 frames, a looping campfire (`ground_fire_small`):
+the "strike's flame" HD showed instead of the ring. Now the row is a classic flipbook (docs/hd-effects-classic.md
+section 12): the looped ring in classic's gold-orange, with the row's red light.
+
+**Soulshatter in game.** Its skill row has `TargetPet` (and srvstfunc 3, Unsummon's start): it only starts on the
+caster's own pet, so the clicks on a zombie of lane hdfx-followups made nothing. A necromancer with Median's Blade (145,
+`itypea2 knif`) casting it on a Death's Fury totem (on a zombie corpse, as Rathmas Chosen's check) makes 1
+`coupdegracebomb`, 3 `coupdegracemini` and 192 `coupdegracetile` in both modes. The flipbook of section 16 draws
+classic's three expanding orange rings at the right time; at Blast Wave's size 2.0 its pieces were chunky blocks, so
+the row is now size 1.5.
+
+| Skill | Main | Now | In game (slot 6, visual profile, 1600 x 900) |
+|-|-|-|-|
+| Beacon | `beaconidolnovacenter`: `ground_fire_small`, a campfire | looped classic flipbook `mxl_fx_firespikeexplode_loop` | the gold ring pulsing under the strike for 3.4 s, as classic |
+| Soulshatter | Baal tadpole (before lane hdfx-followups: a bright floor of rings and streaks) | Blast Wave's atlas at 50 fps, size 1.5 | classic's three rings; pieces upright where classic's dashes run along the ring |
+
+Still open: Beacon's cast flash `beaconidolcast` (classic: a red `FowCenter` flash) draws a fire-wall flame in HD
+(`mxl_diabwall_s120`), and `beacongammaaura`'s HD pick (`mxl_beacon_rabies`) is hidden under the nuke's white-out in
+both modes, so it was not judged. `missile_looks.py` gave 18 other rows that stay on a play-once model a looping ground
+effect the same way (`work/mod/missile_looks.md`, "row that stays on a model made to play once"); each may hide a
+classic picture like Beacon's. Three of them are Beacon's ring exactly (same art, LoopAnim, AnimSpeed and light, Range
+170): `baalbaconidolnovacenter`, `mirv center` and `mirvidolnovacenter`, all on `ground_fire_small`. The same spec entry
+for each (the `texture` key shares the atlas: no new bytes, about 8 lines each) would give them the ring; not done here
+because their skills were not cast in game.
+
+## 18. The other campfire-style stand-ins (lane hdfx-campfire, 2026-12-02)
+
+Section 17's open list is done. The 18 other rows `missile_looks.py` gave a looping ground effect because their D2R
+model plays once were checked against their classic art (docs/hd-effects-classic.md section 13). Most are Median
+"control" rows (client do 19) that draw a figure or an object while they emit their pieces: a winged angel (Other Avatar,
+Shadow Avatar, Plague Avatar), a turret (the sentinels, Fireball Sentry, Typhoon Sentry), a cow, a snake, a summoner, a
+standing stone, a disco ball, bone chips, a lightning bolt. They are now looped classic flipbooks, which last as long as the
+row, so bug #562's reason for the swap still holds. Beacon's three twin rows draw Beacon's ring with the same files.
+Beacon's strike flash `beaconidolcast` (and Mon Beacon's) is now classic's `FowCenter` flash instead of a fire-wall flame.
+`mon super dc control` plays vanilla's Redemption ghost once (Range 32 at AnimSpeed 8), so it is not a row that stays: it
+gets D2R's own `redemption_ghost` by a row pick. HD draws no picture for that row at all (open). In game: docs/testing.md,
+lane hdfx-campfire.
+
+`missile_looks.py`'s `stays()` counts the art's frames but not `AnimSpeed`; that is how the Super DC row (16 frames at
+half speed over 32 frames: one pass) was taken for a row that stays. Not changed here: it would move other rows' decisions.
+

@@ -1,0 +1,65 @@
+{
+ "about": "4x atlases of the classic-art maps (tools/maps_upscale.py, docs/maps-hd.md 'Classic maps at 4K'); objects in the art store, `maps_upscale.py fetch OUT` puts them back",
+ "origin": {
+  "map": "cypherpunk",
+  "slots": 178,
+  "scale": 4
+ },
+ "files": [
+  {
+   "path": "act2-arcane-sanctuary-a2-cypherpunk_atlas.png",
+   "sha256": "af5a79027b9a6e44761d21136210bbc4afbdec1a1c40efc7fab951b465379fd2",
+   "size": 1727075
+  },
+  {
+   "path": "act2-tomb-talrasha-a2-cypherpunk_atlas.png",
+   "sha256": "c78a107f5fe857221f4345c437d5e1d4817ef849a77414387e7df3462a8fd8ce",
+   "size": 174594
+  },
+  {
+   "path": "act2-tomb-tomb-a2-cypherpunk_atlas.png",
+   "sha256": "f35ab54aa8fe8150acb0226fffa4843dfc2c369a8375dfb659bb5d6e59f0b42e",
+   "size": 2104438
+  },
+  {
+   "path": "cypherpunk_floor_variants_atlas.png",
+   "sha256": "2b525270188e2640289eb784bd2f349aa1b3e453ea910576fdc80db2523e57ad",
+   "size": 12751728
+  },
+  {
+   "path": "expansion-dystopic-interior-a2-cypherpunk_atlas.png",
+   "sha256": "b2fbc80f8f07062a8f92aa89e848c6d34a7a1b4566f72e24aee928f388a48211",
+   "size": 22881323
+  },
+  {
+   "path": "expansion-dystopic-terraces-a2-cypherpunk_atlas.png",
+   "sha256": "246c1075e0e176e857c3b46a4aca6edf32f3ae6e8a3f51dc0674da9671893622",
+   "size": 874811
+  },
+  {
+   "path": "expansion-dystopic-treegrp-a2-cypherpunk_atlas.png",
+   "sha256": "3d1c1bc4a7a1cf5234f4d5297ceca31f750e0aa7e8f11b37ab9137b2b9c6813b",
+   "size": 3481936
+  },
+  {
+   "path": "expansion-dystopic-trees-a2-cypherpunk_atlas.png",
+   "sha256": "640d61f473341e62b37133cb1ec3d5d56d7e6d63c672e25908c7c37a05bb94ff",
+   "size": 2892721
+  },
+  {
+   "path": "expansion-zakarum-exterior-a2-cypherpunk_atlas.png",
+   "sha256": "57779ee699f199eece06eecfd7cef7d550e5d5a77c344fed45a11b831a1f4d48",
+   "size": 3623723
+  },
+  {
+   "path": "expansion-zakarum-interior-a2-cypherpunk_atlas.png",
+   "sha256": "81b5fe24de2686b182ade5d4bc4682d5437d0e0a42427eda9f88bba8295f25c0",
+   "size": 1006105
+  },
+  {
+   "path": "expansion-dystopic-interior-a2-cypherpunk-extra_atlas.png",
+   "sha256": "756eaa0de09ac8ec0315a9442b0b2f78020eb88952a20a086bf8e0252e9685b9",
+   "size": 479157
+  }
+ ]
+}

@@ -1,0 +1,25 @@
+{
+ "about": "4x atlases of the classic-art maps (tools/maps_upscale.py, docs/maps-hd.md 'Classic maps at 4K'); objects in the art store, `maps_upscale.py fetch OUT` puts them back",
+ "origin": {
+  "map": "dungrm6a",
+  "slots": 137,
+  "scale": 4
+ },
+ "files": [
+  {
+   "path": "act3-jungle-dungeon-a3-dungrm6a_atlas.png",
+   "sha256": "78870c30310dc1a1410e2f8d6bef06411b34e18dcd25fd3a11743bade1fbc090",
+   "size": 16463662
+  },
+  {
+   "path": "dungrm6a_floor_variants_atlas.png",
+   "sha256": "b83bf0ce08538417a95684a7635575ce4fc2f22a45e31db9105c004dad86a90a",
+   "size": 10416427
+  },
+  {
+   "path": "act3-jungle-dungeon-a3-dungrm6a-extra_atlas.png",
+   "sha256": "439438fb5fc204db99fca35dbbc0c9fa7863ed7c19dc57943ef07a94a9e9dd80",
+   "size": 1456363
+  }
+ ]
+}

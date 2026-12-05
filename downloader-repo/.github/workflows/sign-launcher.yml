@@ -18,7 +18,7 @@
 # The SignPath project's default artifact configuration is launcher/signpath-artifact-configuration.xml.
 #
 # The signed exe goes through tools/sign_launcher.py --signed (same program as the unsigned build, valid timestamped
-# signature, product name and version) and is kept as the artifact D2R-XL-2012-Downloader-signed, with its .sha256 and
+# signature, product name and version) and is kept as the artifact D2R-XL-2012-Launcher-signed, with its .sha256 and
 # signing.json, for the D2R-XL 2012 repository's tools/publish_release.py --launcher (docs/launcher.md "Release and
 # signing").
 name: Downloader (build and sign)
@@ -47,7 +47,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 350  # GitHub-hosted jobs end at 6 h; signing waits for an approval
     env:
-      EXE: build/launcher/Release/D2R-XL-2012-Downloader.exe
+      EXE: build/launcher/Release/D2R-XL-2012-Launcher.exe
     steps:
       - uses: actions/checkout@v4
         with:
@@ -84,7 +84,7 @@ jobs:
         id: upload-unsigned
         uses: actions/upload-artifact@v4
         with:
-          name: D2R-XL-2012-Downloader-unsigned
+          name: D2R-XL-2012-Launcher-unsigned
           path: ${{ env.EXE }}
           if-no-files-found: error
 
@@ -107,8 +107,8 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.sign
         shell: pwsh
         run: |
-          $signed = Get-ChildItem signed -Recurse -Filter D2R-XL-2012-Downloader.exe | Select-Object -First 1
-          if (-not $signed) { throw "SignPath returned no D2R-XL-2012-Downloader.exe" }
+          $signed = Get-ChildItem signed -Recurse -Filter D2R-XL-2012-Launcher.exe | Select-Object -First 1
+          if (-not $signed) { throw "SignPath returned no D2R-XL-2012-Launcher.exe" }
           python tools/sign_launcher.py --exe $env:EXE --signed $signed.FullName --out dist-launcher
           # the unsigned build beside it, so the release PC can repeat the check (docs/launcher.md "Release and signing")
           New-Item -ItemType Directory -Force dist-launcher/unsigned | Out-Null
@@ -118,6 +118,6 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.sign
         uses: actions/upload-artifact@v4
         with:
-          name: D2R-XL-2012-Downloader-signed
+          name: D2R-XL-2012-Launcher-signed
           path: dist-launcher/
           if-no-files-found: error

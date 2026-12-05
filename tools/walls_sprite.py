@@ -35,6 +35,7 @@ PX_PER_UNIT = 8.0          # classic pixels per world unit along a cell edge, in
 PX_PER_HEIGHT = 9.24       # classic pixels per world unit of height: 160 px = 14.14 units across, D2R's camera shows height at 0.816
 WALL_Y = 80                # a wall tile's y = 0 lies this far above the diamond frame's y = 0
 ORIENTATIONS = set(range(1, 10)) | {12, 14}   # walls, corners, ends, wall decor, tree tiles (10, 11: specials, 13: shadows)
+NC_RIGHT, NC_LEFT = 3, 4   # a north corner's right part and the left part the game draws with it (map_placements)
 LAYER_GAP = 0.03           # world units between the wall layers of a cell, against z-fighting
 DONOR = "data/hd/env/model/global/prop/objects/wood/wood_burning06.model"   # one mesh, one AlphaThresholdMaterial
 LODS = 5
@@ -299,23 +300,26 @@ def map_tiles(inp, entry):
 
 
 def map_placements(ds, tiles: dict) -> list:
-    """[(x, y, layer, key)] of every wall layer tile the prototype draws, in layer order."""
+    """[(x, y, layer, key)] of every wall layer tile the prototype draws, in layer order. As the game (sprite_scene.MapHandle.walls):
+    a north corner (3) also draws its left part (4), which the .ds1 never stores; a hidden cell (prop1 byte 0, bit 31) nothing."""
     import ds1_remap
     out = []
     for n, (lay, ori) in enumerate(ds.wall_layers()):
         for i, (c, o) in enumerate(zip(lay, ori)):
             o &= 0xFF
-            if c == 0 or o not in ORIENTATIONS:
+            if c == 0 or o not in ORIENTATIONS or (c & 0xFF) == 0 or (c >> 31) & 1:
                 continue
             s, q = ds1_remap.cell_key(c)
-            if (o, s, q) in tiles:
-                out.append((i % ds.width, i // ds.width, n, (o, s, q)))
+            for oo in (o, NC_LEFT) if o == NC_RIGHT else (o,):
+                if (oo, s, q) in tiles:
+                    out.append((i % ds.width, i // ds.width, n, (oo, s, q)))
     return out
 
 
-def entity(model: str, x: int, y: int, n: int, serial: int, shadow: int = 0) -> dict:
-    """A cell's wall piece; wall layer n sits LAYER_GAP nearer the camera per layer (the camera looks along (1, 1, 1))."""
-    name = "mxs_%d_%d_%d" % (x, y, n)
+def entity(model: str, x: int, y: int, n: int, serial: int, shadow: int = 0, left: bool = False) -> dict:
+    """A cell's wall piece; wall layer n sits LAYER_GAP nearer the camera per layer (the camera looks along (1, 1, 1)). left:
+    a corner's left part, named mxs_x_y_<n + 4> next to its right part's mxs_x_y_<n> (a wall layer is 0-3)."""
+    name = "mxs_%d_%d_%d" % (x, y, n + 4 * left)
     gap = n * LAYER_GAP
     return {"type": "Entity", "name": name, "id": 0x6E780000 + serial, "components": [
         {"type": "TransformDefinitionComponent", "name": name + "_t", "position": {"x": x * TILE + gap, "y": gap, "z": y * TILE + gap},
@@ -403,7 +407,7 @@ def build(map_name: str, out: Path, scale=2, method="lanczos", normals="sprite",
             dest.with_name(dest.stem + "_lod%d.model" % n).write_bytes(data)
         lod.append((path, DONOR, (tuple(lo), tuple(hi))))
         models[k] = path
-    ents = [entity(models[k], x, y, n, i, shadow) for i, (x, y, n, k) in enumerate(placements)]
+    ents = [entity(models[k], x, y, n, i, shadow, k[0] == NC_LEFT) for i, (x, y, n, k) in enumerate(placements)]
     biome = entry["biome"]
     if base:
         biome = Path(json.loads(Path(base).read_text(encoding="utf-8"))["biomeFilename"]).stem
@@ -436,7 +440,7 @@ SET_SCALE = 1
 SET_MIPS = 5
 FLAT_SIZE = 64
 ID_BASE = 0x6E780000       # entity ids: above walls_hd's per-cell range (0x6D780000 + 0x80000)
-FLOOR_ID_BASE = 0x6E7C0000  # floor sprites (STEP_TILES): above the wall sprites' range (4 per cell, a 96 x 96 map: 0x9000)
+FLOOR_ID_BASE = 0x6E7C0000  # floor sprites (STEP_TILES): above the wall sprites' range (8 per wall cell, 32,768 cells)
 STEP_MODEL = "data/hd/env/model/mxl/wallsprite/%s/step_%d_%d_%d.model"   # 'step' in the file name: walls_hd.tier 3, kept first
 FLOOR_LIFT = 0.04          # world units a floor sprite floats over the HD floor, against z-fighting
 
@@ -617,9 +621,12 @@ class MapSprites:
                    ARCH_TILES.get(entry["map"], ()))
 
     def entities(self, xy, serial: int, only=None) -> list:
-        """The cell's sprite entities (only: the (o, s, q) keys to draw, default all of the cell's wall layers)."""
-        layers = [(n, k) for n, k in self.by_cell.get(xy, ()) if only is None or k in only]
-        return [entity(model_path(self.stem, k), xy[0], xy[1], n, serial * 4 + i) for i, (n, k) in enumerate(layers)]
+        """The cell's sprite entities (only: the (o, s, q) keys to draw, default all of the cell's wall layers; a corner's
+        left part goes with its right part). At most 8 per cell: 4 wall layers, each with a left part."""
+        layers = [(n, k) for n, k in self.by_cell.get(xy, ())
+                  if only is None or k in only or k[0] == NC_LEFT and (NC_RIGHT,) + k[1:] in only]
+        return [entity(model_path(self.stem, k), xy[0], xy[1], n, serial * 8 + i, left=k[0] == NC_LEFT)
+                for i, (n, k) in enumerate(layers)]
 
     def box(self, key):
         """((x0, y0, z0), (x1, y1, z1)) of a key's model, in the cell's frame."""

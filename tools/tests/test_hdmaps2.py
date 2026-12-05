@@ -1,5 +1,6 @@
 """Lane hdmaps2: the map viewer's ground, lights and materials, the atlas upscaler's floor lattice, the parity audit's
 measures. Synthetic data only, no game files, no GPU."""
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -156,7 +157,11 @@ class MemWatch(unittest.TestCase):
         grow = [sys.executable, "-c", "import time\na = []\nfor i in range(60):\n    a.append(bytearray(20 << 20))\n"
                                       "    time.sleep(0.05)\n"]
         self.assertEqual(memwatch.run(grow, 200 << 20, 0.1, log=lambda s: None), 137)
-        self.assertEqual(memwatch.run([sys.executable, "-c", "pass"], 200 << 20, 0.1, log=lambda s: None), 0)
+        # Keep the monitor for the small command independent of the GPU suite's test process.
+        result = subprocess.run([sys.executable, memwatch.__file__, "--gb", "0.2", "--every", "0.1",
+                                 "--", sys.executable, "-I", "-S", "-c", "pass"],
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 class Audit(unittest.TestCase):

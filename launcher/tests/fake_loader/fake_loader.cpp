@@ -1,5 +1,5 @@
-// A stand-in for D2RLoader.exe in the downloader's Play tests (tools/launcher_play_stress.py, bug #539): FileVersion
-// 1.3.1-beta like D2RLoader, so the downloader's loader check passes in a fake D2R folder. It appends its command line to
+// A stand-in for D2RLoader.exe in the launcher's Play tests (tools/launcher_play_stress.py, bug #539): FileVersion
+// 1.3.1-beta like D2RLoader, so the launcher's loader check passes in a fake D2R folder. It appends its command line to
 // fake-loader.log next to it, then runs for the seconds in fake-loader.txt (default 8), so Play sees a game that starts,
 // runs and ends. It never starts anything.
 #include <windows.h>
