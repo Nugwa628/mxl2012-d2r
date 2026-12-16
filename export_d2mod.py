@@ -69,12 +69,12 @@ def resolve_source(arg):
     p = root.resolve()
     if p.name == "data" and p.is_dir():
         return p
-    if (p / "data").is_dir():
-        return (p / "data").resolve()
     for cand in SOURCE_CANDIDATES:
         c = p / cand
         if c.name == "data" and (c / "global" / "excel").is_dir():
             return c.resolve()
+    if (p / "data").is_dir():
+        return (p / "data").resolve()
     raise ExportError(f"--source {p} is not a data/ tree and contains no built data/ child")
 
 
