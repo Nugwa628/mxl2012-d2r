@@ -64,17 +64,30 @@ def normalize_virtual_path(rel: str) -> str:
     return "".join(c.lower() if c.isascii() else c for c in rel)
 
 
+def _check_no_symlink_steps(base: Path, rel: str):
+    cur = base
+    for part in Path(rel).parts:
+        cur = cur / part
+        if cur.is_symlink():
+            raise ExportError(f"source path component must not be a symlink: {cur}")
+
+
 def resolve_source(arg):
     root = Path(arg) if arg else DEFAULT_SOURCE
     if root is None:
         raise ExportError("pass --source <path> (or set D2MOD_SOURCE) pointing to the built data/ tree or its parent")
+    if root.is_symlink():
+        raise ExportError(f"source root must not be a symlink: {root}")
     p = root.resolve()
     if p.name == "data" and p.is_dir():
         return p
     for cand in SOURCE_CANDIDATES:
+        _check_no_symlink_steps(p, cand)
         c = p / cand
         if c.name == "data" and (c / "global" / "excel").is_dir():
             return c.resolve()
+    if (p / "data").is_symlink():
+        raise ExportError(f"discovered data/ directory must not be a symlink: {p / 'data'}")
     if (p / "data").is_dir():
         return (p / "data").resolve()
     raise ExportError(f"--source {p} is not a data/ tree and contains no built data/ child")

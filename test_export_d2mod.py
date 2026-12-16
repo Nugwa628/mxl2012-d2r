@@ -229,6 +229,20 @@ class VerifyTests(ExportBase):
         errors, _ = ex.verify(self.out)
         self.assertTrue(any("must not be a symlink" in e for e in errors), errors)
 
+    def test_resolve_source_rejects_symlink_root_and_discovered_data(self):
+        link_root = self.tmp / "src_link"
+        os.symlink(self.src, link_root)
+        with self.assertRaises(ex.ExportError):
+            ex.resolve_source(str(link_root))
+        code, _, err = self.run_main("--source", str(link_root), "--out", str(self.out))
+        self.assertEqual(code, 2)
+        self.assertIn("symlink", err)
+        parent = self.tmp / "parent_with_link"
+        parent.mkdir()
+        os.symlink(self.src, parent / "data")
+        with self.assertRaises(ex.ExportError):
+            ex.resolve_source(str(parent))
+
 
 if __name__ == "__main__":
     unittest.main()
