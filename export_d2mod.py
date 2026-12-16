@@ -11,7 +11,9 @@ DEFAULT_SOURCE = Path(os.environ.get("D2MOD_SOURCE", "")) if os.environ.get("D2M
 DEFAULT_OUT = Path(os.environ.get("D2MOD_OUT", "/d2work/cache/d2r-rust/mods/median-xl-2012"))
 SOURCE_CANDIDATES = ("work/mod/data", "work/mod", "build/data", "dist/data")
 
+OWNERSHIP_HEADER = "# generated-by: export_d2mod.py\n"
 MOD_TOML = (
+    OWNERSHIP_HEADER +
     'id = "median-xl-2012"\n'
     'name = "Median XL 2012"\n'
     'version = "0.1.0"\n'
@@ -79,36 +81,59 @@ def resolve_source(arg):
 
 
 def iter_files(root: Path):
-    """Yield (relative posix path, absolute Path) for regular files in sorted order, no junk."""
-    for dirpath, dirnames, filenames in os.walk(root):
+    """Yield (relative posix path, absolute Path) for regular files in sorted order, no junk or escaping symlinks."""
+    real_root = root.resolve()
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         dirnames.sort()
+        for name in list(dirnames):
+            ab = Path(dirpath) / name
+            if ab.is_symlink():
+                raise ExportError(f"unsupported symlink in source tree: {ab.relative_to(root).as_posix()}")
         for name in sorted(filenames):
             if is_junk(name):
                 continue
             ab = Path(dirpath) / name
+            if ab.is_symlink():
+                real = Path(os.path.realpath(ab))
+                if real != real_root and real_root not in real.parents:
+                    raise ExportError(f"source symlink escapes source root: {ab.relative_to(root).as_posix()} -> {real}")
+                raise ExportError(f"unsupported symlink in source tree: {ab.relative_to(root).as_posix()}")
             yield ab.relative_to(root).as_posix(), ab
 
 
 def place(src: Path, dst: Path, mode: str) -> str:
     """Copy or hardlink src to dst, returning the mode actually used (hardlink falls back to copy)."""
-    real = Path(os.path.realpath(src))
     if mode == "hardlink":
         try:
-            os.link(real, dst)
+            os.link(src, dst)
             return "hardlink"
         except OSError:
             pass
-    shutil.copyfile(real, dst)
-    shutil.copystat(real, dst)
+    shutil.copyfile(src, dst)
+    shutil.copystat(src, dst)
     return "copy"
 
 
+def _is_exporter_owned(out: Path) -> bool:
+    marker = out / MARKER
+    if not marker.is_file() or marker.is_symlink():
+        return False
+    try:
+        return marker.read_text(encoding="utf-8").startswith(OWNERSHIP_HEADER)
+    except OSError:
+        return False
+
+
 def export(source: Path, out: Path, mode: str) -> dict:
+    if source.is_symlink():
+        raise ExportError(f"source root must not be a symlink: {source}")
     source, out = source.resolve(), out.resolve()
     if out == source or source in out.parents or out in source.parents:
         raise ExportError("--out and --source must not contain each other")
-    if out.exists() and not ((out / MARKER).is_file() or not any(out.iterdir())):
-        raise ExportError(f"refusing to replace {out}: not an empty dir or a previous export (no {MARKER})")
+    if out.exists() and not (_is_exporter_owned(out) or (out.is_dir() and not any(out.iterdir()))):
+        raise ExportError(
+            f"refusing to replace {out}: not an empty dir or an export_d2mod.py-owned package"
+        )
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.parent / f".{out.name}.tmp-{os.getpid()}"
     old = out.parent / f".{out.name}.old-{os.getpid()}"
@@ -129,9 +154,17 @@ def export(source: Path, out: Path, mode: str) -> dict:
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)
         raise
-    if out.exists():
-        out.rename(old)
-    tmp.rename(out)
+    moved_old = False
+    try:
+        if out.exists():
+            out.rename(old)
+            moved_old = True
+        tmp.rename(out)
+    except BaseException:
+        if moved_old and old.exists() and not out.exists():
+            old.rename(out)
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
     if old.exists():
         shutil.rmtree(old)
     return used
@@ -178,6 +211,8 @@ def verify(out: Path):
     if stray:
         errors.append(f"unexpected entries beside {MARKER} and data/: {stray}")
     root = out / "data"
+    if root.is_symlink():
+        return errors + [f"data/ overlay root must not be a symlink: {root} -> {os.path.realpath(root)}"], counts
     if not root.is_dir():
         return errors + ["data/ directory missing"], counts
     seen = {}

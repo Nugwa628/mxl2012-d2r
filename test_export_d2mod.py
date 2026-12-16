@@ -203,6 +203,32 @@ class VerifyTests(ExportBase):
         self.assertEqual(code, 1)
         self.assertIn("verify FAILED", err)
 
+    def test_refuses_unrelated_mod_toml_without_ownership_header(self):
+        self.out.mkdir(parents=True)
+        (self.out / "mod.toml").write_text('id = "handcrafted"\nname = "Other"\n')
+        (self.out / "keep.txt").write_text("precious")
+        with self.assertRaises(ex.ExportError):
+            ex.export(self.src, self.out, "copy")
+        self.assertEqual((self.out / "keep.txt").read_text(), "precious")
+
+    def test_source_symlink_rejected_before_copy(self):
+        outside = self.tmp / "secret.txt"
+        outside.write_text("outside")
+        os.symlink(outside, self.src / "global/excel/leak.txt")
+        with self.assertRaises(ex.ExportError):
+            ex.export(self.src, self.out, "copy")
+        self.assertFalse(self.out.exists())
+
+    def test_symlinked_data_root_rejected_by_verify(self):
+        ex.export(self.src, self.out, "copy")
+        other = self.tmp / "other_data"
+        other.mkdir()
+        import shutil
+        shutil.rmtree(self.out / "data")
+        os.symlink(other, self.out / "data")
+        errors, _ = ex.verify(self.out)
+        self.assertTrue(any("must not be a symlink" in e for e in errors), errors)
+
 
 if __name__ == "__main__":
     unittest.main()
