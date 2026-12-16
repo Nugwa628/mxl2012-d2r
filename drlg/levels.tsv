@@ -1,0 +1,139 @@
+level	name	act	drlg_type	new_ds1	remade	flat
+0	Null	1	0	0	0	0
+1	Act 1 - Town	1	2	0	0	0
+2	Act 1 - Wilderness 1	1	3	0	0	0
+3	Act 1 - Wilderness 2	1	3	0	0	0
+4	Act 1 - Wilderness 3	1	3	0	0	0
+5	Act 1 - Wilderness 4	1	3	0	0	0
+6	Act 1 - Wilderness 5	1	3	0	0	0
+7	Act 1 - Wilderness 6	1	3	0	0	0
+8	Act 1 - Cave 1	1	1	0	0	0
+9	Act 1 - Cave 2	1	1	0	0	0
+10	Act 1 - Cave 3	1	1	0	1	0
+11	Act 1 - Cave 4	1	1	0	1	0
+12	Act 1 - Cave 5	1	1	0	1	0
+13	Act 1 - Cave 2 Treasure	1	2	1	1	1
+14	Act 1 - Cave 3 Treasure	1	2	1	1	1
+15	Act 1 - Cave 4 Treasure	1	2	1	1	1
+16	Act 1 - Cave 5 Treasure	1	2	1	1	1
+17	Act 1 - Graveyard	1	3	0	0	0
+18	Act 1 - Crypt 1 A	1	2	1	1	1
+19	Act 1 - Crypt 2 A	1	1	0	1	0
+20	Act 1 - Tower 2	1	2	0	0	1
+21	Act 1 - Crypt 3 A	1	1	0	1	0
+22	Act 1 - Crypt 3 B	1	1	0	1	0
+23	Act 1 - Crypt 3 C	1	1	0	1	0
+24	Act 1 - Crypt 3 D	1	1	0	1	0
+25	Act 1 - Crypt 3 E	1	2	0	0	0
+26	Act 1 - Monastery	1	2	0	0	1
+27	Act 1 - Courtyard 1	1	2	0	0	0
+28	Act 1 - Barracks	1	1	0	1	0
+29	Act 1 - Jail 1	1	1	0	1	0
+30	Act 1 - Jail 2	1	1	0	1	0
+31	Act 1 - Jail 3	1	1	0	1	0
+32	Act 1 - Courtyard 2	1	2	0	0	1
+33	Act 1 - Cathedral	1	2	1	1	1
+34	Act 1 - Catacombs 1	1	1	0	1	0
+35	Act 1 - Catacombs 2	1	1	0	1	0
+36	Act 1 - Catacombs 3	1	1	0	1	0
+37	Act 1 - Catacombs 4	1	2	0	1	1
+38	Act 1 - Tristram	1	2	0	0	1
+39	Act 1 - Moo Moo Farm	1	3	0	0	0
+40	Act 2 - Town	2	2	0	0	0
+41	Act 2 - Desert 1	2	3	0	0	0
+42	Act 2 - Desert 2	2	3	0	0	0
+43	Act 2 - Desert 3	2	3	0	0	0
+44	Act 2 - Desert 4	2	3	0	0	0
+45	Act 2 - Desert 5	2	3	0	0	0
+46	Act 2 - Valley of the Kings	2	3	0	0	0
+47	Act 2 - Sewer 1 A	2	1	0	0	0
+48	Act 2 - Sewer 1 B	2	1	0	0	0
+49	Act 2 - Sewer 1 C	2	1	0	0	0
+50	Act 2 - Harem	2	2	1	1	1
+51	Act 2 - Corrupt Harem 1	2	1	0	1	0
+52	Act 2 - Basement 1	2	1	0	1	0
+53	Act 2 - Basement 2	2	1	0	1	0
+54	Act 2 - Basement 3	2	1	0	1	0
+55	Act 2 - Tomb 1 A	2	1	0	1	0
+56	Act 2 - Tomb 2 A	2	1	0	0	0
+57	Act 2 - Tomb 2 B	2	1	0	0	0
+58	Act 2 - Tomb 3 A	2	1	0	0	0
+59	Act 2 - Tomb 1 Treasure	2	2	1	1	1
+60	Act 2 - Tomb 2 Treasure	2	2	1	1	1
+61	Act 2 - Tomb 3 Treasure	2	1	0	0	0
+62	Act 2 - Lair 1 A	2	1	0	0	0
+63	Act 2 - Lair 1 B	2	1	0	0	0
+64	Act 2 - Lair 1 Treasure	2	1	0	0	0
+65	Act 2 - Sewer 2 A	2	2	1	1	1
+66	Act 2 - Tomb Tal 1	2	1	0	0	0
+67	Act 2 - Tomb Tal 2	2	1	0	0	0
+68	Act 2 - Tomb Tal 3	2	1	0	0	0
+69	Act 2 - Tomb Tal 4	2	1	0	0	0
+70	Act 2 - Tomb Tal 5	2	1	0	0	0
+71	Act 2 - Tomb Tal 6	2	1	0	0	0
+72	Act 2 - Tomb Tal 7	2	1	0	0	0
+73	Act 2 - Duriel's Lair	2	2	1	1	1
+74	Act 2 - Arcane	2	1	0	0	0
+75	Act 3 - Town	3	2	0	0	1
+76	Act 3 - Jungle 1	3	3	0	0	0
+77	Act 3 - Jungle 2	3	3	0	0	0
+78	Act 3 - Jungle 3	3	3	0	0	0
+79	Act 3 - Kurast 1	3	3	0	0	0
+80	Act 3 - Kurast 2	3	3	0	0	0
+81	Act 3 - Kurast 3	3	3	0	0	0
+82	Act 3 - Kurast 4	3	3	0	0	0
+83	Act 3 - Travincal	3	3	0	0	0
+84	Act 3 - Spider 1	3	2	1	1	1
+85	Act 3 - Spider 2	3	1	0	0	0
+86	Act 3 - Dungeon 1 A	3	1	0	1	0
+87	Act 3 - Dungeon 1 B	3	1	0	1	0
+88	Act 3 - Dungeon 2 A	3	1	0	1	0
+89	Act 3 - Dungeon 2 B	3	1	0	1	0
+90	Act 3 - Dungeon 1 Treasure	3	2	1	1	0
+91	Act 3 - Dungeon 2 Treasure	3	2	0	1	0
+92	Act 3 - Sewer 1	3	1	0	0	0
+93	Act 3 - Sewer 2	3	2	0	0	1
+94	Act 3 - Temple 1	3	2	0	0	0
+95	Act 3 - Temple 2	3	2	1	1	1
+96	Act 3 - Temple 3	3	2	1	1	0
+97	Act 3 - Temple 4	3	2	0	0	0
+98	Act 3 - Temple 5	3	2	1	1	1
+99	Act 3 - Temple 6	3	2	0	1	0
+100	Act 3 - Mephisto 1	3	1	0	1	0
+101	Act 3 - Mephisto 2	3	1	0	1	0
+102	Act 3 - Mephisto 3	3	2	0	0	1
+103	Act 4 - Town	4	2	0	0	1
+104	Act 4 - Mesa 1	4	3	0	0	0
+105	Act 4 - Mesa 2	4	3	0	0	0
+106	Act 4 - Mesa 3	4	3	0	0	0
+107	Act 4 - Lava 1	4	1	0	0	0
+108	Act 4 - Diablo 1	4	3	0	0	0
+109	Act 5 - Town	5	2	1	0	1
+110	Act 5 - Siege 1	5	3	0	0	0
+111	Act 5 - Barricade 1	5	3	0	0	0
+112	Act 5 - Barricade 2	5	3	0	0	0
+113	Act 5 - Ice Cave 1	5	1	0	1	0
+114	Act 5 - Ice Cave 1A	5	1	0	0	0
+115	Act 5 - Ice Cave 2	5	1	0	1	0
+116	Act 5 - Ice Cave 2A	5	2	1	1	1
+117	Act 5 - Barricade Snow	5	3	0	0	0
+118	Act 5 - Ice Cave 3	5	1	0	1	0
+119	Act 5 - Ice Cave 3A	5	1	0	0	0
+120	Act 5 - Mountain Top	5	2	0	0	1
+121	Act 5 - Temple Entrance	5	2	0	0	1
+122	Act 5 - Temple 1	5	1	0	1	0
+123	Act 5 - Temple 2	5	1	0	1	0
+124	Act 5 - Temple Boss	5	2	0	0	0
+125	Act 5 - Hell 1	5	2	1	1	1
+126	Act 5 - Hell 2	5	2	1	1	1
+127	Act 5 - Hell 3	5	2	1	1	1
+128	Act 5 - Baal Temple 1	5	1	0	0	0
+129	Act 5 - Baal Temple 2	5	1	0	0	0
+130	Act 5 - Baal Temple 3	5	1	0	0	0
+131	Act 5 - Throne Room	5	2	0	0	1
+132	Act 5 - World Stone	5	2	0	1	1
+133	Act 5 - Pandemonium 1	5	1	0	0	0
+134	Act 5 - Pandemonium 2	5	3	0	0	0
+135	Act 5 - Pandemonium 3	5	1	0	0	0
+136	Act 5 - Pandemonium Finale	5	2	0	0	1
+137	Act 5 - Colossal Summit	5	2	0	0	1
