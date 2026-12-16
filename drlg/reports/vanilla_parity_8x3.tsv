@@ -1,138 +1,138 @@
 level	name	act	drlg_type	new_ds1	remade	flat	total	ok	mismatch	skipped	error	status_diff	rect_diff	type_diff	room_geom_diff	preset_ds1_diff	warp_diff	collision_diff	missing	first_mismatch
 1	Act 1 - Town	1	2	0	0	0	24	0	0	24	0	0	0	0	0	0	0	0	0	0
-2	Act 1 - Wilderness 1	1	3	0	0	0	24	0	21	0	3	3	0	0	2280	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-3	Act 1 - Wilderness 2	1	3	0	0	0	24	0	21	0	3	3	0	0	2622	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-4	Act 1 - Wilderness 3	1	3	0	0	0	24	0	21	0	3	3	0	0	2472	0	0	18	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-5	Act 1 - Wilderness 4	1	3	0	0	0	24	0	21	0	3	3	0	0	2658	0	0	15	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-6	Act 1 - Wilderness 5	1	3	0	0	0	24	0	21	0	3	3	0	0	2784	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-7	Act 1 - Wilderness 6	1	3	0	0	0	24	0	21	0	3	3	0	0	2670	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-8	Act 1 - Cave 1	1	1	0	0	0	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-9	Act 1 - Cave 2	1	1	0	0	0	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-10	Act 1 - Cave 3	1	1	0	1	0	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-11	Act 1 - Cave 4	1	1	0	1	0	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-12	Act 1 - Cave 5	1	1	0	1	0	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-13	Act 1 - Cave 2 Treasure	1	2	1	1	1	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-14	Act 1 - Cave 3 Treasure	1	2	1	1	1	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-15	Act 1 - Cave 4 Treasure	1	2	1	1	1	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-16	Act 1 - Cave 5 Treasure	1	2	1	1	1	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-17	Act 1 - Graveyard	1	3	0	0	0	24	0	21	0	3	3	0	0	1260	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-18	Act 1 - Crypt 1 A	1	2	1	1	1	24	0	21	0	3	3	0	0	0	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-19	Act 1 - Crypt 2 A	1	1	0	1	0	24	0	21	0	3	3	0	0	0	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-20	Act 1 - Tower 2	1	2	0	0	1	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-21	Act 1 - Crypt 3 A	1	1	0	1	0	24	0	21	0	3	3	0	0	0	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-22	Act 1 - Crypt 3 B	1	1	0	1	0	24	2	19	0	3	3	0	0	0	0	0	19	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-23	Act 1 - Crypt 3 C	1	1	0	1	0	24	1	20	0	3	3	0	0	0	0	0	20	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-24	Act 1 - Crypt 3 D	1	1	0	1	0	24	0	21	0	3	3	0	0	0	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-25	Act 1 - Crypt 3 E	1	2	0	0	0	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-26	Act 1 - Monastery	1	2	0	0	1	24	0	21	0	3	3	0	0	1008	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-27	Act 1 - Courtyard 1	1	2	0	0	0	24	0	21	0	3	3	0	0	1470	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-28	Act 1 - Barracks	1	1	0	1	0	24	0	21	0	3	3	0	0	0	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-29	Act 1 - Jail 1	1	1	0	1	0	24	0	21	0	3	3	0	0	0	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-30	Act 1 - Jail 2	1	1	0	1	0	24	0	21	0	3	3	0	0	0	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-31	Act 1 - Jail 3	1	1	0	1	0	24	0	21	0	3	3	0	0	0	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-32	Act 1 - Courtyard 2	1	2	0	0	1	24	0	21	0	3	3	0	0	378	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-33	Act 1 - Cathedral	1	2	1	1	1	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-34	Act 1 - Catacombs 1	1	1	0	1	0	24	0	21	0	3	3	0	0	0	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-35	Act 1 - Catacombs 2	1	1	0	1	0	24	0	21	0	3	3	0	0	12	0	6	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-36	Act 1 - Catacombs 3	1	1	0	1	0	24	0	21	0	3	3	0	0	6	0	3	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-37	Act 1 - Catacombs 4	1	2	0	1	1	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-38	Act 1 - Tristram	1	2	0	0	1	24	0	21	0	3	3	0	0	1512	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-39	Act 1 - Moo Moo Farm	1	3	0	0	0	24	0	21	0	3	3	0	0	2622	0	0	12	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
+2	Act 1 - Wilderness 1	1	3	0	0	0	24	0	24	0	0	0	0	0	0	0	0	24	0	seed=1 diff=0 collision_fnv1a64 server=1973e84b52dff008 engine=12bf79dc67b3eb39
+3	Act 1 - Wilderness 2	1	3	0	0	0	24	0	24	0	0	0	0	0	0	0	0	24	0	seed=1 diff=0 collision_fnv1a64 server=9933ca19828b29c7 engine=95a97f0bb3c0eca4
+4	Act 1 - Wilderness 3	1	3	0	0	0	24	3	21	0	0	0	0	0	0	0	0	21	0	seed=1 diff=0 collision_fnv1a64 server=6c0fad98d1da6197 engine=c29b7f67035f9e43
+5	Act 1 - Wilderness 4	1	3	0	0	0	24	6	18	0	0	0	0	0	0	0	0	18	0	seed=1 diff=0 collision_fnv1a64 server=837ed597d2a19446 engine=d29d06fdba09e0e3
+6	Act 1 - Wilderness 5	1	3	0	0	0	24	3	21	0	0	0	0	0	0	0	0	21	0	seed=1 diff=0 collision_fnv1a64 server=749011217a23ea4f engine=5822111faa5c2dba
+7	Act 1 - Wilderness 6	1	3	0	0	0	24	0	24	0	0	0	0	0	654	9	0	24	0	seed=1 diff=0 collision_fnv1a64 server=263e7cd83012552e engine=7c718027846b43b5; rooms geom=24 preset_ds1=1
+8	Act 1 - Cave 1	1	1	0	0	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+9	Act 1 - Cave 2	1	1	0	0	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+10	Act 1 - Cave 3	1	1	0	1	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+11	Act 1 - Cave 4	1	1	0	1	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+12	Act 1 - Cave 5	1	1	0	1	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+13	Act 1 - Cave 2 Treasure	1	2	1	1	1	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+14	Act 1 - Cave 3 Treasure	1	2	1	1	1	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+15	Act 1 - Cave 4 Treasure	1	2	1	1	1	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+16	Act 1 - Cave 5 Treasure	1	2	1	1	1	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+17	Act 1 - Graveyard	1	3	0	0	0	24	0	24	0	0	0	0	0	0	24	0	3	0	seed=1 diff=0 rooms geom=0 preset_ds1=1
+18	Act 1 - Crypt 1 A	1	2	1	1	1	24	0	24	0	0	0	0	0	0	0	0	24	0	seed=1 diff=0 collision_fnv1a64 server=96fd2613680e71f5 engine=796131798a9ebbd5
+19	Act 1 - Crypt 2 A	1	1	0	1	0	24	0	24	0	0	0	0	0	0	0	0	24	0	seed=1 diff=0 collision_fnv1a64 server=5880f082b66e9c3d engine=b38acb724d77c719
+20	Act 1 - Tower 2	1	2	0	0	1	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+21	Act 1 - Crypt 3 A	1	1	0	1	0	24	0	24	0	0	0	0	0	0	0	0	24	0	seed=1 diff=0 collision_fnv1a64 server=27474448d6675012 engine=cbb2454c15d3cbf2
+22	Act 1 - Crypt 3 B	1	1	0	1	0	24	2	22	0	0	0	0	0	0	0	0	22	0	seed=1 diff=0 collision_fnv1a64 server=7730b4fef2479bfa engine=60ea3203dd862332
+23	Act 1 - Crypt 3 C	1	1	0	1	0	24	1	23	0	0	0	0	0	0	0	0	23	0	seed=1 diff=1 collision_fnv1a64 server=8cc1f9ff48b40926 engine=0301a98909ddad76
+24	Act 1 - Crypt 3 D	1	1	0	1	0	24	1	23	0	0	0	0	0	0	0	0	23	0	seed=1 diff=0 collision_fnv1a64 server=3e44df2356005b2c engine=a1399a49d43e8ce4
+25	Act 1 - Crypt 3 E	1	2	0	0	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+26	Act 1 - Monastery	1	2	0	0	1	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+27	Act 1 - Courtyard 1	1	2	0	0	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+28	Act 1 - Barracks	1	1	0	1	0	24	0	24	0	0	0	0	0	0	0	0	24	0	seed=1 diff=0 collision_fnv1a64 server=5a4685ba15c645b4 engine=ef79fa8503422370
+29	Act 1 - Jail 1	1	1	0	1	0	24	0	24	0	0	0	0	0	0	0	0	24	0	seed=1 diff=0 collision_fnv1a64 server=42c2c543c0b48edc engine=31dec8e8d08028e3
+30	Act 1 - Jail 2	1	1	0	1	0	24	0	24	0	0	0	0	0	0	0	0	24	0	seed=1 diff=0 collision_fnv1a64 server=de2ece4b3372bd9a engine=1d1b765289d855f9
+31	Act 1 - Jail 3	1	1	0	1	0	24	0	24	0	0	0	0	0	0	0	0	24	0	seed=1 diff=0 collision_fnv1a64 server=0068bb40b23f77d7 engine=32d2ad0ab3d51231
+32	Act 1 - Courtyard 2	1	2	0	0	1	24	0	24	0	0	0	0	0	0	0	0	24	0	seed=1 diff=0 collision_fnv1a64 server=4c5699a4037d73d2 engine=6cf4dc3e2791839e
+33	Act 1 - Cathedral	1	2	1	1	1	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+34	Act 1 - Catacombs 1	1	1	0	1	0	24	0	24	0	0	0	0	0	0	0	0	24	0	seed=1 diff=0 collision_fnv1a64 server=475a503860b77fd5 engine=3d770bf6d293e259
+35	Act 1 - Catacombs 2	1	1	0	1	0	24	0	24	0	0	0	0	0	0	0	0	24	0	seed=1 diff=0 collision_fnv1a64 server=3559697f938b6e1a engine=cfe0978b0c19f009
+36	Act 1 - Catacombs 3	1	1	0	1	0	24	0	24	0	0	0	0	0	0	0	0	24	0	seed=1 diff=0 collision_fnv1a64 server=549711d8ccfd0c9b engine=856108f0cafe2106
+37	Act 1 - Catacombs 4	1	2	0	1	1	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+38	Act 1 - Tristram	1	2	0	0	1	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+39	Act 1 - Moo Moo Farm	1	3	0	0	0	24	12	12	0	0	0	0	0	0	0	0	12	0	seed=2 diff=0 collision_fnv1a64 server=acca494aa5523b95 engine=af81fc189fbfc6e0
 40	Act 2 - Town	2	2	0	0	0	24	0	0	24	0	0	0	0	0	0	0	0	0	0
-41	Act 2 - Desert 1	2	3	0	0	0	24	0	21	0	3	3	0	0	2604	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-42	Act 2 - Desert 2	2	3	0	0	0	24	0	21	0	3	3	0	0	3324	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-43	Act 2 - Desert 3	2	3	0	0	0	24	0	21	0	3	3	0	0	3258	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-44	Act 2 - Desert 4	2	3	0	0	0	24	0	21	0	3	3	0	0	3468	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-45	Act 2 - Desert 5	2	3	0	0	0	24	0	21	0	3	3	0	0	672	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-46	Act 2 - Valley of the Kings	2	3	0	0	0	24	0	21	0	3	3	0	0	2808	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-47	Act 2 - Sewer 1 A	2	1	0	0	0	24	0	21	0	3	3	0	0	42	0	21	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-48	Act 2 - Sewer 1 B	2	1	0	0	0	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-49	Act 2 - Sewer 1 C	2	1	0	0	0	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-50	Act 2 - Harem	2	2	1	1	1	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-51	Act 2 - Corrupt Harem 1	2	1	0	1	0	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-52	Act 2 - Basement 1	2	1	0	1	0	24	0	21	0	3	3	0	0	0	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-53	Act 2 - Basement 2	2	1	0	1	0	24	0	21	0	3	3	0	0	0	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-54	Act 2 - Basement 3	2	1	0	1	0	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-55	Act 2 - Tomb 1 A	2	1	0	1	0	24	3	18	0	3	3	0	0	0	0	0	18	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-56	Act 2 - Tomb 2 A	2	1	0	0	0	24	0	21	0	3	3	0	0	0	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-57	Act 2 - Tomb 2 B	2	1	0	0	0	24	12	9	0	3	3	0	0	0	0	0	9	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-58	Act 2 - Tomb 3 A	2	1	0	0	0	24	3	18	0	3	3	0	0	0	0	0	18	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-59	Act 2 - Tomb 1 Treasure	2	2	1	1	1	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-60	Act 2 - Tomb 2 Treasure	2	2	1	1	1	24	15	6	0	3	3	0	0	0	0	0	6	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-61	Act 2 - Tomb 3 Treasure	2	1	0	0	0	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-62	Act 2 - Lair 1 A	2	1	0	0	0	24	3	18	0	3	3	0	0	0	0	0	18	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-63	Act 2 - Lair 1 B	2	1	0	0	0	24	3	18	0	3	3	0	0	0	0	0	18	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-64	Act 2 - Lair 1 Treasure	2	1	0	0	0	24	0	21	0	3	3	0	0	0	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-65	Act 2 - Sewer 2 A	2	2	1	1	1	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-66	Act 2 - Tomb Tal 1	2	1	0	0	0	24	6	15	0	3	3	0	0	0	0	0	15	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-67	Act 2 - Tomb Tal 2	2	1	0	0	0	24	9	12	0	3	3	0	0	0	0	0	12	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-68	Act 2 - Tomb Tal 3	2	1	0	0	0	24	9	12	0	3	3	0	0	0	0	0	12	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-69	Act 2 - Tomb Tal 4	2	1	0	0	0	24	3	18	0	3	3	0	0	0	0	0	18	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-70	Act 2 - Tomb Tal 5	2	1	0	0	0	24	9	12	0	3	3	0	0	0	0	0	12	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-71	Act 2 - Tomb Tal 6	2	1	0	0	0	24	12	9	0	3	3	0	0	0	0	0	9	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-72	Act 2 - Tomb Tal 7	2	1	0	0	0	24	6	15	0	3	3	0	0	0	0	0	15	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-73	Act 2 - Duriel's Lair	2	2	1	1	1	24	0	21	0	3	3	0	0	1008	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-74	Act 2 - Arcane	2	1	0	0	0	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
+41	Act 2 - Desert 1	2	3	0	0	0	24	0	24	0	0	0	0	0	0	0	0	24	0	seed=1 diff=0 collision_fnv1a64 server=90e5f9ce6b0e80f1 engine=70d4b796cc7b4b75
+42	Act 2 - Desert 2	2	3	0	0	0	24	0	24	0	0	0	0	0	0	0	0	24	0	seed=1 diff=0 collision_fnv1a64 server=376e04f62224d7fa engine=c49a4475c31bf217
+43	Act 2 - Desert 3	2	3	0	0	0	24	0	24	0	0	0	0	0	0	0	0	24	0	seed=1 diff=0 collision_fnv1a64 server=c2c96d338ccfaf54 engine=84c44ecb8f3c6c68
+44	Act 2 - Desert 4	2	3	0	0	0	24	0	24	0	0	0	0	0	0	0	0	24	0	seed=1 diff=0 collision_fnv1a64 server=001c0839ecb9e39a engine=ddcd01c3b7db33bf
+45	Act 2 - Desert 5	2	3	0	0	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+46	Act 2 - Valley of the Kings	2	3	0	0	0	24	0	24	0	0	0	0	0	0	0	0	24	0	seed=1 diff=0 collision_fnv1a64 server=63be35669e4278d1 engine=8e36df78c7ac3adf
+47	Act 2 - Sewer 1 A	2	1	0	0	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+48	Act 2 - Sewer 1 B	2	1	0	0	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+49	Act 2 - Sewer 1 C	2	1	0	0	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+50	Act 2 - Harem	2	2	1	1	1	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+51	Act 2 - Corrupt Harem 1	2	1	0	1	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+52	Act 2 - Basement 1	2	1	0	1	0	24	0	24	0	0	0	0	0	0	0	0	24	0	seed=1 diff=0 collision_fnv1a64 server=9b0790f12fc90493 engine=244ac8db35909cef
+53	Act 2 - Basement 2	2	1	0	1	0	24	0	24	0	0	0	0	0	0	0	0	24	0	seed=1 diff=0 collision_fnv1a64 server=7c55f9108d963245 engine=487e259a6c6f99d1
+54	Act 2 - Basement 3	2	1	0	1	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+55	Act 2 - Tomb 1 A	2	1	0	1	0	24	3	21	0	0	0	0	0	0	0	0	21	0	seed=1 diff=0 collision_fnv1a64 server=002f6474a2b63794 engine=1c6600875d290cb3
+56	Act 2 - Tomb 2 A	2	1	0	0	0	24	0	24	0	0	0	0	0	0	0	0	24	0	seed=1 diff=0 collision_fnv1a64 server=e778142640de52bc engine=225775c4e094b4c6
+57	Act 2 - Tomb 2 B	2	1	0	0	0	24	12	12	0	0	0	0	0	0	0	0	12	0	seed=2 diff=0 collision_fnv1a64 server=e553103318487ded engine=c336761897d72f5e
+58	Act 2 - Tomb 3 A	2	1	0	0	0	24	3	21	0	0	0	0	0	0	0	0	21	0	seed=1 diff=0 collision_fnv1a64 server=3ddf6c004ccb7583 engine=5a1bb448bfa89243
+59	Act 2 - Tomb 1 Treasure	2	2	1	1	1	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+60	Act 2 - Tomb 2 Treasure	2	2	1	1	1	24	18	6	0	0	0	0	0	0	0	0	6	0	seed=3 diff=0 collision_fnv1a64 server=2e51b373a8c07a03 engine=7c7855b80fd4d177
+61	Act 2 - Tomb 3 Treasure	2	1	0	0	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+62	Act 2 - Lair 1 A	2	1	0	0	0	24	3	21	0	0	0	0	0	0	0	0	21	0	seed=1 diff=0 collision_fnv1a64 server=d513242e97e3a8ad engine=dd829e43cc76a989
+63	Act 2 - Lair 1 B	2	1	0	0	0	24	6	18	0	0	0	0	0	0	0	0	18	0	seed=1 diff=0 collision_fnv1a64 server=265efe0a3e8a234e engine=7af3a766fc2c66aa
+64	Act 2 - Lair 1 Treasure	2	1	0	0	0	24	0	24	0	0	0	0	0	0	0	0	24	0	seed=1 diff=0 collision_fnv1a64 server=ba1a3ebd16805775 engine=f5e18ef3fb23ac11
+65	Act 2 - Sewer 2 A	2	2	1	1	1	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+66	Act 2 - Tomb Tal 1	2	1	0	0	0	24	6	18	0	0	0	0	0	0	0	0	18	0	seed=1 diff=0 collision_fnv1a64 server=c0c6f77f8c7b8364 engine=5ccd5ec03668c79d
+67	Act 2 - Tomb Tal 2	2	1	0	0	0	24	9	15	0	0	0	0	0	0	0	0	15	0	seed=1 diff=0 collision_fnv1a64 server=5cd376fa61bc6589 engine=708c306f5bddb2b1
+68	Act 2 - Tomb Tal 3	2	1	0	0	0	24	9	15	0	0	0	0	0	0	0	0	15	0	seed=3 diff=0 collision_fnv1a64 server=500e6b58570d3ceb engine=3e168a7b3e863779
+69	Act 2 - Tomb Tal 4	2	1	0	0	0	24	3	21	0	0	0	0	0	0	0	0	21	0	seed=2 diff=0 collision_fnv1a64 server=5cd5524039dd386a engine=c4fa9ac56759891c
+70	Act 2 - Tomb Tal 5	2	1	0	0	0	24	9	15	0	0	0	0	0	0	0	0	15	0	seed=2 diff=0 collision_fnv1a64 server=a5a696265b270f8e engine=8e8c5df5b217bb00
+71	Act 2 - Tomb Tal 6	2	1	0	0	0	24	15	9	0	0	0	0	0	0	0	0	9	0	seed=2 diff=0 collision_fnv1a64 server=5715a64ecb33272a engine=43864284ee5838a8
+72	Act 2 - Tomb Tal 7	2	1	0	0	0	24	9	15	0	0	0	0	0	0	0	0	15	0	seed=1 diff=0 collision_fnv1a64 server=4f818b45215d9a20 engine=6b0fa068edbd91ae
+73	Act 2 - Duriel's Lair	2	2	1	1	1	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+74	Act 2 - Arcane	2	1	0	0	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
 75	Act 3 - Town	3	2	0	0	1	24	0	0	24	0	0	0	0	0	0	0	0	0	0
-76	Act 3 - Jungle 1	3	3	0	0	0	24	0	21	0	3	3	0	0	7680	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-77	Act 3 - Jungle 2	3	3	0	0	0	24	0	21	0	3	3	0	0	7296	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-78	Act 3 - Jungle 3	3	3	0	0	0	24	0	21	0	3	3	0	0	7584	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-79	Act 3 - Kurast 1	3	3	0	0	0	24	0	21	0	3	3	0	0	3360	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-80	Act 3 - Kurast 2	3	3	0	0	0	24	0	21	0	3	3	0	0	3360	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-81	Act 3 - Kurast 3	3	3	0	0	0	24	0	21	0	3	3	0	0	3360	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-82	Act 3 - Kurast 4	3	3	0	0	0	24	0	21	0	3	3	0	0	504	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-83	Act 3 - Travincal	3	3	0	0	0	24	0	21	0	3	3	0	0	2688	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-84	Act 3 - Spider 1	3	2	1	1	1	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-85	Act 3 - Spider 2	3	1	0	0	0	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-86	Act 3 - Dungeon 1 A	3	1	0	1	0	24	0	21	0	3	3	0	0	336	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-87	Act 3 - Dungeon 1 B	3	1	0	1	0	24	0	21	0	3	3	0	0	336	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-88	Act 3 - Dungeon 2 A	3	1	0	1	0	24	0	21	0	3	3	0	0	336	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-89	Act 3 - Dungeon 2 B	3	1	0	1	0	24	0	21	0	3	3	0	0	336	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-90	Act 3 - Dungeon 1 Treasure	3	2	1	1	0	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-91	Act 3 - Dungeon 2 Treasure	3	2	0	1	0	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-92	Act 3 - Sewer 1	3	1	0	0	0	24	0	21	0	3	3	0	0	126	0	21	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-93	Act 3 - Sewer 2	3	2	0	0	1	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-94	Act 3 - Temple 1	3	2	0	0	0	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-95	Act 3 - Temple 2	3	2	1	1	1	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-96	Act 3 - Temple 3	3	2	1	1	0	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-97	Act 3 - Temple 4	3	2	0	0	0	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-98	Act 3 - Temple 5	3	2	1	1	1	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-99	Act 3 - Temple 6	3	2	0	1	0	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-100	Act 3 - Mephisto 1	3	1	0	1	0	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-101	Act 3 - Mephisto 2	3	1	0	1	0	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-102	Act 3 - Mephisto 3	3	2	0	0	1	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
+76	Act 3 - Jungle 1	3	3	0	0	0	24	0	24	0	0	0	0	0	0	0	0	24	0	seed=1 diff=0 collision_fnv1a64 server=df01a8fd26a47db4 engine=3b8c8e90c1f8ff35
+77	Act 3 - Jungle 2	3	3	0	0	0	24	0	24	0	0	0	0	0	0	0	0	24	0	seed=1 diff=0 collision_fnv1a64 server=523a97545b785061 engine=4d916c6b3834f1f4
+78	Act 3 - Jungle 3	3	3	0	0	0	24	0	24	0	0	0	0	0	0	0	0	24	0	seed=1 diff=0 collision_fnv1a64 server=5ceea616da811e2b engine=e9b475d2e73c7b07
+79	Act 3 - Kurast 1	3	3	0	0	0	24	0	24	0	0	0	0	0	0	0	0	24	0	seed=1 diff=0 collision_fnv1a64 server=1a3a0d9fc310396f engine=7183504f69d7db06
+80	Act 3 - Kurast 2	3	3	0	0	0	24	0	24	0	0	0	0	0	0	0	0	24	0	seed=1 diff=0 collision_fnv1a64 server=b2e664c60b8bb4c9 engine=842af090d5692064
+81	Act 3 - Kurast 3	3	3	0	0	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+82	Act 3 - Kurast 4	3	3	0	0	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+83	Act 3 - Travincal	3	3	0	0	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+84	Act 3 - Spider 1	3	2	1	1	1	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+85	Act 3 - Spider 2	3	1	0	0	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+86	Act 3 - Dungeon 1 A	3	1	0	1	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+87	Act 3 - Dungeon 1 B	3	1	0	1	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+88	Act 3 - Dungeon 2 A	3	1	0	1	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+89	Act 3 - Dungeon 2 B	3	1	0	1	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+90	Act 3 - Dungeon 1 Treasure	3	2	1	1	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+91	Act 3 - Dungeon 2 Treasure	3	2	0	1	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+92	Act 3 - Sewer 1	3	1	0	0	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+93	Act 3 - Sewer 2	3	2	0	0	1	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+94	Act 3 - Temple 1	3	2	0	0	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+95	Act 3 - Temple 2	3	2	1	1	1	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+96	Act 3 - Temple 3	3	2	1	1	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+97	Act 3 - Temple 4	3	2	0	0	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+98	Act 3 - Temple 5	3	2	1	1	1	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+99	Act 3 - Temple 6	3	2	0	1	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+100	Act 3 - Mephisto 1	3	1	0	1	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+101	Act 3 - Mephisto 2	3	1	0	1	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+102	Act 3 - Mephisto 3	3	2	0	0	1	24	24	0	0	0	0	0	0	0	0	0	0	0	0
 103	Act 4 - Town	4	2	0	0	1	24	0	0	24	0	0	0	0	0	0	0	0	0	0
-104	Act 4 - Mesa 1	4	3	0	0	0	24	0	21	0	3	3	0	0	3186	0	0	9	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-105	Act 4 - Mesa 2	4	3	0	0	0	24	0	21	0	3	3	0	0	3174	0	0	12	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-106	Act 4 - Mesa 3	4	3	0	0	0	24	0	21	0	3	3	0	0	3132	0	0	18	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-107	Act 4 - Lava 1	4	1	0	0	0	24	0	21	0	3	3	0	0	12744	0	21	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-108	Act 4 - Diablo 1	4	3	0	0	0	24	0	21	0	3	3	0	0	9450	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
+104	Act 4 - Mesa 1	4	3	0	0	0	24	15	9	0	0	0	0	0	0	0	0	9	0	seed=1 diff=0 collision_fnv1a64 server=b4f4ad15150f27ff engine=21ad36d00f62fd7f
+105	Act 4 - Mesa 2	4	3	0	0	0	24	9	15	0	0	0	0	0	0	0	0	15	0	seed=3 diff=0 collision_fnv1a64 server=65eb37a2c42674d2 engine=f75a5b9a62d3bad2
+106	Act 4 - Mesa 3	4	3	0	0	0	24	3	21	0	0	0	0	0	0	0	0	21	0	seed=1 diff=0 collision_fnv1a64 server=c49e66fbf8ae4524 engine=581a1eadccbb6d04
+107	Act 4 - Lava 1	4	1	0	0	0	24	0	24	0	0	0	0	0	14328	0	24	24	0	seed=1 diff=0 collision_fnv1a64 server=54289ae9361fb82f engine=aee0da7b75f05957; warps server=2 engine=2; rooms geom=570 preset_ds1=0
+108	Act 4 - Diablo 1	4	3	0	0	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
 109	Act 5 - Town	5	2	1	0	1	24	0	0	24	0	0	0	0	0	0	0	0	0	0
-110	Act 5 - Siege 1	5	3	0	0	0	24	0	21	0	3	3	0	0	7560	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-111	Act 5 - Barricade 1	5	3	0	0	0	24	0	21	0	3	3	0	0	5586	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-112	Act 5 - Barricade 2	5	3	0	0	0	24	0	21	0	3	3	0	0	5448	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-113	Act 5 - Ice Cave 1	5	1	0	1	0	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-114	Act 5 - Ice Cave 1A	5	1	0	0	0	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-115	Act 5 - Ice Cave 2	5	1	0	1	0	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-116	Act 5 - Ice Cave 2A	5	2	1	1	1	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-117	Act 5 - Barricade Snow	5	3	0	0	0	24	0	21	0	3	3	0	0	5832	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-118	Act 5 - Ice Cave 3	5	1	0	1	0	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-119	Act 5 - Ice Cave 3A	5	1	0	0	0	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-120	Act 5 - Mountain Top	5	2	0	0	1	24	0	21	0	3	3	0	0	0	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-121	Act 5 - Temple Entrance	5	2	0	0	1	24	6	15	0	3	3	0	0	0	0	0	15	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-122	Act 5 - Temple 1	5	1	0	1	0	24	0	21	0	3	3	0	0	0	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-123	Act 5 - Temple 2	5	1	0	1	0	24	0	21	0	3	3	0	0	0	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-124	Act 5 - Temple Boss	5	2	0	0	0	24	0	21	0	3	3	0	0	5082	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-125	Act 5 - Hell 1	5	2	1	1	1	24	0	21	0	3	3	0	0	5670	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-126	Act 5 - Hell 2	5	2	1	1	1	24	0	21	0	3	3	0	0	5670	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-127	Act 5 - Hell 3	5	2	1	1	1	24	0	21	0	3	3	0	0	5670	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-128	Act 5 - Baal Temple 1	5	1	0	0	0	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-129	Act 5 - Baal Temple 2	5	1	0	0	0	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-130	Act 5 - Baal Temple 3	5	1	0	0	0	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-131	Act 5 - Throne Room	5	2	0	0	1	24	21	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-132	Act 5 - World Stone	5	2	0	1	1	24	0	21	0	3	3	0	0	2058	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-133	Act 5 - Pandemonium 1	5	1	0	0	0	24	0	21	0	3	3	0	0	55	156	3	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-134	Act 5 - Pandemonium 2	5	3	0	0	0	24	0	21	0	3	3	0	0	2994	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-135	Act 5 - Pandemonium 3	5	1	0	0	0	24	0	21	0	3	3	0	0	5670	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-136	Act 5 - Pandemonium Finale	5	2	0	0	1	24	0	21	0	3	3	0	0	1512	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-137	Act 5 - Colossal Summit	5	2	0	0	1	24	0	21	0	3	3	0	0	0	0	0	21	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
+110	Act 5 - Siege 1	5	3	0	0	0	24	0	24	0	0	0	0	0	0	0	0	24	0	seed=1 diff=0 collision_fnv1a64 server=5b6f510037c202d3 engine=877918f939acfa62
+111	Act 5 - Barricade 1	5	3	0	0	0	24	0	24	0	0	0	0	0	0	0	0	24	0	seed=1 diff=0 collision_fnv1a64 server=e9aeab09dbc1c9da engine=49467262e70390c5
+112	Act 5 - Barricade 2	5	3	0	0	0	24	0	24	0	0	0	0	0	0	0	0	24	0	seed=1 diff=0 collision_fnv1a64 server=a6f4758a524deab1 engine=d90577ef3f69cc98
+113	Act 5 - Ice Cave 1	5	1	0	1	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+114	Act 5 - Ice Cave 1A	5	1	0	0	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+115	Act 5 - Ice Cave 2	5	1	0	1	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+116	Act 5 - Ice Cave 2A	5	2	1	1	1	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+117	Act 5 - Barricade Snow	5	3	0	0	0	24	0	24	0	0	0	0	0	0	0	0	24	0	seed=1 diff=0 collision_fnv1a64 server=04843a7b11468b1a engine=0323077c0fa248a0
+118	Act 5 - Ice Cave 3	5	1	0	1	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+119	Act 5 - Ice Cave 3A	5	1	0	0	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+120	Act 5 - Mountain Top	5	2	0	0	1	24	0	24	0	0	0	0	0	0	0	0	24	0	seed=1 diff=0 collision_fnv1a64 server=b4004edf880172d9 engine=172929d10ff11821
+121	Act 5 - Temple Entrance	5	2	0	0	1	24	6	18	0	0	0	0	0	0	0	0	18	0	seed=3 diff=0 collision_fnv1a64 server=fa83e1a1d0fa1605 engine=bcb43c3182c540ce
+122	Act 5 - Temple 1	5	1	0	1	0	24	0	24	0	0	0	0	0	0	0	0	24	0	seed=1 diff=0 collision_fnv1a64 server=d91f0be1dc3cfc3e engine=a35f1867dc4fde26
+123	Act 5 - Temple 2	5	1	0	1	0	24	0	24	0	0	0	0	0	0	0	0	24	0	seed=1 diff=0 collision_fnv1a64 server=2e94b83dc5dc1949 engine=2afbccee3c54c3a9
+124	Act 5 - Temple Boss	5	2	0	0	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+125	Act 5 - Hell 1	5	2	1	1	1	24	0	24	0	0	0	0	0	0	0	0	24	0	seed=1 diff=0 collision_fnv1a64 server=bc19f760b6724cbe engine=43700b8ac71efd29
+126	Act 5 - Hell 2	5	2	1	1	1	24	0	24	0	0	0	0	0	0	0	0	24	0	seed=1 diff=0 collision_fnv1a64 server=f9c06561f52ea656 engine=0275990ffe5ee55e
+127	Act 5 - Hell 3	5	2	1	1	1	24	0	24	0	0	0	0	0	0	0	0	24	0	seed=1 diff=0 collision_fnv1a64 server=b90167362af5b7f6 engine=39baa0199c2a2bbd
+128	Act 5 - Baal Temple 1	5	1	0	0	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+129	Act 5 - Baal Temple 2	5	1	0	0	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+130	Act 5 - Baal Temple 3	5	1	0	0	0	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+131	Act 5 - Throne Room	5	2	0	0	1	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+132	Act 5 - World Stone	5	2	0	1	1	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+133	Act 5 - Pandemonium 1	5	1	0	0	0	24	0	24	0	0	0	0	0	56	182	3	24	0	seed=1 diff=0 collision_fnv1a64 server=e6ca91813434fd9c engine=103390700b108735; rooms geom=0 preset_ds1=3
+134	Act 5 - Pandemonium 2	5	3	0	0	0	24	0	24	0	0	0	0	0	0	0	0	24	0	seed=1 diff=0 collision_fnv1a64 server=0189700c9ec42b8e engine=8d739d1e760a1a79
+135	Act 5 - Pandemonium 3	5	1	0	0	0	24	0	24	0	0	0	0	0	0	0	0	24	0	seed=1 diff=0 collision_fnv1a64 server=1d95dc2d0192b4d6 engine=43700b8ac71efd29
+136	Act 5 - Pandemonium Finale	5	2	0	0	1	24	24	0	0	0	0	0	0	0	0	0	0	0	0
+137	Act 5 - Colossal Summit	5	2	0	0	1	24	0	24	0	0	0	0	0	0	0	0	24	0	seed=1 diff=0 collision_fnv1a64 server=6be7bf336b3cac2d engine=2a7cd682ed8b9156

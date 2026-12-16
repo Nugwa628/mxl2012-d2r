@@ -1,138 +1,138 @@
 level	name	act	drlg_type	new_ds1	remade	flat	total	ok	mismatch	skipped	error	status_diff	rect_diff	type_diff	room_geom_diff	preset_ds1_diff	warp_diff	collision_diff	missing	first_mismatch
 1	Act 1 - Town	1	2	0	0	0	192	0	0	192	0	0	0	0	0	0	0	0	0	0
-2	Act 1 - Wilderness 1	1	3	0	0	0	192	0	189	0	3	3	0	0	20424	0	0	189	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-3	Act 1 - Wilderness 2	1	3	0	0	0	192	0	189	0	3	3	0	0	22902	0	0	189	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-4	Act 1 - Wilderness 3	1	3	0	0	0	192	0	189	0	3	3	0	0	21864	0	0	186	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-5	Act 1 - Wilderness 4	1	3	0	0	0	192	0	189	0	3	3	0	0	23796	0	0	135	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-6	Act 1 - Wilderness 5	1	3	0	0	0	192	0	189	0	3	3	0	0	24354	0	0	156	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-7	Act 1 - Wilderness 6	1	3	0	0	0	192	0	189	0	3	3	0	0	23760	0	0	189	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-8	Act 1 - Cave 1	1	1	0	0	0	192	189	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-9	Act 1 - Cave 2	1	1	0	0	0	192	189	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-10	Act 1 - Cave 3	1	1	0	1	0	192	189	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-11	Act 1 - Cave 4	1	1	0	1	0	192	189	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-12	Act 1 - Cave 5	1	1	0	1	0	192	189	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-13	Act 1 - Cave 2 Treasure	1	2	1	1	1	192	0	0	0	192	192	0	0	0	0	0	0	0	seed=0 diff=0 server=error:missing archive member DATA\GLOBAL\TILES\expansion\MoreWork\epicwhiners.ds1 declared by data\global\excel\lvlprest.bin from compiled from the text tables, ordinal 104, slot
-14	Act 1 - Cave 3 Treasure	1	2	1	1	1	192	0	0	0	192	192	0	0	0	0	0	0	0	seed=0 diff=0 server=error:missing archive member DATA\GLOBAL\TILES\Act1\Cathedrl\Inarius.ds1 declared by data\global\excel\lvlprest.bin from compiled from the text tables, ordinal 105, slot 0 engine=
-15	Act 1 - Cave 4 Treasure	1	2	1	1	1	192	0	0	0	192	192	0	0	0	0	0	0	0	seed=0 diff=0 server=error:missing archive member DATA\GLOBAL\TILES\<mod>\Act1\Caves\CaveRoom4.ds1 declared by data\global\excel\lvlprest.bin from compiled from the text tables, ordinal 106, slot 0
-16	Act 1 - Cave 5 Treasure	1	2	1	1	1	192	0	0	0	192	192	0	0	0	0	0	0	0	seed=0 diff=0 server=error:missing archive member DATA\GLOBAL\TILES\<mod>\Act1\Caves\CaveRoom5.ds1 declared by data\global\excel\lvlprest.bin from compiled from the text tables, ordinal 107, slot 0
-17	Act 1 - Graveyard	1	3	0	0	0	192	0	189	0	3	3	0	0	11340	0	0	39	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-18	Act 1 - Crypt 1 A	1	2	1	1	1	192	0	0	0	192	192	0	0	0	0	0	0	0	seed=0 diff=0 server=error:missing archive member DATA\GLOBAL\TILES\expansion\neonmile\downtown.ds1 declared by data\global\excel\lvlprest.bin from compiled from the text tables, ordinal 1097, slot 0
-19	Act 1 - Crypt 2 A	1	1	0	1	0	192	0	189	0	3	3	0	0	0	0	0	189	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-20	Act 1 - Tower 2	1	2	0	0	1	192	189	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-21	Act 1 - Crypt 3 A	1	1	0	1	0	192	0	189	0	3	3	0	0	0	0	0	189	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-22	Act 1 - Crypt 3 B	1	1	0	1	0	192	0	189	0	3	3	0	0	0	0	0	189	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-23	Act 1 - Crypt 3 C	1	1	0	1	0	192	0	189	0	3	3	0	0	0	0	0	189	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-24	Act 1 - Crypt 3 D	1	1	0	1	0	192	0	189	0	3	3	0	0	0	0	0	189	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-25	Act 1 - Crypt 3 E	1	2	0	0	0	192	189	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-26	Act 1 - Monastery	1	2	0	0	1	192	0	189	0	3	3	0	0	9072	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-27	Act 1 - Courtyard 1	1	2	0	0	0	192	0	189	0	3	3	0	0	13230	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-28	Act 1 - Barracks	1	1	0	1	0	192	0	189	0	3	3	0	0	0	0	0	189	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-29	Act 1 - Jail 1	1	1	0	1	0	192	0	189	0	3	3	0	0	0	0	0	189	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-30	Act 1 - Jail 2	1	1	0	1	0	192	0	189	0	3	3	0	0	0	0	0	189	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-31	Act 1 - Jail 3	1	1	0	1	0	192	0	189	0	3	3	0	0	0	0	0	189	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-32	Act 1 - Courtyard 2	1	2	0	0	1	192	0	189	0	3	3	0	0	3402	0	0	189	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-33	Act 1 - Cathedral	1	2	1	1	1	192	0	0	0	192	192	0	0	0	0	0	0	0	seed=0 diff=0 server=error:missing archive member DATA\GLOBAL\TILES\<mod>\Act1\Cathedrl\Cathy3.ds1 declared by data\global\excel\lvlprest.bin from compiled from the text tables, ordinal 257, slot 0
-34	Act 1 - Catacombs 1	1	1	0	1	0	192	0	189	0	3	3	0	0	0	0	0	189	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-35	Act 1 - Catacombs 2	1	1	0	1	0	192	0	189	0	3	3	0	0	36	0	18	189	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-36	Act 1 - Catacombs 3	1	1	0	1	0	192	0	189	0	3	3	0	0	138	0	69	189	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-37	Act 1 - Catacombs 4	1	2	0	1	1	192	189	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-38	Act 1 - Tristram	1	2	0	0	1	192	0	189	0	3	3	0	0	13608	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-39	Act 1 - Moo Moo Farm	1	3	0	0	0	192	0	0	0	192	192	0	0	0	0	0	0	0	seed=0 diff=0 server=error:missing archive member DATA\GLOBAL\TILES\<mod>\Act1\Outdoors\Bivouac.ds1 declared by data\global\excel\lvlprest.bin from compiled from the text tables, ordinal 50, slot 0
+2	Act 1 - Wilderness 1	1	3	0	0	0	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=1973e84b52dff008 engine=12bf79dc67b3eb39
+3	Act 1 - Wilderness 2	1	3	0	0	0	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=9933ca19828b29c7 engine=95a97f0bb3c0eca4
+4	Act 1 - Wilderness 3	1	3	0	0	0	192	6	186	0	0	0	0	0	0	0	0	186	0	seed=1 diff=0 collision_fnv1a64 server=6c0fad98d1da6197 engine=c29b7f67035f9e43
+5	Act 1 - Wilderness 4	1	3	0	0	0	192	54	138	0	0	0	0	0	0	0	0	138	0	seed=1 diff=0 collision_fnv1a64 server=837ed597d2a19446 engine=d29d06fdba09e0e3
+6	Act 1 - Wilderness 5	1	3	0	0	0	192	33	159	0	0	0	0	0	0	0	0	159	0	seed=1 diff=0 collision_fnv1a64 server=749011217a23ea4f engine=5822111faa5c2dba
+7	Act 1 - Wilderness 6	1	3	0	0	0	192	0	192	0	0	0	0	0	5334	117	0	192	0	seed=1 diff=0 collision_fnv1a64 server=263e7cd83012552e engine=7c718027846b43b5; rooms geom=24 preset_ds1=1
+8	Act 1 - Cave 1	1	1	0	0	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+9	Act 1 - Cave 2	1	1	0	0	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+10	Act 1 - Cave 3	1	1	0	1	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+11	Act 1 - Cave 4	1	1	0	1	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+12	Act 1 - Cave 5	1	1	0	1	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+13	Act 1 - Cave 2 Treasure	1	2	1	1	1	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=cf7c7eeeba30f027 engine=77c617de3ff1b465
+14	Act 1 - Cave 3 Treasure	1	2	1	1	1	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+15	Act 1 - Cave 4 Treasure	1	2	1	1	1	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+16	Act 1 - Cave 5 Treasure	1	2	1	1	1	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+17	Act 1 - Graveyard	1	3	0	0	0	192	0	192	0	0	0	0	0	0	192	0	39	0	seed=1 diff=0 rooms geom=0 preset_ds1=1
+18	Act 1 - Crypt 1 A	1	2	1	1	1	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=060a7bc9bcdff4e4 engine=6153840e7c8aaab3
+19	Act 1 - Crypt 2 A	1	1	0	1	0	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=2740206daf0d125c engine=6a9de9ab80514e28
+20	Act 1 - Tower 2	1	2	0	0	1	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+21	Act 1 - Crypt 3 A	1	1	0	1	0	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=50fd860fd3d37b5f engine=5f61992532ffdadf
+22	Act 1 - Crypt 3 B	1	1	0	1	0	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=28b4ef40bed395ae engine=149efe68845abfee
+23	Act 1 - Crypt 3 C	1	1	0	1	0	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=a512a3fbeb676705 engine=466fd703c1c173f5
+24	Act 1 - Crypt 3 D	1	1	0	1	0	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=3b709d732804ff65 engine=ae8f577124a206ad
+25	Act 1 - Crypt 3 E	1	2	0	0	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+26	Act 1 - Monastery	1	2	0	0	1	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+27	Act 1 - Courtyard 1	1	2	0	0	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+28	Act 1 - Barracks	1	1	0	1	0	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=39d5ac5614d7930f engine=5256527d1d4250fd
+29	Act 1 - Jail 1	1	1	0	1	0	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=688a108fe220f2f6 engine=351d6dcff8b953f1
+30	Act 1 - Jail 2	1	1	0	1	0	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=ab2cfc4d815e2ab4 engine=5e3493a69656d625
+31	Act 1 - Jail 3	1	1	0	1	0	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=bd879067086f2194 engine=ff34823aabb98b67
+32	Act 1 - Courtyard 2	1	2	0	0	1	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=4c5699a4037d73d2 engine=6cf4dc3e2791839e
+33	Act 1 - Cathedral	1	2	1	1	1	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+34	Act 1 - Catacombs 1	1	1	0	1	0	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=7e0b4cb6b160bba9 engine=42af8473ffb4c023
+35	Act 1 - Catacombs 2	1	1	0	1	0	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=d20d29b328913314 engine=7a78ceba8414fb33
+36	Act 1 - Catacombs 3	1	1	0	1	0	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=87c5c590d13f8f07 engine=7f6328e7f1d0a4da
+37	Act 1 - Catacombs 4	1	2	0	1	1	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+38	Act 1 - Tristram	1	2	0	0	1	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+39	Act 1 - Moo Moo Farm	1	3	0	0	0	192	81	111	0	0	0	0	0	0	0	0	111	0	seed=2 diff=0 collision_fnv1a64 server=acca494aa5523b95 engine=af81fc189fbfc6e0
 40	Act 2 - Town	2	2	0	0	0	192	0	0	192	0	0	0	0	0	0	0	0	0	0
-41	Act 2 - Desert 1	2	3	0	0	0	192	0	189	0	3	3	0	0	23820	0	0	189	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-42	Act 2 - Desert 2	2	3	0	0	0	192	0	189	0	3	3	0	0	29712	0	0	189	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-43	Act 2 - Desert 3	2	3	0	0	0	192	0	189	0	3	3	0	0	29298	0	0	189	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-44	Act 2 - Desert 4	2	3	0	0	0	192	0	189	0	3	3	0	0	30744	0	0	189	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-45	Act 2 - Desert 5	2	3	0	0	0	192	0	189	0	3	3	0	0	6048	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-46	Act 2 - Valley of the Kings	2	3	0	0	0	192	0	189	0	3	3	0	0	25260	0	0	189	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-47	Act 2 - Sewer 1 A	2	1	0	0	0	192	0	189	0	3	3	0	0	378	0	189	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-48	Act 2 - Sewer 1 B	2	1	0	0	0	192	189	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-49	Act 2 - Sewer 1 C	2	1	0	0	0	192	189	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-50	Act 2 - Harem	2	2	1	1	1	192	0	0	0	192	192	0	0	0	0	0	0	0	seed=0 diff=0 server=error:missing archive member DATA\GLOBAL\TILES\<mod>\Act2\Palace\Harem2.ds1 declared by data\global\excel\lvlprest.bin from compiled from the text tables, ordinal 353, slot 0 en
-51	Act 2 - Corrupt Harem 1	2	1	0	1	0	192	189	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-52	Act 2 - Basement 1	2	1	0	1	0	192	0	189	0	3	3	0	0	0	0	0	189	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-53	Act 2 - Basement 2	2	1	0	1	0	192	0	189	0	3	3	0	0	0	0	0	189	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-54	Act 2 - Basement 3	2	1	0	1	0	192	189	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-55	Act 2 - Tomb 1 A	2	1	0	1	0	192	70	119	0	3	3	0	0	0	0	0	119	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-56	Act 2 - Tomb 2 A	2	1	0	0	0	192	36	153	0	3	3	0	0	0	0	0	153	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-57	Act 2 - Tomb 2 B	2	1	0	0	0	192	120	69	0	3	3	0	0	0	0	0	69	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-58	Act 2 - Tomb 3 A	2	1	0	0	0	192	30	159	0	3	3	0	0	0	0	0	159	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-59	Act 2 - Tomb 1 Treasure	2	2	1	1	1	192	0	0	0	192	192	0	0	0	0	0	0	0	seed=0 diff=0 server=error:missing archive member DATA\GLOBAL\TILES\expansion\ghetto\cypherpunk.ds1 declared by data\global\excel\lvlprest.bin from compiled from the text tables, ordinal 1099, slot 0
-60	Act 2 - Tomb 2 Treasure	2	2	1	1	1	192	0	0	0	192	192	0	0	0	0	0	0	0	seed=0 diff=0 server=error:missing archive member DATA\GLOBAL\TILES\expansion\dystopic\desertpeak.ds1 declared by data\global\excel\lvlprest.bin from compiled from the text tables, ordinal 1098, slot
-61	Act 2 - Tomb 3 Treasure	2	1	0	0	0	192	189	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-62	Act 2 - Lair 1 A	2	1	0	0	0	192	9	180	0	3	3	0	0	0	0	0	180	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-63	Act 2 - Lair 1 B	2	1	0	0	0	192	18	171	0	3	3	0	0	0	0	0	171	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-64	Act 2 - Lair 1 Treasure	2	1	0	0	0	192	0	0	0	192	192	0	0	0	0	0	0	0	seed=0 diff=0 server=error:missing archive member DATA\GLOBAL\TILES\<mod>\Act2\Maggot\MagQueen.ds1 declared by data\global\excel\lvlprest.bin from compiled from the text tables, ordinal 509, slot 0
-65	Act 2 - Sewer 2 A	2	2	1	1	1	192	0	0	0	192	192	0	0	0	0	0	0	0	seed=0 diff=0 server=error:missing archive member DATA\GLOBAL\TILES\Act2\Arcane\belial.ds1 declared by data\global\excel\lvlprest.bin from compiled from the text tables, ordinal 1092, slot 0 engine=er
-66	Act 2 - Tomb Tal 1	2	1	0	0	0	192	60	129	0	3	3	0	0	0	0	0	129	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-67	Act 2 - Tomb Tal 2	2	1	0	0	0	192	42	147	0	3	3	0	0	0	0	0	147	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-68	Act 2 - Tomb Tal 3	2	1	0	0	0	192	78	111	0	3	3	0	0	0	0	0	111	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-69	Act 2 - Tomb Tal 4	2	1	0	0	0	192	69	120	0	3	3	0	0	0	0	0	120	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-70	Act 2 - Tomb Tal 5	2	1	0	0	0	192	63	126	0	3	3	0	0	0	0	0	126	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-71	Act 2 - Tomb Tal 6	2	1	0	0	0	192	90	99	0	3	3	0	0	0	0	0	99	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-72	Act 2 - Tomb Tal 7	2	1	0	0	0	192	36	153	0	3	3	0	0	0	0	0	153	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-73	Act 2 - Duriel's Lair	2	2	1	1	1	192	0	0	0	192	192	0	0	0	0	0	0	0	seed=0 diff=0 server=error:missing archive member DATA\GLOBAL\TILES\<mod>\Act2\Tomb\Duriel.ds1 declared by data\global\excel\lvlprest.bin from compiled from the text tables, ordinal 481, slot 0 engi
-74	Act 2 - Arcane	2	1	0	0	0	192	189	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
+41	Act 2 - Desert 1	2	3	0	0	0	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=90e5f9ce6b0e80f1 engine=70d4b796cc7b4b75
+42	Act 2 - Desert 2	2	3	0	0	0	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=376e04f62224d7fa engine=c49a4475c31bf217
+43	Act 2 - Desert 3	2	3	0	0	0	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=c2c96d338ccfaf54 engine=84c44ecb8f3c6c68
+44	Act 2 - Desert 4	2	3	0	0	0	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=001c0839ecb9e39a engine=ddcd01c3b7db33bf
+45	Act 2 - Desert 5	2	3	0	0	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+46	Act 2 - Valley of the Kings	2	3	0	0	0	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=63be35669e4278d1 engine=8e36df78c7ac3adf
+47	Act 2 - Sewer 1 A	2	1	0	0	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+48	Act 2 - Sewer 1 B	2	1	0	0	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+49	Act 2 - Sewer 1 C	2	1	0	0	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+50	Act 2 - Harem	2	2	1	1	1	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+51	Act 2 - Corrupt Harem 1	2	1	0	1	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+52	Act 2 - Basement 1	2	1	0	1	0	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=9b0790f12fc90493 engine=244ac8db35909cef
+53	Act 2 - Basement 2	2	1	0	1	0	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=7c55f9108d963245 engine=487e259a6c6f99d1
+54	Act 2 - Basement 3	2	1	0	1	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+55	Act 2 - Tomb 1 A	2	1	0	1	0	192	70	122	0	0	0	0	0	0	0	0	122	0	seed=1 diff=0 collision_fnv1a64 server=002f6474a2b63794 engine=1c6600875d290cb3
+56	Act 2 - Tomb 2 A	2	1	0	0	0	192	39	153	0	0	0	0	0	0	0	0	153	0	seed=1 diff=0 collision_fnv1a64 server=e778142640de52bc engine=225775c4e094b4c6
+57	Act 2 - Tomb 2 B	2	1	0	0	0	192	120	72	0	0	0	0	0	0	0	0	72	0	seed=2 diff=0 collision_fnv1a64 server=e553103318487ded engine=c336761897d72f5e
+58	Act 2 - Tomb 3 A	2	1	0	0	0	192	33	159	0	0	0	0	0	0	0	0	159	0	seed=1 diff=0 collision_fnv1a64 server=3ddf6c004ccb7583 engine=5a1bb448bfa89243
+59	Act 2 - Tomb 1 Treasure	2	2	1	1	1	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=03ef70dcd36f4e47 engine=8b96f5e80a1be9ad
+60	Act 2 - Tomb 2 Treasure	2	2	1	1	1	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=d4ae1e62074eb8f0 engine=e6d3b46e4a2f1c14
+61	Act 2 - Tomb 3 Treasure	2	1	0	0	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+62	Act 2 - Lair 1 A	2	1	0	0	0	192	9	183	0	0	0	0	0	0	0	0	183	0	seed=1 diff=0 collision_fnv1a64 server=d513242e97e3a8ad engine=dd829e43cc76a989
+63	Act 2 - Lair 1 B	2	1	0	0	0	192	18	174	0	0	0	0	0	0	0	0	174	0	seed=1 diff=0 collision_fnv1a64 server=265efe0a3e8a234e engine=7af3a766fc2c66aa
+64	Act 2 - Lair 1 Treasure	2	1	0	0	0	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=ba1a3ebd16805775 engine=f5e18ef3fb23ac11
+65	Act 2 - Sewer 2 A	2	2	1	1	1	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=dd2fc1eef3cb5da2 engine=14faf1447f9aa637
+66	Act 2 - Tomb Tal 1	2	1	0	0	0	192	63	129	0	0	0	0	0	0	0	0	129	0	seed=1 diff=0 collision_fnv1a64 server=c0c6f77f8c7b8364 engine=5ccd5ec03668c79d
+67	Act 2 - Tomb Tal 2	2	1	0	0	0	192	42	150	0	0	0	0	0	0	0	0	150	0	seed=1 diff=0 collision_fnv1a64 server=5cd376fa61bc6589 engine=708c306f5bddb2b1
+68	Act 2 - Tomb Tal 3	2	1	0	0	0	192	78	114	0	0	0	0	0	0	0	0	114	0	seed=3 diff=0 collision_fnv1a64 server=500e6b58570d3ceb engine=3e168a7b3e863779
+69	Act 2 - Tomb Tal 4	2	1	0	0	0	192	72	120	0	0	0	0	0	0	0	0	120	0	seed=2 diff=0 collision_fnv1a64 server=5cd5524039dd386a engine=c4fa9ac56759891c
+70	Act 2 - Tomb Tal 5	2	1	0	0	0	192	63	129	0	0	0	0	0	0	0	0	129	0	seed=2 diff=0 collision_fnv1a64 server=a5a696265b270f8e engine=8e8c5df5b217bb00
+71	Act 2 - Tomb Tal 6	2	1	0	0	0	192	93	99	0	0	0	0	0	0	0	0	99	0	seed=2 diff=0 collision_fnv1a64 server=5715a64ecb33272a engine=43864284ee5838a8
+72	Act 2 - Tomb Tal 7	2	1	0	0	0	192	36	156	0	0	0	0	0	0	0	0	156	0	seed=1 diff=0 collision_fnv1a64 server=4f818b45215d9a20 engine=6b0fa068edbd91ae
+73	Act 2 - Duriel's Lair	2	2	1	1	1	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+74	Act 2 - Arcane	2	1	0	0	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
 75	Act 3 - Town	3	2	0	0	1	192	0	0	192	0	0	0	0	0	0	0	0	0	0
-76	Act 3 - Jungle 1	3	3	0	0	0	192	0	189	0	3	3	0	0	70080	0	0	189	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-77	Act 3 - Jungle 2	3	3	0	0	0	192	0	189	0	3	3	0	0	64800	0	0	189	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-78	Act 3 - Jungle 3	3	3	0	0	0	192	0	189	0	3	3	0	0	65856	0	0	189	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-79	Act 3 - Kurast 1	3	3	0	0	0	192	0	189	0	3	3	0	0	30240	0	0	189	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-80	Act 3 - Kurast 2	3	3	0	0	0	192	0	189	0	3	3	0	0	30240	0	0	189	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-81	Act 3 - Kurast 3	3	3	0	0	0	192	0	189	0	3	3	0	0	30240	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-82	Act 3 - Kurast 4	3	3	0	0	0	192	0	189	0	3	3	0	0	4536	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-83	Act 3 - Travincal	3	3	0	0	0	192	0	189	0	3	3	0	0	24192	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-84	Act 3 - Spider 1	3	2	1	1	1	192	0	0	0	192	192	0	0	0	0	0	0	0	seed=0 diff=0 server=error:missing archive member DATA\GLOBAL\TILES\Act3\Kurast\excelsior3.ds1 declared by data\global\excel\lvlprest.bin from compiled from the text tables, ordinal 1093, slot 0 engin
-85	Act 3 - Spider 2	3	1	0	0	0	192	189	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-86	Act 3 - Dungeon 1 A	3	1	0	1	0	192	0	189	0	3	3	0	0	3024	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-87	Act 3 - Dungeon 1 B	3	1	0	1	0	192	0	189	0	3	3	0	0	3024	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-88	Act 3 - Dungeon 2 A	3	1	0	1	0	192	0	189	0	3	3	0	0	3024	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-89	Act 3 - Dungeon 2 B	3	1	0	1	0	192	0	189	0	3	3	0	0	3024	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-90	Act 3 - Dungeon 1 Treasure	3	2	1	1	0	192	0	0	0	192	192	0	0	0	0	0	0	0	seed=0 diff=0 server=error:missing archive member DATA\GLOBAL\TILES\<mod>\Act3\Jungle\DungRm6A.ds1 declared by data\global\excel\lvlprest.bin from compiled from the text tables, ordinal 703, slot 0
-91	Act 3 - Dungeon 2 Treasure	3	2	0	1	0	192	0	189	0	3	3	0	0	9450	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-92	Act 3 - Sewer 1	3	1	0	0	0	192	0	189	0	3	3	0	0	1134	0	189	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-93	Act 3 - Sewer 2	3	2	0	0	1	192	189	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-94	Act 3 - Temple 1	3	2	0	0	0	192	189	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-95	Act 3 - Temple 2	3	2	1	1	1	192	0	0	0	192	192	0	0	0	0	0	0	0	seed=0 diff=0 server=error:missing archive member DATA\GLOBAL\TILES\expansion\glados\glados.ds1 declared by data\global\excel\lvlprest.bin from compiled from the text tables, ordinal 749, slot 0 engin
-96	Act 3 - Temple 3	3	2	1	1	0	192	0	0	0	192	192	0	0	0	0	0	0	0	seed=0 diff=0 server=error:missing archive member DATA\GLOBAL\TILES\<mod>\Act3\Temple\Temple5.ds1 declared by data\global\excel\lvlprest.bin from compiled from the text tables, ordinal 750, slot 0 e
-97	Act 3 - Temple 4	3	2	0	0	0	192	189	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-98	Act 3 - Temple 5	3	2	1	1	1	192	0	0	0	192	192	0	0	0	0	0	0	0	seed=0 diff=0 server=error:missing archive member DATA\GLOBAL\TILES\expansion\redsquare\moskvich.ds1 declared by data\global\excel\lvlprest.bin from compiled from the text tables, ordinal 1096, slot 0
-99	Act 3 - Temple 6	3	2	0	1	0	192	189	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-100	Act 3 - Mephisto 1	3	1	0	1	0	192	189	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-101	Act 3 - Mephisto 2	3	1	0	1	0	192	183	6	0	3	3	0	0	0	0	0	6	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-102	Act 3 - Mephisto 3	3	2	0	0	1	192	189	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
+76	Act 3 - Jungle 1	3	3	0	0	0	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=df01a8fd26a47db4 engine=3b8c8e90c1f8ff35
+77	Act 3 - Jungle 2	3	3	0	0	0	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=523a97545b785061 engine=4d916c6b3834f1f4
+78	Act 3 - Jungle 3	3	3	0	0	0	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=5ceea616da811e2b engine=e9b475d2e73c7b07
+79	Act 3 - Kurast 1	3	3	0	0	0	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=1a3a0d9fc310396f engine=7183504f69d7db06
+80	Act 3 - Kurast 2	3	3	0	0	0	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=b2e664c60b8bb4c9 engine=842af090d5692064
+81	Act 3 - Kurast 3	3	3	0	0	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+82	Act 3 - Kurast 4	3	3	0	0	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+83	Act 3 - Travincal	3	3	0	0	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+84	Act 3 - Spider 1	3	2	1	1	1	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=d1a597ecb3cef12f engine=d6f03fff63aaba99
+85	Act 3 - Spider 2	3	1	0	0	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+86	Act 3 - Dungeon 1 A	3	1	0	1	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+87	Act 3 - Dungeon 1 B	3	1	0	1	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+88	Act 3 - Dungeon 2 A	3	1	0	1	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+89	Act 3 - Dungeon 2 B	3	1	0	1	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+90	Act 3 - Dungeon 1 Treasure	3	2	1	1	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+91	Act 3 - Dungeon 2 Treasure	3	2	0	1	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+92	Act 3 - Sewer 1	3	1	0	0	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+93	Act 3 - Sewer 2	3	2	0	0	1	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+94	Act 3 - Temple 1	3	2	0	0	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+95	Act 3 - Temple 2	3	2	1	1	1	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=70069867dbfac6a2 engine=9b33d8b29ea04163
+96	Act 3 - Temple 3	3	2	1	1	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+97	Act 3 - Temple 4	3	2	0	0	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+98	Act 3 - Temple 5	3	2	1	1	1	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=c3f1f1a11f255b9c engine=ac12d2d722d99490
+99	Act 3 - Temple 6	3	2	0	1	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+100	Act 3 - Mephisto 1	3	1	0	1	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+101	Act 3 - Mephisto 2	3	1	0	1	0	192	186	6	0	0	0	0	0	0	0	0	6	0	seed=36 diff=0 collision_fnv1a64 server=738da8052b624c8e engine=c7d3c2acba73f8f3
+102	Act 3 - Mephisto 3	3	2	0	0	1	192	192	0	0	0	0	0	0	0	0	0	0	0	0
 103	Act 4 - Town	4	2	0	0	1	192	0	0	192	0	0	0	0	0	0	0	0	0	0
-104	Act 4 - Mesa 1	4	3	0	0	0	192	0	189	0	3	3	0	0	28602	0	0	108	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-105	Act 4 - Mesa 2	4	3	0	0	0	192	0	189	0	3	3	0	0	28434	0	0	114	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-106	Act 4 - Mesa 3	4	3	0	0	0	192	0	189	0	3	3	0	0	28104	0	0	108	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-107	Act 4 - Lava 1	4	1	0	0	0	192	0	189	0	3	3	0	0	113346	0	189	180	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-108	Act 4 - Diablo 1	4	3	0	0	0	192	0	0	0	192	192	0	0	0	0	0	0	0	seed=0 diff=0 server=error:missing archive member DATA\GLOBAL\TILES\<mod>\Act4\Diab\Heart.ds1 declared by data\global\excel\lvlprest.bin from compiled from the text tables, ordinal 862, slot 0 engin
+104	Act 4 - Mesa 1	4	3	0	0	0	192	81	111	0	0	0	0	0	0	0	0	111	0	seed=1 diff=0 collision_fnv1a64 server=b4f4ad15150f27ff engine=21ad36d00f62fd7f
+105	Act 4 - Mesa 2	4	3	0	0	0	192	78	114	0	0	0	0	0	0	0	0	114	0	seed=3 diff=0 collision_fnv1a64 server=65eb37a2c42674d2 engine=f75a5b9a62d3bad2
+106	Act 4 - Mesa 3	4	3	0	0	0	192	84	108	0	0	0	0	0	0	0	0	108	0	seed=1 diff=0 collision_fnv1a64 server=c49e66fbf8ae4524 engine=581a1eadccbb6d04
+107	Act 4 - Lava 1	4	1	0	0	0	192	0	192	0	0	0	0	0	113922	0	192	183	0	seed=1 diff=0 collision_fnv1a64 server=54289ae9361fb82f engine=aee0da7b75f05957; warps server=2 engine=2; rooms geom=570 preset_ds1=0
+108	Act 4 - Diablo 1	4	3	0	0	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
 109	Act 5 - Town	5	2	1	0	1	192	0	0	192	0	0	0	0	0	0	0	0	0	0
-110	Act 5 - Siege 1	5	3	0	0	0	192	0	189	0	3	3	0	0	68040	0	0	189	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-111	Act 5 - Barricade 1	5	3	0	0	0	192	0	189	0	3	3	0	0	50130	0	0	189	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-112	Act 5 - Barricade 2	5	3	0	0	0	192	0	189	0	3	3	0	0	49032	0	0	189	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-113	Act 5 - Ice Cave 1	5	1	0	1	0	192	189	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-114	Act 5 - Ice Cave 1A	5	1	0	0	0	192	189	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-115	Act 5 - Ice Cave 2	5	1	0	1	0	192	189	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-116	Act 5 - Ice Cave 2A	5	2	1	1	1	192	0	0	0	192	192	0	0	0	0	0	0	0	seed=0 diff=0 server=error:missing archive member DATA\GLOBAL\TILES\expansion\icecave\rockisdead.ds1 declared by data\global\excel\lvlprest.bin from compiled from the text tables, ordinal 1094, slot 0
-117	Act 5 - Barricade Snow	5	3	0	0	0	192	0	189	0	3	3	0	0	52440	0	0	189	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-118	Act 5 - Ice Cave 3	5	1	0	1	0	192	189	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-119	Act 5 - Ice Cave 3A	5	1	0	0	0	192	189	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-120	Act 5 - Mountain Top	5	2	0	0	1	192	0	189	0	3	3	0	0	0	0	0	189	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-121	Act 5 - Temple Entrance	5	2	0	0	1	192	27	162	0	3	3	0	0	0	0	0	162	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-122	Act 5 - Temple 1	5	1	0	1	0	192	0	189	0	3	3	0	0	0	0	0	189	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-123	Act 5 - Temple 2	5	1	0	1	0	192	0	189	0	3	3	0	0	0	0	0	189	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-124	Act 5 - Temple Boss	5	2	0	0	0	192	0	189	0	3	3	0	0	45738	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-125	Act 5 - Hell 1	5	2	1	1	1	192	0	0	0	192	192	0	0	0	0	0	0	0	seed=0 diff=0 server=error:missing archive member DATA\GLOBAL\TILES\expansion\voodoo\macumba.ds1 declared by data\global\excel\lvlprest.bin from compiled from the text tables, ordinal 1100, slot 0 eng
-126	Act 5 - Hell 2	5	2	1	1	1	192	0	0	0	192	192	0	0	0	0	0	0	0	seed=0 diff=0 server=error:missing archive member DATA\GLOBAL\TILES\expansion\terror\borgir.ds1 declared by data\global\excel\lvlprest.bin from compiled from the text tables, ordinal 1101, slot 0 engi
-127	Act 5 - Hell 3	5	2	1	1	1	192	0	0	0	192	192	0	0	0	0	0	0	0	seed=0 diff=0 server=error:missing archive member DATA\GLOBAL\TILES\expansion\zakarum\charismatic.ds1 declared by data\global\excel\lvlprest.bin from compiled from the text tables, ordinal 1095, slot
-128	Act 5 - Baal Temple 1	5	1	0	0	0	192	189	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-129	Act 5 - Baal Temple 2	5	1	0	0	0	192	189	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-130	Act 5 - Baal Temple 3	5	1	0	0	0	192	189	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-131	Act 5 - Throne Room	5	2	0	0	1	192	189	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-132	Act 5 - World Stone	5	2	0	1	1	192	189	0	0	3	3	0	0	0	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-133	Act 5 - Pandemonium 1	5	1	0	0	0	192	0	189	0	3	3	0	0	262	1342	18	189	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-134	Act 5 - Pandemonium 2	5	3	0	0	0	192	0	189	0	3	3	0	0	26790	0	0	189	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-135	Act 5 - Pandemonium 3	5	1	0	0	0	192	0	189	0	3	3	0	0	51030	0	0	189	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-136	Act 5 - Pandemonium Finale	5	2	0	0	1	192	0	189	0	3	3	0	0	13608	0	0	0	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
-137	Act 5 - Colossal Summit	5	2	0	0	1	192	0	189	0	3	3	0	0	0	0	0	189	0	seed=0 diff=0 server=ok: engine=error:user seed: ZeroSeed
+110	Act 5 - Siege 1	5	3	0	0	0	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=5b6f510037c202d3 engine=877918f939acfa62
+111	Act 5 - Barricade 1	5	3	0	0	0	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=e9aeab09dbc1c9da engine=49467262e70390c5
+112	Act 5 - Barricade 2	5	3	0	0	0	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=a6f4758a524deab1 engine=d90577ef3f69cc98
+113	Act 5 - Ice Cave 1	5	1	0	1	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+114	Act 5 - Ice Cave 1A	5	1	0	0	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+115	Act 5 - Ice Cave 2	5	1	0	1	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+116	Act 5 - Ice Cave 2A	5	2	1	1	1	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+117	Act 5 - Barricade Snow	5	3	0	0	0	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=04843a7b11468b1a engine=0323077c0fa248a0
+118	Act 5 - Ice Cave 3	5	1	0	1	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+119	Act 5 - Ice Cave 3A	5	1	0	0	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+120	Act 5 - Mountain Top	5	2	0	0	1	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=b4004edf880172d9 engine=172929d10ff11821
+121	Act 5 - Temple Entrance	5	2	0	0	1	192	27	165	0	0	0	0	0	0	0	0	165	0	seed=3 diff=0 collision_fnv1a64 server=fa83e1a1d0fa1605 engine=bcb43c3182c540ce
+122	Act 5 - Temple 1	5	1	0	1	0	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=6b9664d662062ebe engine=114d5446ab19d476
+123	Act 5 - Temple 2	5	1	0	1	0	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=4b0f8a16efca38c9 engine=7b47895d3eb3c659
+124	Act 5 - Temple Boss	5	2	0	0	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+125	Act 5 - Hell 1	5	2	1	1	1	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=b9d6e416ba65a85b engine=79d46b8c4c7c76ae
+126	Act 5 - Hell 2	5	2	1	1	1	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=33057d0b240b6517 engine=2fe8ce8552b5a30c
+127	Act 5 - Hell 3	5	2	1	1	1	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=5aef4d54f1701b28 engine=1b6e4a3facea3dd4
+128	Act 5 - Baal Temple 1	5	1	0	0	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+129	Act 5 - Baal Temple 2	5	1	0	0	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+130	Act 5 - Baal Temple 3	5	1	0	0	0	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+131	Act 5 - Throne Room	5	2	0	0	1	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+132	Act 5 - World Stone	5	2	0	1	1	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+133	Act 5 - Pandemonium 1	5	1	0	0	0	192	0	192	0	0	0	0	0	263	1364	18	192	0	seed=1 diff=0 collision_fnv1a64 server=e6ca91813434fd9c engine=103390700b108735; rooms geom=0 preset_ds1=3
+134	Act 5 - Pandemonium 2	5	3	0	0	0	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=0189700c9ec42b8e engine=8d739d1e760a1a79
+135	Act 5 - Pandemonium 3	5	1	0	0	0	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=1d95dc2d0192b4d6 engine=43700b8ac71efd29
+136	Act 5 - Pandemonium Finale	5	2	0	0	1	192	192	0	0	0	0	0	0	0	0	0	0	0	0
+137	Act 5 - Colossal Summit	5	2	0	0	1	192	0	192	0	0	0	0	0	0	0	0	192	0	seed=1 diff=0 collision_fnv1a64 server=6be7bf336b3cac2d engine=2a7cd682ed8b9156

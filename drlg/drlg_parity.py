@@ -213,7 +213,7 @@ def build_parser():
     p.add_argument("--mods-dir")
     p.add_argument("--data-profile")
     p.add_argument("--levels", default="all")
-    p.add_argument("--seeds", default="0..63")
+    p.add_argument("--seeds", default="1..64", help="seed 0 is rejected by the engine (ZeroSeed), so the default starts at 1")
     p.add_argument("--diffs", default="0..2")
     p.add_argument("--levels-tsv", help="manifest to join (default: levels.tsv beside this script)")
     p.add_argument("--out-tsv")

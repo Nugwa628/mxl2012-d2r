@@ -149,20 +149,28 @@ class LiveMode(Base):
         return p
 
     def test_live_runs_and_saves(self):
-        body = ("a = sys.argv[1:]\nassert a[a.index('--seeds') + 1] == '0..1' and a[a.index('--diff') + 1] == '0..2'\n"
+        body = ("a = sys.argv[1:]\nassert a[a.index('--seeds') + 1] == '1..2' and a[a.index('--diff') + 1] == '0..2'\n"
                 "assert a[a.index('--mods-dir') + 1] == 'MODS'\nsys.stdout.write(%r)\n")
-        lines = dump(line(seed=0), line(seed=1))
+        lines = dump(line(seed=1), line(seed=2))
         srv = self.stub("srv", body % lines)
         eng = self.stub("eng", body % lines.replace("x_walkable", "x_other"))
         save_s, save_e = self.path("s.out"), self.path("e.out")
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            rc = drlg_parity.main(["--server-bin", srv, "--engine-bin", eng, "--seeds", "0..1", "--mods-dir", "MODS",
+            rc = drlg_parity.main(["--server-bin", srv, "--engine-bin", eng, "--seeds", "1..2", "--mods-dir", "MODS",
                                    "--save-server-jsonl", save_s, "--save-engine-jsonl", save_e])
         self.assertEqual(rc, 0, err.getvalue())
         with open(save_s, encoding="utf-8") as fh:
             self.assertEqual(fh.read(), lines)
         self.assertTrue(os.path.exists(save_e))
+
+    def test_default_seeds_skip_the_zero_seed(self):
+        self.assertEqual(drlg_parity.build_parser().get_default("seeds"), "1..64")
+        body = "a = sys.argv[1:]\nassert a[a.index('--seeds') + 1] == '1..64'\nsys.stdout.write(%r)\n"
+        srv = self.stub("srv", body % dump(line(seed=1)))
+        eng = self.stub("eng", body % dump(line(seed=1)))
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(drlg_parity.main(["--server-bin", srv, "--engine-bin", eng]), 0)
 
     def test_live_mismatch_and_failing_binary(self):
         srv = self.stub("srv", "sys.stdout.write(%r)\n" % dump(line()))
