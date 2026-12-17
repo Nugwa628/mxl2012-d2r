@@ -1,0 +1,791 @@
+#![cfg(unix)]
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::os::unix::fs::{symlink, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use launcher_core::brand::Brand;
+use launcher_core::error::Error;
+use launcher_core::launch::SCRUB_ENV;
+use launcher_core::platform::Platform;
+use launcher_core::play_linux::{
+    cmdline_matches_install, detect_installs_in, plan_play_in, plan_verify_data_in, LinuxPlatform,
+    DEFAULT_DLL_OVERRIDES,
+};
+use launcher_core::prefixes::{self, discover_prefixes_in};
+use launcher_core::types::{
+    LaunchCommand, LaunchConfig, PlayRequest, Runner, RunnerChoice, RunnerKind, SignInVerdict,
+    VerifyDataRequest,
+};
+use launcher_core::wine::{preflight_warnings, to_windows_path, HostEnv};
+
+const BRAND_EXAMPLE: &str = include_str!("../../../brand.example.json");
+const LIBRARY_FOLDERS: &str = include_str!("fixtures/linux/libraryfolders.vdf");
+const USER_REG: &str = include_str!("fixtures/linux/user-reg-signed-in.reg");
+
+fn brand() -> Brand {
+    Brand::from_str(BRAND_EXAMPLE).unwrap()
+}
+
+fn touch(path: &Path) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, b"x").unwrap();
+}
+
+fn make_executable(path: &Path) {
+    touch(path);
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// A prefix with `drive_c`, `dosdevices/c:` and `dosdevices/z:` (to `/`).
+fn make_prefix(prefix: &Path) {
+    fs::create_dir_all(prefix.join("drive_c")).unwrap();
+    fs::create_dir_all(prefix.join("dosdevices")).unwrap();
+    symlink("../drive_c", prefix.join("dosdevices/c:")).unwrap();
+    symlink("/", prefix.join("dosdevices/z:")).unwrap();
+}
+
+fn make_d2r(dir: &Path) {
+    touch(&dir.join("D2R.exe"));
+    touch(&dir.join(".build.info"));
+    fs::create_dir_all(dir.join("Data")).unwrap();
+}
+
+fn windows(unix: &Path) -> String {
+    format!("Z:{}", unix.to_str().unwrap().replace('/', "\\"))
+}
+
+fn host(home: &Path) -> HostEnv {
+    HostEnv { home: Some(home.to_path_buf()), path_dirs: vec![home.join("bin")], vars: BTreeMap::new() }
+}
+
+fn wine_runner(path: &Path) -> Runner {
+    Runner { kind: RunnerKind::Wine, path: path.to_path_buf(), name: "wine".to_string(), proton_path: None }
+}
+
+fn env_value<'a>(cmd: &'a LaunchCommand, key: &str) -> Option<&'a str> {
+    cmd.env_set.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+}
+
+fn names(runners: &[Runner]) -> Vec<String> {
+    runners.iter().map(|r| format!("{}:{}", r.kind, r.name)).collect()
+}
+
+// ------------------------------------------------------------------ to_windows_path
+
+#[test]
+fn drive_c_paths_become_c_paths() {
+    let tmp = tempfile::tempdir().unwrap();
+    let prefix = tmp.path().join("pfx");
+    make_prefix(&prefix);
+    let d2r = prefix.join("drive_c/Program Files (x86)/Diablo II Resurrected");
+    fs::create_dir_all(&d2r).unwrap();
+    assert_eq!(to_windows_path(&prefix, &d2r).unwrap(), r"C:\Program Files (x86)\Diablo II Resurrected");
+    assert_eq!(to_windows_path(&prefix, &d2r.join("Data/missing.bin")).unwrap(), r"C:\Program Files (x86)\Diablo II Resurrected\Data\missing.bin");
+    assert_eq!(to_windows_path(&prefix, &prefix.join("drive_c")).unwrap(), r"C:\");
+    assert_eq!(to_windows_path(&prefix, &prefix.join("drive_c/a/../b")).unwrap(), r"C:\b");
+}
+
+#[test]
+fn drive_c_matches_through_a_symlinked_prefix() {
+    let tmp = tempfile::tempdir().unwrap();
+    let real = tmp.path().join("real");
+    make_prefix(&real);
+    symlink(&real, tmp.path().join("alias")).unwrap();
+    touch(&real.join("drive_c/game/a.exe"));
+    assert_eq!(to_windows_path(&tmp.path().join("alias"), &real.join("drive_c/game/a.exe")).unwrap(), r"C:\game\a.exe");
+    assert_eq!(to_windows_path(&real, &tmp.path().join("alias/drive_c/game/a.exe")).unwrap(), r"C:\game\a.exe");
+}
+
+#[test]
+fn other_paths_use_the_z_drive() {
+    let tmp = tempfile::tempdir().unwrap();
+    let prefix = tmp.path().join("pfx");
+    make_prefix(&prefix);
+    assert_eq!(to_windows_path(&prefix, Path::new("/opt/example/app/client/d2r-client.exe")).unwrap(), r"Z:\opt\example\app\client\d2r-client.exe");
+    assert_eq!(to_windows_path(&prefix, Path::new("/")).unwrap(), r"Z:\");
+}
+
+#[test]
+fn the_longest_dosdevices_mapping_wins() {
+    let tmp = tempfile::tempdir().unwrap();
+    let prefix = tmp.path().join("pfx");
+    make_prefix(&prefix);
+    let games = tmp.path().join("games");
+    fs::create_dir_all(games.join("d2r")).unwrap();
+    symlink(&games, prefix.join("dosdevices/d:")).unwrap();
+    symlink("../../games/d2r", prefix.join("dosdevices/e:")).unwrap();
+    let exe = games.join("d2r/client/d2r-client.exe");
+    assert_eq!(to_windows_path(&prefix, &exe).unwrap(), r"E:\client\d2r-client.exe");
+    assert_eq!(to_windows_path(&prefix, &games.join("other/x.txt")).unwrap(), r"D:\other\x.txt");
+    assert_eq!(to_windows_path(&prefix, &tmp.path().join("elsewhere")).unwrap(), windows(&tmp.path().join("elsewhere")));
+}
+
+#[test]
+fn unmapped_and_relative_paths_are_clear_errors() {
+    let tmp = tempfile::tempdir().unwrap();
+    let prefix = tmp.path().join("pfx");
+    fs::create_dir_all(prefix.join("drive_c")).unwrap();
+    let err = to_windows_path(&prefix, Path::new("/opt/example/app")).unwrap_err();
+    assert!(matches!(err, Error::Launch(ref m) if m.contains("/opt/example/app") && m.contains("not reachable")), "{err}");
+    assert!(matches!(to_windows_path(&prefix, Path::new("relative/dir")), Err(Error::Launch(_))));
+    assert!(matches!(to_windows_path(Path::new("pfx"), Path::new("/opt/example/app")), Err(Error::Launch(_))));
+}
+
+// ------------------------------------------------------------------ wrap_command
+
+#[test]
+fn wrap_umu_run() {
+    let tmp = tempfile::tempdir().unwrap();
+    let env = host(tmp.path());
+    let runner = Runner {
+        kind: RunnerKind::UmuRun,
+        path: PathBuf::from("/opt/example/bin/umu-run"),
+        name: "umu-run".to_string(),
+        proton_path: Some(PathBuf::from("/opt/example/proton/GE-Proton10-3")),
+    };
+    let args = vec!["--d2r".to_string(), "realm".to_string()];
+    let cmd = env
+        .wrap_command(Path::new("/opt/example/pfx"), &runner, Path::new("/opt/example/app/client/x.exe"), &args, Path::new("/opt/example/app/client"), &[], &[])
+        .unwrap();
+    assert_eq!(cmd.program, PathBuf::from("/opt/example/bin/umu-run"));
+    assert_eq!(cmd.args, ["/opt/example/app/client/x.exe", "--d2r", "realm"]);
+    assert_eq!(cmd.cwd, PathBuf::from("/opt/example/app/client"));
+    assert_eq!(env_value(&cmd, "WINEPREFIX"), Some("/opt/example/pfx"));
+    assert_eq!(env_value(&cmd, "GAMEID"), Some("umu-default"));
+    assert_eq!(env_value(&cmd, "PROTONPATH"), Some("/opt/example/proton/GE-Proton10-3"));
+}
+
+#[test]
+fn wrap_umu_run_keeps_a_user_gameid() {
+    let tmp = tempfile::tempdir().unwrap();
+    let runner = Runner { kind: RunnerKind::UmuRun, path: PathBuf::from("/opt/example/bin/umu-run"), name: "umu-run".to_string(), proton_path: None };
+    let wrap = |env: &HostEnv, extra: &[(String, String)]| {
+        env.wrap_command(Path::new("/opt/example/pfx"), &runner, Path::new("/opt/example/x.exe"), &[], Path::new("/opt/example"), extra, &[]).unwrap()
+    };
+    let mut env = host(tmp.path());
+    assert_eq!(env_value(&wrap(&env, &[]), "PROTONPATH"), None);
+    env.vars.insert("GAMEID".to_string(), "umu-1234".to_string());
+    assert_eq!(env_value(&wrap(&env, &[]), "GAMEID"), None);
+    let extra = [("GAMEID".to_string(), "umu-77".to_string())];
+    let cmd = wrap(&host(tmp.path()), &extra);
+    assert_eq!(cmd.env_set.iter().filter(|(k, _)| k == "GAMEID").count(), 1);
+    assert_eq!(env_value(&cmd, "GAMEID"), Some("umu-77"));
+}
+
+#[test]
+fn wrap_proton_sets_the_compat_paths() {
+    let tmp = tempfile::tempdir().unwrap();
+    let steam = tmp.path().join("steam");
+    let root = steam.join("steamapps/common/Proton 9.0");
+    make_executable(&root.join("proton"));
+    fs::create_dir_all(steam.join("config")).unwrap();
+    let runner = Runner { kind: RunnerKind::Proton, path: root.clone(), name: "Proton 9.0".to_string(), proton_path: None };
+    let prefix = tmp.path().join("compat/1234/pfx");
+    let cmd = host(&tmp.path().join("nohome"))
+        .wrap_command(&prefix, &runner, Path::new("/opt/example/x.exe"), &["a".to_string()], Path::new("/opt/example"), &[], &[])
+        .unwrap();
+    assert_eq!(cmd.program, PathBuf::from("python3"));
+    assert_eq!(cmd.args, [root.join("proton").to_str().unwrap(), "run", "/opt/example/x.exe", "a"]);
+    assert_eq!(env_value(&cmd, "WINEPREFIX"), Some(prefix.to_str().unwrap()));
+    assert_eq!(env_value(&cmd, "STEAM_COMPAT_DATA_PATH"), Some(tmp.path().join("compat/1234").to_str().unwrap()));
+    assert_eq!(env_value(&cmd, "STEAM_COMPAT_CLIENT_INSTALL_PATH"), Some(steam.to_str().unwrap()));
+}
+
+#[test]
+fn wrap_proton_uses_the_default_steam_root_for_a_runner_outside_steam() {
+    let tmp = tempfile::tempdir().unwrap();
+    let steam = tmp.path().join(".local/share/Steam");
+    fs::create_dir_all(&steam).unwrap();
+    let runner = Runner { kind: RunnerKind::Proton, path: PathBuf::from("/opt/example/proton-custom"), name: "proton-custom".to_string(), proton_path: None };
+    let cmd = host(tmp.path())
+        .wrap_command(&tmp.path().join("c/pfx"), &runner, Path::new("/opt/example/x.exe"), &[], Path::new("/opt/example"), &[], &[])
+        .unwrap();
+    assert_eq!(cmd.args[0], "/opt/example/proton-custom/proton");
+    assert_eq!(env_value(&cmd, "STEAM_COMPAT_CLIENT_INSTALL_PATH"), Some(steam.to_str().unwrap()));
+}
+
+#[test]
+fn wrap_proton_rejects_a_prefix_without_pfx() {
+    let tmp = tempfile::tempdir().unwrap();
+    let runner = Runner { kind: RunnerKind::Proton, path: PathBuf::from("/opt/example/proton"), name: "proton".to_string(), proton_path: None };
+    for prefix in ["/opt/example/prefix", "/opt/example/pfx-old", "/pfx"] {
+        let err = host(tmp.path())
+            .wrap_command(Path::new(prefix), &runner, Path::new("/opt/example/x.exe"), &[], Path::new("/opt/example"), &[], &[])
+            .unwrap_err();
+        assert!(matches!(err, Error::Launch(ref m) if m.contains("pfx")), "{prefix}: {err}");
+    }
+}
+
+#[test]
+fn wrap_wine_merges_extra_and_removed_env() {
+    let tmp = tempfile::tempdir().unwrap();
+    let runner = wine_runner(Path::new("/opt/example/bin/wine"));
+    let extra = [("D2R_GAME".to_string(), r"Z:\opt\example\d2r".to_string()), ("WINEPREFIX".to_string(), "/opt/example/other".to_string())];
+    let remove = ["D2R_NO_MODS".to_string(), "D2R_GAME".to_string(), "D2R_NO_MODS".to_string()];
+    let cmd = host(tmp.path())
+        .wrap_command(Path::new("/opt/example/pfx"), &runner, Path::new("/opt/example/x.exe"), &["--flag".to_string()], Path::new("/opt/example"), &extra, &remove)
+        .unwrap();
+    assert_eq!(cmd.program, PathBuf::from("/opt/example/bin/wine"));
+    assert_eq!(cmd.args, ["/opt/example/x.exe", "--flag"]);
+    assert_eq!(env_value(&cmd, "WINEPREFIX"), Some("/opt/example/other"));
+    assert_eq!(env_value(&cmd, "D2R_GAME"), Some(r"Z:\opt\example\d2r"));
+    assert_eq!(cmd.env_remove, ["D2R_NO_MODS"]);
+    assert_eq!(cmd.env_set.len(), 2);
+}
+
+// ------------------------------------------------------------------ runners
+
+fn runner_fixture(home: &Path) -> HostEnv {
+    let steam = home.join(".local/share/Steam");
+    fs::create_dir_all(steam.join("config")).unwrap();
+    for name in ["Proton 8.0-5", "Proton 9.0 (Beta)", "Proton - Experimental", "Proton Hotfix"] {
+        make_executable(&steam.join("steamapps/common").join(name).join("proton"));
+    }
+    fs::create_dir_all(steam.join("steamapps/common/Proton EasyAntiCheat Runtime")).unwrap();
+    fs::create_dir_all(steam.join("steamapps/common/Other Game")).unwrap();
+    touch(&steam.join("steamapps/common/Other Game/proton"));
+    make_executable(&steam.join("compatibilitytools.d/GE-Proton10-3/proton"));
+    make_executable(&steam.join("compatibilitytools.d/GE-Proton9-20/proton"));
+    fs::create_dir_all(steam.join("compatibilitytools.d/not-a-tool")).unwrap();
+    make_executable(&home.join("bin/umu-run"));
+    make_executable(&home.join("bin/wine"));
+    host(home)
+}
+
+#[test]
+fn runners_are_discovered_in_selection_order() {
+    let tmp = tempfile::tempdir().unwrap();
+    let env = runner_fixture(tmp.path());
+    let found = env.discover_runners();
+    assert_eq!(
+        names(&found),
+        [
+            "umu-run:umu-run",
+            "proton:Proton - Experimental",
+            "proton:GE-Proton10-3",
+            "proton:GE-Proton9-20",
+            "proton:Proton 9.0 (Beta)",
+            "proton:Proton 8.0-5",
+            "proton:Proton Hotfix",
+            "wine:wine"
+        ]
+    );
+    assert_eq!(found[0].path, tmp.path().join("bin/umu-run"));
+    assert_eq!(found[1].path, tmp.path().join(".local/share/Steam/steamapps/common/Proton - Experimental"));
+}
+
+#[test]
+fn runners_in_other_steam_libraries_are_found_and_files_without_exec_bit_ignored() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let steam = home.join(".local/share/Steam");
+    let library = tmp.path().join("library");
+    make_executable(&library.join("steamapps/common/Proton 9.0/proton"));
+    fs::create_dir_all(steam.join("steamapps")).unwrap();
+    let vdf = LIBRARY_FOLDERS.replace("@ROOT@", steam.to_str().unwrap()).replace("@LIB@", library.to_str().unwrap());
+    fs::write(steam.join("steamapps/libraryfolders.vdf"), vdf).unwrap();
+    touch(&home.join("bin/umu-run"));
+    let env = host(&home);
+    assert_eq!(names(&env.discover_runners()), ["proton:Proton 9.0"]);
+}
+
+#[test]
+fn select_runner_follows_the_choice() {
+    let tmp = tempfile::tempdir().unwrap();
+    let env = runner_fixture(tmp.path());
+    let kind = |c: &RunnerChoice| env.select_runner(c).unwrap().kind;
+    assert_eq!(kind(&RunnerChoice::Auto), RunnerKind::UmuRun);
+    assert_eq!(kind(&RunnerChoice::Kind(RunnerKind::Wine)), RunnerKind::Wine);
+    let proton = env.select_runner(&RunnerChoice::Kind(RunnerKind::Proton)).unwrap();
+    assert_eq!(proton.name, "Proton - Experimental");
+    let wine = tmp.path().join("bin/wine");
+    let explicit = env.select_runner(&RunnerChoice::Explicit { kind: RunnerKind::Wine, path: wine.clone() }).unwrap();
+    assert_eq!((explicit.kind, explicit.path), (RunnerKind::Wine, wine));
+}
+
+#[test]
+fn explicit_proton_takes_the_folder_or_its_script() {
+    let tmp = tempfile::tempdir().unwrap();
+    let env = host(tmp.path());
+    let root = tmp.path().join("tools/proton-custom");
+    make_executable(&root.join("proton"));
+    for path in [root.clone(), root.join("proton")] {
+        let r = env.select_runner(&RunnerChoice::Explicit { kind: RunnerKind::Proton, path }).unwrap();
+        assert_eq!((r.kind, r.path, r.name.as_str()), (RunnerKind::Proton, root.clone(), "proton-custom"));
+    }
+}
+
+#[test]
+fn explicit_umu_run_reads_protonpath_from_the_environment() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut env = host(tmp.path());
+    make_executable(&tmp.path().join("bin/umu-run"));
+    env.vars.insert("PROTONPATH".to_string(), "GE-Proton".to_string());
+    let r = env.select_runner(&RunnerChoice::Explicit { kind: RunnerKind::UmuRun, path: PathBuf::from("umu-run") }).unwrap();
+    assert_eq!(r.path, tmp.path().join("bin/umu-run"));
+    assert_eq!(r.proton_path, Some(PathBuf::from("GE-Proton")));
+}
+
+#[test]
+fn bad_or_missing_runners_are_errors() {
+    let tmp = tempfile::tempdir().unwrap();
+    let env = host(tmp.path());
+    assert!(matches!(env.select_runner(&RunnerChoice::Auto), Err(Error::Launch(ref m)) if m.contains("no Windows runner")));
+    assert!(matches!(env.select_runner(&RunnerChoice::Kind(RunnerKind::Wine)), Err(Error::Launch(_))));
+    touch(&tmp.path().join("plain-file"));
+    for (kind, path) in [
+        (RunnerKind::Wine, tmp.path().join("plain-file")),
+        (RunnerKind::Wine, tmp.path().join("missing")),
+        (RunnerKind::Proton, tmp.path().to_path_buf()),
+        (RunnerKind::UmuRun, PathBuf::from("umu-run")),
+    ] {
+        let err = env.select_runner(&RunnerChoice::Explicit { kind, path }).unwrap_err();
+        assert!(matches!(err, Error::InvalidArgs(_)), "{err}");
+    }
+}
+
+// ------------------------------------------------------------------ preflight
+
+#[test]
+fn preflight_warns_but_never_blocks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let prefix = tmp.path().join("pfx");
+    make_prefix(&prefix);
+    let missing = preflight_warnings(&prefix, None);
+    assert_eq!(missing.len(), 1);
+    assert_eq!(missing[0].code, "runner-missing");
+
+    let wine = wine_runner(Path::new("/opt/example/bin/wine"));
+    let warned = preflight_warnings(&prefix, Some(&wine));
+    assert_eq!(warned.len(), 1);
+    assert_eq!(warned[0].code, "d3d12core-missing");
+    assert!(warned[0].message.contains("Proton/umu-run") && warned[0].message.contains("vkd3d-proton"));
+
+    touch(&prefix.join("drive_c/windows/system32/d3d12core.dll"));
+    assert!(preflight_warnings(&prefix, Some(&wine)).is_empty());
+
+    let bare = tmp.path().join("bare");
+    let proton = Runner { kind: RunnerKind::Proton, path: PathBuf::from("/opt/example/proton"), name: "proton".to_string(), proton_path: None };
+    let umu = Runner { kind: RunnerKind::UmuRun, path: PathBuf::from("/opt/example/umu-run"), name: "umu-run".to_string(), proton_path: None };
+    assert!(preflight_warnings(&bare, Some(&proton)).is_empty());
+    assert!(preflight_warnings(&bare, Some(&umu)).is_empty());
+}
+
+// ------------------------------------------------------------------ plan_play / plan_verify_data
+
+struct Setup {
+    _tmp: tempfile::TempDir,
+    prefix: PathBuf,
+    install: PathBuf,
+    d2r: PathBuf,
+    runner: Runner,
+    env: HostEnv,
+}
+
+fn setup() -> Setup {
+    let tmp = tempfile::tempdir().unwrap();
+    let prefix = tmp.path().join("pfx");
+    make_prefix(&prefix);
+    let d2r = prefix.join("drive_c/Program Files (x86)/Diablo II Resurrected");
+    make_d2r(&d2r);
+    let install = tmp.path().join("data/install");
+    fs::create_dir_all(install.join("client")).unwrap();
+    let runner = wine_runner(&tmp.path().join("bin/wine"));
+    let env = host(tmp.path());
+    Setup { prefix, install, d2r, runner, env, _tmp: tmp }
+}
+
+fn play_request(s: &Setup) -> PlayRequest {
+    PlayRequest {
+        install_dir: s.install.clone(),
+        d2r_dir: s.d2r.clone(),
+        data_dir: s.install.join("data"),
+        launch: LaunchConfig::default(),
+        prefix: Some(s.prefix.clone()),
+        runner: Some(s.runner.clone()),
+        dry_run: false,
+    }
+}
+
+#[test]
+fn plan_play_golden() {
+    let s = setup();
+    let cmd = plan_play_in(&s.env, &play_request(&s)).unwrap();
+    let client = s.install.join("client");
+    let win_client = windows(&client);
+    assert_eq!(cmd.program, s.runner.path);
+    assert_eq!(cmd.cwd, client);
+    let expected: Vec<String> = [
+        client.join("d2r-client.exe").to_str().unwrap(),
+        "--d2r",
+        "--mods-dir",
+        &format!(r"{win_client}\mods"),
+        "realm",
+        "--server-exe",
+        &format!(r"{win_client}\d2-server.exe"),
+        "--server-data",
+        "d2r",
+        "--server-data-dir",
+        r"C:\Program Files (x86)\Diablo II Resurrected",
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect();
+    assert_eq!(cmd.args, expected);
+    assert_eq!(env_value(&cmd, "WINEPREFIX"), Some(s.prefix.to_str().unwrap()));
+    assert_eq!(env_value(&cmd, "D2R_GAME"), Some(r"C:\Program Files (x86)\Diablo II Resurrected"));
+    assert_eq!(env_value(&cmd, "D2R_STABLE_PATH"), Some("0"));
+    assert_eq!(env_value(&cmd, "WINEDLLOVERRIDES"), Some(DEFAULT_DLL_OVERRIDES));
+    assert_eq!(DEFAULT_DLL_OVERRIDES, "d3d12=n;d3d12core=n;dxgi=n");
+    assert_eq!(cmd.env_remove, SCRUB_ENV);
+    assert!(cmd.env_remove.iter().any(|k| k == "D2R_GAME_FILES"));
+    assert!(!cmd.env_remove.iter().any(|k| k == "D2R_GAME"));
+}
+
+#[test]
+fn plan_play_adds_shared_stash_and_keeps_user_dll_overrides() {
+    let s = setup();
+    let mut req = play_request(&s);
+    req.launch.shared_stash = true;
+    let mut env = s.env.clone();
+    env.vars.insert("WINEDLLOVERRIDES".to_string(), "dxgi=b".to_string());
+    let cmd = plan_play_in(&env, &req).unwrap();
+    assert_eq!(cmd.args[1..3], ["--d2r", "--shared-stash"]);
+    assert_eq!(env_value(&cmd, "WINEDLLOVERRIDES"), None);
+    assert!(!cmd.env_remove.iter().any(|k| k == "WINEDLLOVERRIDES"));
+}
+
+#[test]
+fn plan_play_infers_the_prefix_and_selects_a_runner() {
+    let s = setup();
+    make_executable(&s.env.path_dirs[0].join("wine"));
+    let mut req = play_request(&s);
+    req.prefix = None;
+    req.runner = None;
+    let cmd = plan_play_in(&s.env, &req).unwrap();
+    assert_eq!(cmd.program, s.env.path_dirs[0].join("wine"));
+    assert_eq!(env_value(&cmd, "WINEPREFIX"), Some(s.prefix.to_str().unwrap()));
+}
+
+#[test]
+fn plan_play_errors_are_clear() {
+    let s = setup();
+    let mut no_prefix = play_request(&s);
+    no_prefix.prefix = None;
+    no_prefix.d2r_dir = PathBuf::from("/opt/example/d2r");
+    assert!(matches!(plan_play_in(&s.env, &no_prefix), Err(Error::Launch(ref m)) if m.contains("no Wine prefix")));
+
+    let mut no_runner = play_request(&s);
+    no_runner.runner = None;
+    assert!(matches!(plan_play_in(&s.env, &no_runner), Err(Error::Launch(ref m)) if m.contains("no Windows runner")));
+
+    let mut unmapped = play_request(&s);
+    fs::remove_file(s.prefix.join("dosdevices/z:")).unwrap();
+    unmapped.install_dir = PathBuf::from("/opt/example/app");
+    assert!(matches!(plan_play_in(&s.env, &unmapped), Err(Error::Launch(ref m)) if m.contains("not reachable")));
+
+    let mut relative = play_request(&s);
+    relative.install_dir = PathBuf::from("relative");
+    assert!(plan_play_in(&s.env, &relative).is_err());
+}
+
+#[test]
+fn plan_play_through_proton_needs_a_pfx_prefix() {
+    let s = setup();
+    let proton = Runner { kind: RunnerKind::Proton, path: PathBuf::from("/opt/example/proton"), name: "proton".to_string(), proton_path: None };
+    let plain = s.prefix.parent().unwrap().join("plain");
+    make_prefix(&plain);
+    let mut req = play_request(&s);
+    req.runner = Some(proton);
+    req.prefix = Some(plain.clone());
+    req.d2r_dir = plain.join("drive_c/Program Files/Diablo II Resurrected");
+    assert!(matches!(plan_play_in(&s.env, &req), Err(Error::Launch(ref m)) if m.contains("pfx")));
+    let compat = s.prefix.parent().unwrap().join("compat");
+    make_prefix(&compat.join("pfx"));
+    req.prefix = Some(compat.join("pfx"));
+    req.d2r_dir = compat.join("pfx/drive_c/Program Files/Diablo II Resurrected");
+    let cmd = plan_play_in(&s.env, &req).unwrap();
+    assert_eq!(cmd.program, PathBuf::from("python3"));
+    assert_eq!(env_value(&cmd, "STEAM_COMPAT_DATA_PATH"), Some(compat.to_str().unwrap()));
+    assert_eq!(env_value(&cmd, "D2R_GAME"), Some(r"C:\Program Files\Diablo II Resurrected"));
+}
+
+#[test]
+fn plan_verify_data_golden() {
+    let s = setup();
+    let req = VerifyDataRequest {
+        install_dir: s.install.clone(),
+        d2r_dir: s.d2r.clone(),
+        launch: LaunchConfig { shared_stash: true, ..LaunchConfig::default() },
+        prefix: Some(s.prefix.clone()),
+        runner: Some(s.runner.clone()),
+    };
+    let cmd = plan_verify_data_in(&s.env, &req).unwrap();
+    let client = s.install.join("client");
+    assert_eq!(cmd.program, s.runner.path);
+    assert_eq!(cmd.cwd, client);
+    let expected: Vec<String> = [
+        client.join("d2-server.exe").to_str().unwrap(),
+        "--mods-dir",
+        &format!(r"{}\mods", windows(&client)),
+        "serve-control",
+        "--data-dir",
+        r"C:\Program Files (x86)\Diablo II Resurrected",
+        "--data",
+        "d2r",
+        "--d2r",
+        "--shared-stash",
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect();
+    assert_eq!(cmd.args, expected);
+    assert_eq!(env_value(&cmd, "WINEPREFIX"), Some(s.prefix.to_str().unwrap()));
+    assert_eq!(env_value(&cmd, "D2R_GAME"), Some(r"C:\Program Files (x86)\Diablo II Resurrected"));
+    assert_eq!(env_value(&cmd, "D2R_STABLE_PATH"), Some("0"));
+    assert_eq!(cmd.env_remove, SCRUB_ENV);
+    assert!(!cmd.env_remove.iter().any(|k| k == "D2R_GAME"));
+}
+
+#[test]
+fn plan_verify_data_without_a_prefix_is_an_error() {
+    let s = setup();
+    let req = VerifyDataRequest {
+        install_dir: s.install.clone(),
+        d2r_dir: PathBuf::from("/opt/example/d2r"),
+        launch: LaunchConfig::default(),
+        prefix: None,
+        runner: Some(s.runner.clone()),
+    };
+    assert!(matches!(plan_verify_data_in(&s.env, &req), Err(Error::Launch(_))));
+}
+
+// ------------------------------------------------------------------ prefix discovery
+
+fn source_of<'a>(found: &'a [launcher_core::types::WinePrefix], path: &Path) -> Option<&'a str> {
+    found.iter().find(|p| p.path == path).map(|p| p.source.as_str())
+}
+
+#[test]
+fn prefixes_are_discovered_on_a_fake_home() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let steam = home.join(".local/share/Steam");
+    let library = tmp.path().join("library");
+    fs::create_dir_all(steam.join("steamapps")).unwrap();
+    let vdf = LIBRARY_FOLDERS.replace("@ROOT@", steam.to_str().unwrap()).replace("@LIB@", library.to_str().unwrap());
+    fs::write(steam.join("steamapps/libraryfolders.vdf"), vdf).unwrap();
+
+    let steam_pfx = steam.join("steamapps/compatdata/1234/pfx");
+    fs::create_dir_all(steam_pfx.join("drive_c")).unwrap();
+    make_d2r(&steam_pfx.join("drive_c/Program Files (x86)/Diablo II Resurrected"));
+    let library_pfx = library.join("steamapps/compatdata/5678/pfx");
+    fs::create_dir_all(library_pfx.join("drive_c")).unwrap();
+    fs::create_dir_all(steam.join("steamapps/compatdata/999/pfx")).unwrap();
+    fs::create_dir_all(home.join(".steam")).unwrap();
+    symlink(&steam, home.join(".steam/steam")).unwrap();
+
+    let lutris = home.join("Games/d2r-lutris");
+    fs::create_dir_all(lutris.join("drive_c")).unwrap();
+    let lutris_compat = home.join("Games/tool/compatdata/pfx");
+    fs::create_dir_all(lutris_compat.join("drive_c")).unwrap();
+    let lutris_pfx = home.join("Games/other/pfx");
+    fs::create_dir_all(lutris_pfx.join("drive_c")).unwrap();
+    fs::create_dir_all(home.join("Games/empty")).unwrap();
+    let heroic_pfx = home.join("Games/Heroic/Prefixes/one/pfx");
+    fs::create_dir_all(heroic_pfx.join("drive_c")).unwrap();
+    let heroic_dir = home.join("Games/Heroic/Prefixes/two");
+    fs::create_dir_all(heroic_dir.join("drive_c")).unwrap();
+    let bottle = home.join(".local/share/bottles/bottles/Diablo");
+    fs::create_dir_all(bottle.join("drive_c")).unwrap();
+    let flatpak_bottle = home.join(".var/app/com.usebottles.bottles/data/bottles/bottles/Other");
+    fs::create_dir_all(flatpak_bottle.join("drive_c")).unwrap();
+    let data_dir = tmp.path().join("launcher-data");
+    fs::create_dir_all(data_dir.join("pfx")).unwrap();
+
+    let mut env = host(&home);
+    env.vars.insert("WINEPREFIX".to_string(), steam_pfx.to_str().unwrap().to_string());
+    let found = discover_prefixes_in(&env, Some(&data_dir));
+
+    assert_eq!(source_of(&found, &steam_pfx), Some("env"));
+    assert_eq!(found.iter().filter(|p| p.path.canonicalize().ok() == steam_pfx.canonicalize().ok()).count(), 1);
+    assert!(found.iter().find(|p| p.path == steam_pfx).unwrap().has_d2r);
+    assert_eq!(source_of(&found, &library_pfx), Some("steam"));
+    assert!(!found.iter().find(|p| p.path == library_pfx).unwrap().has_d2r);
+    assert_eq!(source_of(&found, &steam.join("steamapps/compatdata/999/pfx")), None);
+    for (path, source) in [
+        (&lutris, "lutris"),
+        (&lutris_compat, "lutris"),
+        (&lutris_pfx, "lutris"),
+        (&heroic_pfx, "heroic"),
+        (&heroic_dir, "heroic"),
+        (&bottle, "bottles"),
+        (&flatpak_bottle, "bottles"),
+        (&data_dir.join("pfx"), "launcher"),
+    ] {
+        assert_eq!(source_of(&found, path), Some(source), "{}", path.display());
+    }
+    assert_eq!(source_of(&found, &home.join("Games/empty")), None);
+    assert_eq!(source_of(&found, &home.join("Games/Heroic")), None);
+    assert_eq!(found.len(), 10, "{found:#?}");
+    let steam_roots = prefixes::steam_roots(&home);
+    assert_eq!(steam_roots, std::slice::from_ref(&steam));
+    assert_eq!(prefixes::steam_libraries(&steam), [steam.clone(), library]);
+}
+
+#[test]
+fn an_empty_environment_discovers_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    assert!(discover_prefixes_in(&host(tmp.path()), None).is_empty());
+    assert!(discover_prefixes_in(&HostEnv::default(), None).is_empty());
+}
+
+#[test]
+fn d2r_installs_are_detected_from_steam_and_prefixes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let steam_d2r = home.join(".local/share/Steam/steamapps/common/Diablo II Resurrected");
+    make_d2r(&steam_d2r);
+    let pfx = home.join("Games/d2r/pfx");
+    make_prefix(&pfx);
+    let prefix_d2r = pfx.join("drive_c/Program Files/Diablo II Resurrected");
+    make_d2r(&prefix_d2r);
+    fs::create_dir_all(pfx.join("drive_c/Program Files (x86)/Diablo II Resurrected")).unwrap();
+    let found = detect_installs_in(&host(&home), None, &brand());
+    let summary: Vec<(PathBuf, &str)> = found.iter().map(|i| (i.path.clone(), i.source.as_str())).collect();
+    assert_eq!(summary, [(steam_d2r, "steam"), (prefix_d2r.clone(), "prefix")]);
+    assert_eq!(prefixes::d2r_dirs_in_prefix(&pfx)[1], prefix_d2r);
+}
+
+#[test]
+fn infer_prefix_takes_the_parent_of_the_nearest_drive_c() {
+    let p = |s: &str| prefixes::infer_prefix(Path::new(s));
+    assert_eq!(p("/opt/example/pfx/drive_c/Program Files (x86)/Diablo II Resurrected"), Some(PathBuf::from("/opt/example/pfx")));
+    assert_eq!(p("/opt/example/pfx/drive_c"), Some(PathBuf::from("/opt/example/pfx")));
+    assert_eq!(p("/opt/a/drive_c/Program Files/drive_c/x"), Some(PathBuf::from("/opt/a/drive_c/Program Files")));
+    assert_eq!(p("/opt/example/pfx/drive_c/a/../b"), Some(PathBuf::from("/opt/example/pfx")));
+    assert_eq!(p("/opt/example/pfx/drive_cx/a"), None);
+    assert_eq!(p("/opt/example/d2r"), None);
+
+    let tmp = tempfile::tempdir().unwrap();
+    let real = tmp.path().join("pfx/drive_c/d2r");
+    fs::create_dir_all(&real).unwrap();
+    symlink(&real, tmp.path().join("link")).unwrap();
+    assert_eq!(prefixes::infer_prefix(&tmp.path().join("link")).unwrap().canonicalize().unwrap(), tmp.path().join("pfx").canonicalize().unwrap());
+}
+
+// ------------------------------------------------------------------ game_running
+
+fn cmdline(args: &[&str]) -> Vec<u8> {
+    args.iter().flat_map(|a| a.bytes().chain([0])).collect()
+}
+
+#[test]
+fn cmdline_matching_accepts_unix_and_z_drive_forms() {
+    let install = Path::new("/opt/example/app");
+    let unix = cmdline(&["/opt/example/bin/wine", "/opt/example/app/client/d2r-client.exe", "--d2r"]);
+    assert!(cmdline_matches_install(&unix, install));
+    let proton = cmdline(&["python3", "/opt/example/proton/proton", "run", "/opt/example/app/client/d2-server.exe"]);
+    assert!(cmdline_matches_install(&proton, install));
+    let z_drive = cmdline(&[r"Z:\opt\example\app\client\d2r-client.exe", "--d2r"]);
+    assert!(cmdline_matches_install(&z_drive, install));
+    let shouting = cmdline(&[r"z:\OPT\Example\App\Client\D2R-Client.EXE"]);
+    assert!(cmdline_matches_install(&shouting, Path::new("/opt/example/app/")));
+    let single = b"wine Z:\\opt\\example\\app\\client\\d2-server.exe serve-control";
+    assert!(cmdline_matches_install(single, install));
+}
+
+#[test]
+fn cmdline_matching_rejects_other_installs_and_programs() {
+    let install = Path::new("/opt/example/app");
+    assert!(!cmdline_matches_install(&cmdline(&["/opt/example/app2/client/d2r-client.exe"]), install));
+    assert!(!cmdline_matches_install(&cmdline(&[r"Z:\opt\example\app-old\client\d2r-client.exe"]), install));
+    assert!(!cmdline_matches_install(&cmdline(&["/opt/other/client/d2r-client.exe"]), install));
+    assert!(!cmdline_matches_install(&cmdline(&["/opt/example/app/client/other.exe"]), install));
+    assert!(!cmdline_matches_install(&cmdline(&["/usr/bin/vim", "/opt/example/app/notes.txt"]), install));
+    assert!(!cmdline_matches_install(b"", install));
+    assert!(!cmdline_matches_install(&cmdline(&["d2r-client.exe"]), Path::new("")));
+    assert!(!cmdline_matches_install(&cmdline(&["d2r-client.exe"]), Path::new("/")));
+}
+
+#[test]
+fn game_running_sees_a_process_of_the_install() {
+    let tmp = tempfile::tempdir().unwrap();
+    let install = tmp.path().join("app");
+    fs::create_dir_all(install.join("client")).unwrap();
+    assert!(!LinuxPlatform.game_running(&install));
+    let fake_exe = install.join("client/d2r-client.exe");
+    let mut child = Command::new("/bin/sh")
+        .args(["-c", "read line", fake_exe.to_str().unwrap()])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    assert!(LinuxPlatform.game_running(&install));
+    assert!(!LinuxPlatform.game_running(&tmp.path().join("other")));
+    drop(child.stdin.take());
+    child.wait().unwrap();
+}
+
+// ------------------------------------------------------------------ platform glue
+
+#[test]
+fn sign_in_info_reads_the_prefix_user_reg() {
+    let s = setup();
+    let req = play_request(&s);
+    let missing = LinuxPlatform.sign_in_info(&req).unwrap();
+    assert_eq!(missing.verdict, SignInVerdict::Missing);
+    fs::write(s.prefix.join("user.reg"), USER_REG).unwrap();
+    let info = LinuxPlatform.sign_in_info(&req).unwrap();
+    assert_eq!((info.verdict, info.account_ts), (SignInVerdict::Expired, Some(1_700_000_000)));
+    let mut inferred = req.clone();
+    inferred.prefix = None;
+    assert_eq!(LinuxPlatform.sign_in_info(&inferred).unwrap().account_ts, Some(1_700_000_000));
+    inferred.d2r_dir = PathBuf::from("/opt/example/d2r");
+    assert!(LinuxPlatform.sign_in_info(&inferred).is_none());
+}
+
+#[test]
+fn spawn_detaches_with_the_log_env_and_cwd() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fifo = tmp.path().join("done");
+    assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+    let log = tmp.path().join("logs/client.log");
+    let script = format!(
+        "echo \"var=$SPAWN_TEST_VAR gone=${{CARGO_MANIFEST_DIR-unset}} cwd=$(pwd)\"; echo oops >&2; echo done > '{}'",
+        fifo.display()
+    );
+    let cmd = LaunchCommand {
+        program: PathBuf::from("/bin/sh"),
+        args: vec!["-c".to_string(), script],
+        cwd: tmp.path().to_path_buf(),
+        env_set: vec![("SPAWN_TEST_VAR".to_string(), "set".to_string())],
+        env_remove: vec!["CARGO_MANIFEST_DIR".to_string()],
+    };
+    let pid = LinuxPlatform.spawn(&cmd, &log).unwrap();
+    assert!(pid > 0);
+    assert_eq!(fs::read_to_string(&fifo).unwrap().trim(), "done");
+    let text = fs::read_to_string(&log).unwrap();
+    let cwd = tmp.path().canonicalize().unwrap();
+    assert!(text.contains(&format!("var=set gone=unset cwd={}", cwd.display())), "{text}");
+    assert!(text.contains("oops"), "{text}");
+}
+
+#[test]
+fn spawn_reports_a_missing_program() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cmd = LaunchCommand { program: tmp.path().join("missing"), cwd: tmp.path().to_path_buf(), ..LaunchCommand::default() };
+    assert!(matches!(LinuxPlatform.spawn(&cmd, &tmp.path().join("log.txt")), Err(Error::Launch(_))));
+}
+
+#[test]
+fn open_url_and_folder_refuse_unsafe_targets() {
+    assert!(matches!(LinuxPlatform.open_url("file:///etc/passwd"), Err(Error::InvalidArgs(_))));
+    assert!(matches!(LinuxPlatform.open_url("--help"), Err(Error::InvalidArgs(_))));
+    let tmp = tempfile::tempdir().unwrap();
+    assert!(matches!(LinuxPlatform.open_folder(&tmp.path().join("missing")), Err(Error::Launch(_))));
+    touch(&tmp.path().join("file"));
+    assert!(matches!(LinuxPlatform.open_folder(&tmp.path().join("file")), Err(Error::Launch(_))));
+}
