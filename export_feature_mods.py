@@ -398,7 +398,7 @@ FEATURES = {
         "description": "Single-player developer menu: spawn items and runeword kits, travel, set level and stats.",
         "license": "MIT AND LicenseRef-Median-XL-2012-Content",
         "config": dev_menu_config,
-        "keybinds": lambda src: [{"id": "dev-menu", "label": "Developer Menu", "default": "Ctrl+F12"}],
+        "keybinds": lambda src: [{"id": "dev-menu", "label": "Developer Menu", "default": "F12"}],
         "files": lambda src: {CATALOG_REL: devmenu_catalog(src)},
         "credits": [PROJECT_CREDIT | {"role": "developer menu and catalog tooling"}, {"name": "Brother Laz", "role": "Median XL 2012 item, level and runeword names in the catalog"}],
     },
