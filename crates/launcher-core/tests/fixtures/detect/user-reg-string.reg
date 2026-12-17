@@ -1,0 +1,13 @@
+WINE REGISTRY Version 2
+;; All keys relative to \\User\\S-1-5-21-0-0-0-1000
+
+#arch=win64
+
+[Software\\Blizzard Entertainment\\Battle.net\\Launch Options\\OSI] 1700000000
+#time=1d9a0000
+"ACCOUNT"=hex:01,02,03
+"ACCOUNT_TS"="1700000000"
+"WEB_TOKEN"="not-a-real-token"
+
+[Software\\Blizzard Entertainment\\Battle.net\\Launch Options\\Other] 1700000000
+"ACCOUNT_TS"="1"
