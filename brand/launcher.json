@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "productId": "median-xl-2012",
+  "displayName": "Median XL 2012",
+  "launcherName": "Median XL 2012 Launcher",
+  "exeBaseName": "Median-XL-2012-Launcher",
+  "userAgent": "Median-XL-2012-Launcher",
+  "site": "https://files.wyrd.games/median-xl-2012/",
+  "backupSites": [],
+  "siteMoves": [
+    {
+      "hostSha256": "6f747908ae2105d5bbe1029fa759f8f7187ccede1fd64548c7616a5b4fb2f083",
+      "to": "files.wyrd.games"
+    },
+    {
+      "hostSha256": "90896a6b8b8bda046f67d7c575dd6ef4dad5f59c394773033e98c120e67bc7c8",
+      "to": "dl.wyrd.games"
+    }
+  ],
+  "defaultChannel": "stable",
+  "channels": ["stable", "test"],
+  "dataFolder": "median-xl-2012-launcher",
+  "installFolder": "Median XL 2012",
+  "archiveBase": "median-xl-2012",
+  "requiredMods": [
+    "median-xl-2012",
+    "median-xl-2012-belt-refill",
+    "median-xl-2012-combat-telemetry",
+    "median-xl-2012-dev-menu",
+    "median-xl-2012-lootfilter",
+    "median-xl-2012-player-pages",
+    "median-xl-2012-qol",
+    "median-xl-2012-runeletters",
+    "median-xl-2012-stash-send",
+    "median-xl-2012-stash-tabs",
+    "median-xl-2012-vendor-refresh"
+  ],
+  "playerData": [],
+  "allowedDlls": [
+    {
+      "path": "client/dxcompiler.dll",
+      "sha256": "518cca724267f5d89e1ab5610b70cdcb29311ed65bb9f20ce956f451e7245238"
+    }
+  ],
+  "protectedPaths": [
+    "%LOCALAPPDATA%\\MedianXL",
+    "%APPDATA%\\MedianXL",
+    "Diablo II"
+  ],
+  "links": {
+    "homepage": "",
+    "issues": "",
+    "source": ""
+  }
+}
