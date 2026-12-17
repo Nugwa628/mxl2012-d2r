@@ -236,15 +236,29 @@ impl Dir {
         self.open_file(leaf(name)?, Open::Read)
     }
 
-    /// Creates or truncates the regular file `rel` below this folder, making its parent folders.
+    /// Exclusively creates a fresh regular file at `rel` below this folder, making its parent folders.
     ///
-    /// Every step runs from this handle, so a parent or leaf swapped for a link is refused, never followed.
+    /// Every step runs from this handle and the leaf uses exclusive creation (`O_CREAT | O_EXCL | O_NOFOLLOW`
+    /// on Unix; `create_new` + `FILE_FLAG_OPEN_REPARSE_POINT` on Windows), so a symlink, reparse point,
+    /// or pre-existing file (including a hard link to an external file) is refused, never truncated or followed.
     pub fn create_file_confined(&self, rel: &str) -> Result<File> {
         let segs = segments(rel)?;
         let Some((name, parents)) = segs.split_last() else {
             return Err(Error::UnsafePath(rel.to_string()));
         };
-        self.ensure(&parents.join("/"))?.open_part(name, false)
+        let parent = self.ensure(&parents.join("/"))?;
+        let leaf_name = leaf(name)?;
+        match parent.open_file(leaf_name, Open::CreateNew) {
+            Ok(file) => Ok(file),
+            Err(Error::Io(e)) if e.kind() == io::ErrorKind::AlreadyExists => {
+                if matches!(parent.kind(leaf_name), Ok(Some(Kind::Link))) {
+                    Err(link_error(name))
+                } else {
+                    Err(Error::Refused(format!("staging destination already exists: {rel}")))
+                }
+            }
+            Err(e) => Err(e),
+        }
     }
 
     /// Removes the file or link at `rel` below this folder without following it; a missing parent or file is fine.

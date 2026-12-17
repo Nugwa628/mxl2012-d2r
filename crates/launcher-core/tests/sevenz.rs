@@ -533,3 +533,26 @@ fn extraction_stays_in_the_held_destination_when_its_path_is_swapped_for_a_link(
     assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
     assert_tree_matches(&moved, &files);
 }
+
+#[cfg(unix)]
+#[test]
+fn extraction_refuses_a_hard_link_at_destination() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = tmp.path().join("stage");
+    let outside = tmp.path().join("outside");
+    fs::create_dir_all(dest.join("client")).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    let victim = outside.join("victim.txt");
+    fs::write(&victim, "untouched").unwrap();
+    fs::hard_link(&victim, dest.join("client/readme.txt")).unwrap();
+    let files = expected_files();
+    let result = extract_selected(
+        &fixture("good.7z"),
+        &Dir::open_root(&dest).unwrap(),
+        &files,
+        &NullSink,
+        &Cancel::new(),
+    );
+    assert!(matches!(result, Err(Error::Refused(_))), "{result:?}");
+    assert_eq!(fs::read_to_string(&victim).unwrap(), "untouched");
+}

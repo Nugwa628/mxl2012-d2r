@@ -365,6 +365,22 @@ mod tests {
     }
 
     #[test]
+    fn staging_refuses_a_hard_link_in_place_of_the_destination_file() {
+        let fx = fixture(&["client/a.bin"]);
+        let work = Dir::open_root(&fx.install).unwrap().ensure(WORK_DIR).unwrap();
+        let objects = work.ensure("objects").unwrap();
+        let stage = work.ensure("stage/run").unwrap();
+        fs::create_dir_all(stage.path().join("client")).unwrap();
+        let target = fx.outside.join("victim.txt");
+        fs::write(&target, "keep").unwrap();
+        fs::hard_link(&target, stage.path().join("client/a.bin")).unwrap();
+
+        let result = stage_objects(&objects, &stage, &fx.files, &Cancel::new());
+        assert!(matches!(result, Err(Error::Refused(_))), "{result:?}");
+        assert_eq!(fs::read_to_string(&target).unwrap(), "keep");
+    }
+
+    #[test]
     fn archive_fallback_reset_works_on_the_held_work_folder_not_the_path() {
         let fx = fixture(&[]);
         let work = Dir::open_root(&fx.install).unwrap().ensure(WORK_DIR).unwrap();
