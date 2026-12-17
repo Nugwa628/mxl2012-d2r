@@ -25,6 +25,28 @@ MOD_TOML = (
     'virtual_prefix = "data"\n'
     "priority = 0\n"
 )
+def find_wiki_rel(root: Path):
+    for p in sorted(root.glob("*/wiki.tsv")):
+        if p.is_file() and not p.is_symlink():
+            return p.relative_to(root).as_posix()
+    return None
+
+
+def wiki_panel_entry(rel: str) -> dict:
+    return {"id": "wiki", "title": "Wiki", "file": f"data/{rel}", "key": "J"}
+
+
+def wiki_panel_toml(rel: str) -> str:
+    return (
+        "\n"
+        "[[reference_panels]]\n"
+        'id = "wiki"\n'
+        'title = "Wiki"\n'
+        f'file = "data/{rel}"\n'
+        'key = "J"\n'
+    )
+
+
 EXPECTED_META = {"id": "median-xl-2012", "name": "Median XL 2012", "version": "0.1.0",
                  "data_profile": "d2r34-extended", "game_rules": "classic-113c"}
 EXPECTED_OVERLAY = {"dir": "data", "virtual_prefix": "data", "priority": 0}
@@ -155,7 +177,8 @@ def export(source: Path, out: Path, mode: str) -> dict:
     used = {"copy": 0, "hardlink": 0}
     try:
         (tmp / "data").mkdir(parents=True)
-        (tmp / MARKER).write_text(MOD_TOML, encoding="utf-8")
+        wiki_rel = find_wiki_rel(source)
+        (tmp / MARKER).write_text(MOD_TOML + (wiki_panel_toml(wiki_rel) if wiki_rel else ""), encoding="utf-8")
         made = set()
         for rel, ab in iter_files(source):
             normalize_virtual_path(rel)
@@ -228,6 +251,17 @@ def verify(out: Path):
         return errors + [f"data/ overlay root must not be a symlink: {root} -> {os.path.realpath(root)}"], counts
     if not root.is_dir():
         return errors + ["data/ directory missing"], counts
+    wiki_rel = find_wiki_rel(root)
+    panels = meta.get("reference_panels")
+    if wiki_rel is not None:
+        expected = wiki_panel_entry(wiki_rel)
+        if not (isinstance(panels, list) and expected in panels):
+            errors.append(f"{MARKER}: reference_panels missing wiki entry for data/{wiki_rel}")
+    elif panels:
+        for panel in panels:
+            rel_file = panel.get("file") if isinstance(panel, dict) else None
+            if not isinstance(rel_file, str) or not (out / rel_file).is_file():
+                errors.append(f"{MARKER}: reference_panels file missing: {rel_file!r}")
     seen = {}
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames.sort()

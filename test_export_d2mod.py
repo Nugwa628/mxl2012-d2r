@@ -54,6 +54,17 @@ class ModTomlTests(ExportBase):
         meta = tomllib.loads((self.out / "mod.toml").read_text())
         self.assertEqual({k: meta[k] for k in ex.EXPECTED_META}, ex.EXPECTED_META)
         self.assertEqual(meta["asset_overlays"], [{"dir": "data", "virtual_prefix": "data", "priority": 0}])
+        self.assertNotIn("reference_panels", meta)
+
+    def test_wiki_reference_panel_exported_when_present(self):
+        rel = "mod-wiki/wiki.tsv"
+        wiki = self.src / rel
+        wiki.parent.mkdir(parents=True, exist_ok=True)
+        wiki.write_text("V\t1\nC\tuniq\tUniques\n", encoding="utf-8")
+        ex.export(self.src, self.out, "copy")
+        meta = tomllib.loads((self.out / "mod.toml").read_text())
+        self.assertEqual(meta["reference_panels"], [ex.wiki_panel_entry(rel)])
+        self.assertEqual(ex.verify(self.out)[0], [])
 
     def test_verify_rejects_bad_toml(self):
         ex.export(self.src, self.out, "copy")
