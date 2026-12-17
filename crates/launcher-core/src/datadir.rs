@@ -78,8 +78,11 @@ pub fn log_file(data_dir: &Path) -> PathBuf {
     data_dir.join("launcher.log")
 }
 
+/// Folder name of the archive cache inside the data folder.
+pub const DOWNLOAD_DIR: &str = "download";
+
 pub fn download_dir(data_dir: &Path) -> PathBuf {
-    data_dir.join("download")
+    data_dir.join(DOWNLOAD_DIR)
 }
 
 pub fn logs_dir(data_dir: &Path) -> PathBuf {

@@ -10,10 +10,11 @@ use std::time::Duration;
 
 use launcher_core::apply::{self, MARKER_FILE};
 use launcher_core::brand::Brand;
+use launcher_core::confine::Dir;
 use launcher_core::download::{self, Sleeper};
 use launcher_core::error::Error;
 use launcher_core::events::{Cancel, Event, FnSink, NullSink, Sink};
-use launcher_core::http::{self, Http};
+use launcher_core::http::{self, Http, Part};
 use launcher_core::selfupdate;
 use launcher_core::types::*;
 use sha2::{Digest, Sha256};
@@ -270,6 +271,10 @@ fn object_route(file: &ManifestFile) -> String {
     format!("/objects/{}/{}", &file.sha256[..2], file.sha256)
 }
 
+fn part_in<'a>(dir: &'a Dir, name: &'a str) -> Part<'a> {
+    Part { dir, name }
+}
+
 fn object_path(dest: &Path, file: &ManifestFile) -> PathBuf {
     dest.join(&file.sha256[..2]).join(&file.sha256)
 }
@@ -294,7 +299,8 @@ fn fetch_objects(
     sleeper: &dyn Sleeper,
     cancel: &Cancel,
 ) -> Result<u64, Error> {
-    download::download_objects_with(&http_client(), &server.root(), "objects/", files, dest, &NullSink, cancel, sleeper)
+    let dest = Dir::open_root(dest).unwrap();
+    download::download_objects_with(&http_client(), &server.root(), "objects/", files, &dest, &NullSink, cancel, sleeper)
 }
 
 // ---------------------------------------------------------------- site roots and transport
@@ -376,10 +382,11 @@ fn get_to_file_resumes_with_a_range_and_appends_on_206() {
     server.route("/f", Route::Data(body.clone()));
     let dir = tempfile::tempdir().unwrap();
     let part = dir.path().join("f.part");
+    let folder = Dir::open_root(dir.path()).unwrap();
     fs::write(&part, &body[..40_000]).unwrap();
     let mut positions = Vec::new();
     let size = http_client()
-        .get_to_file_with(&format!("{}f", server.root()), &part, &|| false, &mut |p| positions.push(p))
+        .get_to_file_with(&format!("{}f", server.root()), part_in(&folder, "f.part"), &|| false, &mut |p| positions.push(p))
         .unwrap();
     assert_eq!(size, 100_000);
     assert_eq!(fs::read(&part).unwrap(), body);
@@ -396,7 +403,8 @@ fn get_to_file_restarts_when_the_server_ignores_the_range() {
     let dir = tempfile::tempdir().unwrap();
     let part = dir.path().join("f.part");
     fs::write(&part, vec![0xAA; 10_000]).unwrap();
-    let size = http_client().get_to_file(&format!("{}f", server.root()), &part, &Cancel::new()).unwrap();
+    let folder = Dir::open_root(dir.path()).unwrap();
+    let size = http_client().get_to_file(&format!("{}f", server.root()), part_in(&folder, "f.part"), &Cancel::new()).unwrap();
     assert_eq!(size, 50_000);
     assert_eq!(fs::read(&part).unwrap(), body, "a 200 answer must replace the part, not extend it");
     assert_eq!(server.requests("/f")[0].range.as_deref(), Some("bytes=10000-"));
@@ -410,16 +418,17 @@ fn get_to_file_handles_416() {
     let dir = tempfile::tempdir().unwrap();
     let url = format!("{}f", server.root());
     let client = http_client();
+    let folder = Dir::open_root(dir.path()).unwrap();
 
     let complete = dir.path().join("complete.part");
     fs::write(&complete, &body).unwrap();
-    assert_eq!(client.get_to_file(&url, &complete, &Cancel::new()).unwrap(), 20_000);
+    assert_eq!(client.get_to_file(&url, part_in(&folder, "complete.part"), &Cancel::new()).unwrap(), 20_000);
     assert_eq!(fs::read(&complete).unwrap(), body);
     assert_eq!(server.requests("/f").len(), 1, "a complete part needs no second request");
 
     let oversized = dir.path().join("oversized.part");
     fs::write(&oversized, data(9, 30_000)).unwrap();
-    assert_eq!(client.get_to_file(&url, &oversized, &Cancel::new()).unwrap(), 20_000);
+    assert_eq!(client.get_to_file(&url, part_in(&folder, "oversized.part"), &Cancel::new()).unwrap(), 20_000);
     assert_eq!(fs::read(&oversized).unwrap(), body);
     let ranges: Vec<_> = server.requests("/f").iter().map(|s| s.range.clone()).collect();
     assert_eq!(ranges, [Some("bytes=20000-".to_string()), Some("bytes=30000-".to_string()), None]);
@@ -434,12 +443,13 @@ fn get_to_file_reports_a_cut_body_and_keeps_the_part() {
     let part = dir.path().join("f.part");
     let url = format!("{}f", server.root());
     let client = http_client();
-    match client.get_to_file(&url, &part, &Cancel::new()) {
+    let folder = Dir::open_root(dir.path()).unwrap();
+    match client.get_to_file(&url, part_in(&folder, "f.part"), &Cancel::new()) {
         Err(e @ Error::Http { status: 0, .. }) => assert!(http::is_retryable(&e)),
         other => panic!("{other:?}"),
     }
     assert_eq!(fs::read(&part).unwrap(), body[..30_000]);
-    assert_eq!(client.get_to_file(&url, &part, &Cancel::new()).unwrap(), 90_000);
+    assert_eq!(client.get_to_file(&url, part_in(&folder, "f.part"), &Cancel::new()).unwrap(), 90_000);
     assert_eq!(fs::read(&part).unwrap(), body);
 }
 
@@ -457,10 +467,11 @@ fn file_urls_and_plain_folders_work_as_sites() {
         assert_eq!(client.get_bytes(&url, 100_000, &cancel).unwrap(), body);
         let out = tempfile::tempdir().unwrap();
         let part = out.path().join("doc.part");
+        let folder = Dir::open_root(out.path()).unwrap();
         fs::write(&part, &body[..1000]).unwrap();
-        assert_eq!(client.get_to_file(&url, &part, &cancel).unwrap(), 70_000);
+        assert_eq!(client.get_to_file(&url, part_in(&folder, "doc.part"), &cancel).unwrap(), 70_000);
         assert_eq!(fs::read(&part).unwrap(), body);
-        assert_eq!(client.get_to_file(&url, &part, &cancel).unwrap(), 70_000);
+        assert_eq!(client.get_to_file(&url, part_in(&folder, "doc.part"), &cancel).unwrap(), 70_000);
         match client.get_bytes(&http::join_url(&root, "nope"), 10, &cancel) {
             Err(Error::Http { status: 404, .. }) => {}
             other => panic!("{other:?}"),
@@ -499,7 +510,7 @@ fn objects_download_once_per_hash_across_workers() {
         &server.root(),
         "objects/",
         &files,
-        dest.path(),
+        &Dir::open_root(dest.path()).unwrap(),
         &sink,
         &Cancel::new(),
         &sleeper,
@@ -666,7 +677,7 @@ fn cancel_keeps_finished_objects_and_the_part_for_resume() {
         &server.root(),
         "objects/",
         &files,
-        dest.path(),
+        &Dir::open_root(dest.path()).unwrap(),
         &sink,
         &cancel,
         &Recorder::new(),
@@ -701,7 +712,7 @@ fn objects_download_from_a_plain_folder_site() {
     }
     let root = http::site_root(site.path().to_str().unwrap()).unwrap();
     let got =
-        download::download_objects(&http_client(), &root, "objects/", &files, dest.path(), &NullSink, &Cancel::new())
+        download::download_objects(&http_client(), &root, "objects/", &files, &Dir::open_root(dest.path()).unwrap(), &NullSink, &Cancel::new())
             .unwrap();
     assert_eq!(got, files.iter().map(|f| f.size).sum::<u64>());
     for file in &files {
@@ -713,7 +724,7 @@ fn objects_download_from_a_plain_folder_site() {
         &root,
         "objects/",
         &[missing],
-        dest.path(),
+        &Dir::open_root(dest.path()).unwrap(),
         &NullSink,
         &Cancel::new(),
     ) {
@@ -740,7 +751,7 @@ fn archive_downloads_resume_and_verify() {
         &http_client(),
         &server.root(),
         &archive,
-        dest.path(),
+        &Dir::open_root(dest.path()).unwrap(),
         &NullSink,
         &Cancel::new(),
         &sleeper,
@@ -755,7 +766,7 @@ fn archive_downloads_resume_and_verify() {
         &http_client(),
         &server.root(),
         &archive,
-        dest.path(),
+        &Dir::open_root(dest.path()).unwrap(),
         &NullSink,
         &Cancel::new(),
         &sleeper,
@@ -770,7 +781,7 @@ fn archive_downloads_resume_and_verify() {
         &http_client(),
         &server.root(),
         &bad,
-        other_dest.path(),
+        &Dir::open_root(other_dest.path()).unwrap(),
         &NullSink,
         &Cancel::new(),
         &sleeper,
@@ -786,7 +797,7 @@ fn archive_downloads_resume_and_verify() {
             &http_client(),
             &server.root(),
             &unsafe_name,
-            dest.path(),
+            &Dir::open_root(dest.path()).unwrap(),
             &NullSink,
             &Cancel::new()
         ),

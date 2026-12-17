@@ -8,10 +8,11 @@ use std::sync::atomic::AtomicU64;
 
 use semver::Version;
 
+use crate::confine::Dir;
 use crate::download::{fetch_verified, sha256_file, Ctx, Sleeper, ThreadSleeper, Tracker};
 use crate::error::{Error, Result};
 use crate::events::{Cancel, Event, Sink};
-use crate::http::{join_url, Http};
+use crate::http::{join_url, Http, Part};
 use crate::types::{LauncherEntry, SelfUpdateReport};
 
 const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -65,7 +66,18 @@ pub fn self_update_with(
     let done = AtomicU64::new(0);
     let mut tracker = Tracker::new(&done, entry.size, sink, "launcher");
     let ctx = Ctx { http, sink, sleeper, interrupted: &interrupted };
-    fetch_verified(&ctx, &join_url(site_root, &entry.path), &staged, entry.size, &sha, &mut tracker)?;
+    let Some((folder, staged_name)) = staged.parent().zip(staged.file_name().and_then(|n| n.to_str())) else {
+        return Err(Error::UnsafePath(staged.display().to_string()));
+    };
+    let folder = Dir::open_root(folder)?;
+    fetch_verified(
+        &ctx,
+        &join_url(site_root, &entry.path),
+        Part { dir: &folder, name: staged_name },
+        entry.size,
+        &sha,
+        &mut tracker,
+    )?;
     fs::set_permissions(&staged, fs::metadata(exe)?.permissions())?;
     swap_binary(exe, &staged)?;
     report.updated = true;

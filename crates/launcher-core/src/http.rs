@@ -1,13 +1,13 @@
 //! Blocking transport for `https://`, `http://`, `file://` and plain-folder sites (spec 8.3).
 
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use url::Url;
 
-use crate::confine;
+use crate::confine::Dir;
 use crate::error::{Error, Result};
 use crate::events::Cancel;
 
@@ -66,7 +66,7 @@ impl Http {
     }
 
     /// Download into `part` (resumable with a `Range` request); returns the final size.
-    pub fn get_to_file(&self, url: &str, part: &Path, cancel: &Cancel) -> Result<u64> {
+    pub fn get_to_file(&self, url: &str, part: Part<'_>, cancel: &Cancel) -> Result<u64> {
         self.get_to_file_with(url, part, &|| cancel.is_cancelled(), &mut |_| {})
     }
 
@@ -76,7 +76,7 @@ impl Http {
     pub fn get_to_file_with(
         &self,
         url: &str,
-        part: &Path,
+        part: Part<'_>,
         interrupted: &dyn Fn() -> bool,
         progress: &mut dyn FnMut(u64),
     ) -> Result<u64> {
@@ -102,7 +102,7 @@ impl Http {
         &self,
         remote: &str,
         url: &str,
-        part: &Path,
+        part: Part<'_>,
         interrupted: &dyn Fn() -> bool,
         progress: &mut dyn FnMut(u64),
     ) -> Result<u64> {
@@ -121,9 +121,9 @@ impl Http {
                             message: format!("the server resumed at {start:?} instead of {offset}"),
                         });
                     }
-                    (confine::open_part(part, true)?, offset)
+                    (part.dir.open_part(part.name, true)?, offset)
                 }
-                200 => (confine::open_part(part, false)?, 0),
+                200 => (part.dir.open_part(part.name, false)?, 0),
                 416 if offset > 0 => match content_range_total(&response) {
                     Some(total) if total == offset => return Ok(offset),
                     _ => {
@@ -147,6 +147,13 @@ impl Http {
             return Ok(end);
         }
     }
+}
+
+/// A `.part` file `name` inside the trusted folder `dir`.
+#[derive(Clone, Copy)]
+pub struct Part<'a> {
+    pub dir: &'a Dir,
+    pub name: &'a str,
 }
 
 /// Turn a site setting (URL or plain folder) into a root URL with a trailing `/`.
@@ -214,22 +221,12 @@ fn resolve(location: &str) -> Result<Location> {
     Ok(Location::File(std::path::absolute(location)?))
 }
 
-fn part_len(part: &Path) -> Result<u64> {
-    confine::refuse_link(part)?;
-    match fs::metadata(part) {
-        Ok(meta) if meta.is_file() => Ok(meta.len()),
-        Ok(_) => Err(Error::Io(io::Error::other(format!("{} is not a file", part.display())))),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(0),
-        Err(e) => Err(e.into()),
-    }
+fn part_len(part: Part<'_>) -> Result<u64> {
+    Ok(part.dir.file_len(part.name)?.unwrap_or(0))
 }
 
-fn truncate(part: &Path) -> Result<()> {
-    match fs::remove_file(part) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e.into()),
-    }
+fn truncate(part: Part<'_>) -> Result<()> {
+    part.dir.remove_file(part.name)
 }
 
 fn header_str<'a>(response: &'a ureq::http::Response<ureq::Body>, name: &str) -> Option<&'a str> {
@@ -336,7 +333,7 @@ fn open_local(path: &Path, url: &str) -> Result<File> {
 fn copy_local(
     path: &Path,
     url: &str,
-    part: &Path,
+    part: Part<'_>,
     interrupted: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(u64),
 ) -> Result<u64> {
@@ -345,11 +342,11 @@ fn copy_local(
     let offset = part_len(part)?;
     let (mut file, start) = if offset > 0 && offset < total {
         source.seek(SeekFrom::Start(offset))?;
-        (confine::open_part(part, true)?, offset)
+        (part.dir.open_part(part.name, true)?, offset)
     } else if offset == total && offset > 0 {
         return Ok(offset);
     } else {
-        (confine::open_part(part, false)?, 0)
+        (part.dir.open_part(part.name, false)?, 0)
     };
     pump(source, &mut file, start, interrupted, progress, ReadSide::Local, url)
 }

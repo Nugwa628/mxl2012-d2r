@@ -1,13 +1,14 @@
 //! The install, update and repair pipeline of `Launcher::install` (spec 10, "Install order").
 
-use std::fs;
+use std::fs::{self, File};
+use std::io;
 use std::path::Path;
 use std::process;
 use std::time::SystemTime;
 
 use super::{has_content, new_marker_id, Launcher, CURRENT_VERSION, WORK_DIR};
 use crate::apply;
-use crate::confine;
+use crate::confine::{self, Dir};
 use crate::channel::{self, compare_versions};
 use crate::datadir;
 use crate::download;
@@ -224,7 +225,8 @@ impl Launcher {
             .archive
             .as_ref()
             .ok_or_else(|| Error::Unsupported("this release has no 7z archive; use --via objects".to_string()))?;
-        let path = download::download_archive(http, root, info, &datadir::download_dir(&self.data_dir), sink, cancel)?;
+        let downloads = Dir::open_root(&self.data_dir)?.ensure(datadir::DOWNLOAD_DIR)?;
+        let path = download::download_archive(http, root, info, &downloads, sink, cancel)?;
         sevenz::extract_selected(&path, stage_dir, &plan.fetch, sink, cancel)?;
         Ok(info.size)
     }
@@ -252,22 +254,19 @@ fn fetch_objects(
     sink: &dyn Sink,
     cancel: &Cancel,
 ) -> Result<u64> {
-    let objects_rel = format!("{WORK_DIR}/objects");
-    let objects_dir = confine::ensure_dir(install_dir, &objects_rel)?;
-    for file in &plan.fetch {
-        confine::ensure_dir(install_dir, &format!("{objects_rel}/{}", file.sha256.get(..2).unwrap_or("xx").to_ascii_lowercase()))?;
-    }
-    let bytes = download::download_objects(http, root, &release.objects_base, &plan.fetch, &objects_dir, sink, cancel)?;
+    let objects = Dir::open_root(install_dir)?.ensure(&format!("{WORK_DIR}/objects"))?;
+    let bytes = download::download_objects(http, root, &release.objects_base, &plan.fetch, &objects, sink, cancel)?;
     sink.emit(Event::Stage("Staging files".to_string()));
     for file in &plan.fetch {
         cancel.check()?;
-        let source = objects_dir.join(&file.sha256[..2]).join(&file.sha256);
+        let sha = file.sha256.to_ascii_lowercase();
+        let mut source = objects.ensure(&sha[..2])?.open_read(&sha)?;
         let target = stage_dir.join(&file.path);
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)?;
         }
         // A copy, never a link: installed files must not share an inode with each other or the cache.
-        fs::copy(&source, &target)?;
+        io::copy(&mut source, &mut File::create(&target)?)?;
     }
     Ok(bytes)
 }

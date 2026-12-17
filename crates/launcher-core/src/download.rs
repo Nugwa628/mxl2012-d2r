@@ -1,8 +1,8 @@
 //! Object and archive downloads with resume, retry and verification (spec 8.3).
 
 use std::collections::BTreeMap;
-use std::fs::{self, File};
-use std::io::{self, Read};
+use std::fs::File;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -11,9 +11,10 @@ use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 
+use crate::confine::Dir;
 use crate::error::{Error, Result};
 use crate::events::{Cancel, Event, Sink};
-use crate::http::{is_retryable, join_url, Http};
+use crate::http::{is_retryable, join_url, Http, Part};
 use crate::types::{ArchiveInfo, ManifestFile};
 
 pub const MAX_ATTEMPTS: u32 = 5;
@@ -51,7 +52,7 @@ pub fn download_objects(
     site_root: &str,
     objects_base: &str,
     files: &[ManifestFile],
-    dest: &Path,
+    dest: &Dir,
     sink: &dyn Sink,
     cancel: &Cancel,
 ) -> Result<u64> {
@@ -65,7 +66,7 @@ pub fn download_objects_with(
     site_root: &str,
     objects_base: &str,
     files: &[ManifestFile],
-    dest: &Path,
+    dest: &Dir,
     sink: &dyn Sink,
     cancel: &Cancel,
     sleeper: &dyn Sleeper,
@@ -105,10 +106,12 @@ pub fn download_objects_with(
                     break;
                 }
                 let url = join_url(site_root, &format!("{base}{}/{sha}", &sha[..2]));
-                let final_path = dest.join(&sha[..2]).join(sha);
                 let ctx = Ctx { http, sink, sleeper, interrupted: &interrupted };
                 let mut tracker = Tracker::new(&done, total, sink, "objects");
-                match fetch_object(&ctx, &url, &final_path, *size, sha, &mut tracker) {
+                let fetched = dest
+                    .ensure(&sha[..2])
+                    .and_then(|dir| fetch_object(&ctx, &url, &dir, sha, *size, &mut tracker));
+                match fetched {
                     Ok(transferred) => {
                         downloaded.fetch_add(transferred, Ordering::SeqCst);
                     }
@@ -139,7 +142,7 @@ pub fn download_archive(
     http: &Http,
     site_root: &str,
     archive: &ArchiveInfo,
-    dest_dir: &Path,
+    dest_dir: &Dir,
     sink: &dyn Sink,
     cancel: &Cancel,
 ) -> Result<PathBuf> {
@@ -151,7 +154,7 @@ pub fn download_archive_with(
     http: &Http,
     site_root: &str,
     archive: &ArchiveInfo,
-    dest_dir: &Path,
+    dest_dir: &Dir,
     sink: &dyn Sink,
     cancel: &Cancel,
     sleeper: &dyn Sleeper,
@@ -160,27 +163,29 @@ pub fn download_archive_with(
         return Err(Error::UnsafePath(format!("archive name '{}'", archive.name)));
     }
     let sha = checked_sha(&archive.sha256, &archive.name)?;
-    fs::create_dir_all(dest_dir)?;
-    let final_path = dest_dir.join(&archive.name);
     let interrupted = || cancel.is_cancelled();
     let ctx = Ctx { http, sink, sleeper, interrupted: &interrupted };
     let done = AtomicU64::new(0);
     let mut tracker = Tracker::new(&done, archive.size, sink, "archive");
     sink.emit(Event::Stage(format!("Downloading {}", archive.name)));
-    if verified(&final_path, archive.size, &sha, &interrupted)? {
+    let final_path = dest_dir.path().join(&archive.name);
+    if verified(dest_dir, &archive.name, archive.size, &sha, &interrupted)? {
         tracker.set(archive.size);
         return Ok(final_path);
     }
     let url = join_url(site_root, &archive.path);
-    let part = part_path(&final_path);
-    fetch_verified(&ctx, &url, &part, archive.size, &sha, &mut tracker)?;
-    fs::rename(&part, &final_path)?;
+    let part = part_name(&archive.name);
+    fetch_verified(&ctx, &url, Part { dir: dest_dir, name: &part }, archive.size, &sha, &mut tracker)?;
+    dest_dir.rename_entry(&part, &archive.name)?;
     Ok(final_path)
 }
 
 /// Streaming sha256 of a file; `interrupted` is probed between chunks.
 pub(crate) fn sha256_file(path: &Path, interrupted: &dyn Fn() -> bool) -> Result<String> {
-    let mut file = File::open(path)?;
+    sha256_reader(File::open(path)?, interrupted)
+}
+
+fn sha256_reader(mut file: File, interrupted: &dyn Fn() -> bool) -> Result<String> {
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 256 * 1024];
     loop {
@@ -201,7 +206,7 @@ pub(crate) fn sha256_file(path: &Path, interrupted: &dyn Fn() -> bool) -> Result
 pub(crate) fn fetch_verified(
     ctx: &Ctx<'_>,
     url: &str,
-    file: &Path,
+    file: Part<'_>,
     size: u64,
     sha256: &str,
     tracker: &mut Tracker<'_>,
@@ -263,15 +268,15 @@ impl<'a> Tracker<'a> {
 fn attempt_once(
     ctx: &Ctx<'_>,
     url: &str,
-    file: &Path,
+    file: Part<'_>,
     size: u64,
     sha256: &str,
     tracker: &mut Tracker<'_>,
     received: &mut u64,
 ) -> Result<()> {
-    let mut length = file_len(file)?;
+    let mut length = file.dir.file_len(file.name)?;
     if length.is_some_and(|len| len > size) {
-        remove_if_present(file)?;
+        file.dir.remove_file(file.name)?;
         length = None;
     }
     tracker.set(length.unwrap_or(0));
@@ -285,17 +290,17 @@ fn attempt_once(
             tracker.set(position);
         })?;
     }
-    let actual = file_len(file)?.unwrap_or(0);
+    let actual = file.dir.file_len(file.name)?.unwrap_or(0);
     if actual != size {
         if actual > size {
-            remove_if_present(file)?;
+            file.dir.remove_file(file.name)?;
         }
         return Err(Error::SizeMismatch { path: url.to_string(), expected: size, actual });
     }
     tracker.set(actual);
-    let hash = sha256_file(file, ctx.interrupted)?;
+    let hash = sha256_reader(file.dir.open_read(file.name)?, ctx.interrupted)?;
     if hash != sha256 {
-        remove_if_present(file)?;
+        file.dir.remove_file(file.name)?;
         tracker.set(0);
         return Err(Error::HashMismatch { path: url.to_string(), expected: sha256.to_string(), actual: hash });
     }
@@ -305,57 +310,35 @@ fn attempt_once(
 fn fetch_object(
     ctx: &Ctx<'_>,
     url: &str,
-    final_path: &Path,
+    dir: &Dir,
+    name: &str,
     size: u64,
-    sha: &str,
     tracker: &mut Tracker<'_>,
 ) -> Result<u64> {
-    if let Some(dir) = final_path.parent() {
-        fs::create_dir_all(dir)?;
-    }
-    if verified(final_path, size, sha, ctx.interrupted)? {
+    if verified(dir, name, size, name, ctx.interrupted)? {
         tracker.set(size);
         return Ok(0);
     }
-    let part = part_path(final_path);
-    let received = fetch_verified(ctx, url, &part, size, sha, tracker)?;
-    fs::rename(&part, final_path)?;
+    let part = part_name(name);
+    let received = fetch_verified(ctx, url, Part { dir, name: &part }, size, name, tracker)?;
+    dir.rename_entry(&part, name)?;
     Ok(received)
 }
 
-/// True when `path` is a file of exactly `size` bytes and `sha256`; a wrong file is removed.
-fn verified(path: &Path, size: u64, sha256: &str, interrupted: &dyn Fn() -> bool) -> Result<bool> {
-    match file_len(path)? {
+/// True when `name` is a file of exactly `size` bytes and `sha256`; a wrong file is removed.
+fn verified(dir: &Dir, name: &str, size: u64, sha256: &str, interrupted: &dyn Fn() -> bool) -> Result<bool> {
+    match dir.file_len(name)? {
         None => Ok(false),
-        Some(len) if len == size && sha256_file(path, interrupted)? == sha256 => Ok(true),
+        Some(len) if len == size && sha256_reader(dir.open_read(name)?, interrupted)? == sha256 => Ok(true),
         Some(_) => {
-            remove_if_present(path)?;
+            dir.remove_file(name)?;
             Ok(false)
         }
     }
 }
 
-fn part_path(final_path: &Path) -> PathBuf {
-    let mut name = final_path.file_name().unwrap_or_default().to_os_string();
-    name.push(".part");
-    final_path.with_file_name(name)
-}
-
-fn file_len(path: &Path) -> Result<Option<u64>> {
-    match fs::metadata(path) {
-        Ok(meta) if meta.is_file() => Ok(Some(meta.len())),
-        Ok(_) => Err(Error::Io(io::Error::other(format!("{} is not a file", path.display())))),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e.into()),
-    }
-}
-
-fn remove_if_present(path: &Path) -> Result<()> {
-    match fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e.into()),
-    }
+fn part_name(name: &str) -> String {
+    format!("{name}.part")
 }
 
 /// Lowercase 64-hex hash; object paths are built from it, so nothing else is accepted.
