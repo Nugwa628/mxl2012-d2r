@@ -468,13 +468,15 @@ fn sinks_deliver_events() {
 }
 
 #[test]
-fn non_seam_modules_are_stubs_that_say_so() {
+fn wired_modules_are_implemented() {
     use launcher_core::{manifest, ops, platform, selfupdate};
     let b = example_brand();
-    assert!(matches!(manifest::parse_manifest(b"{}", &b), Err(Error::Unimplemented(_))));
-    assert!(matches!(ops::Launcher::open(Options::default()), Err(Error::Unimplemented("ops::Launcher::open"))));
+    assert!(matches!(manifest::parse_manifest(b"{}", &b), Err(Error::Manifest(_))));
+    let tmp = tempfile::tempdir().unwrap();
+    let opts = Options { data_dir: Some(tmp.path().to_path_buf()), ..Options::default() };
+    assert!(ops::Launcher::open(opts).is_ok());
     assert!(manifest::installable_from_channel(&serde_json::from_str(MANIFEST).unwrap(), "stable"));
-    assert!(matches!(platform::current().plan_play(&PlayRequest {
+    let play_res = platform::current().plan_play(&PlayRequest {
         install_dir: "/opt/example/inst".into(),
         d2r_dir: "/opt/example/d2r".into(),
         data_dir: "/opt/example/data".into(),
@@ -482,7 +484,8 @@ fn non_seam_modules_are_stubs_that_say_so() {
         prefix: None,
         runner: None,
         dry_run: true,
-    }), Err(Error::Unimplemented(_))));
+    });
+    assert!(!matches!(play_res, Err(Error::Unimplemented(_))));
     assert_eq!(platform::platform_key(), if cfg!(windows) { "windows-x64" } else { "linux-x64" });
     selfupdate::cleanup_old(Path::new("/opt/example/none"));
 }
