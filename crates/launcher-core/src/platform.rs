@@ -1,0 +1,46 @@
+//! Operating-system seam: detection, play planning, process start. Both implementations compile on every OS.
+
+use std::path::Path;
+
+use crate::brand::Brand;
+use crate::error::Result;
+use crate::types::{
+    D2rInstall, LaunchCommand, PlayRequest, SignInInfo, VerifyDataRequest,
+};
+
+pub trait Platform: Send + Sync {
+    fn detect_installs(&self, brand: &Brand) -> Vec<D2rInstall>;
+    fn game_running(&self, install_dir: &Path) -> bool;
+    /// Pure: no side effects.
+    fn plan_play(&self, req: &PlayRequest) -> Result<LaunchCommand>;
+    /// Pure: the piped `d2-server serve-control` command.
+    fn plan_verify_data(&self, req: &VerifyDataRequest) -> Result<LaunchCommand>;
+    /// Returns the pid of the detached process; its output goes to `log`.
+    fn spawn(&self, cmd: &LaunchCommand, log: &Path) -> Result<u32>;
+    fn sign_in_info(&self, req: &PlayRequest) -> Option<SignInInfo>;
+    fn open_url(&self, url: &str) -> Result<()>;
+    fn open_folder(&self, dir: &Path) -> Result<()>;
+}
+
+/// `WinPlatform` on Windows, `LinuxPlatform` elsewhere.
+pub fn current() -> &'static dyn Platform {
+    #[cfg(windows)]
+    {
+        static PLATFORM: crate::play_win::WinPlatform = crate::play_win::WinPlatform;
+        &PLATFORM
+    }
+    #[cfg(not(windows))]
+    {
+        static PLATFORM: crate::play_linux::LinuxPlatform = crate::play_linux::LinuxPlatform;
+        &PLATFORM
+    }
+}
+
+/// Key of this build in the manifest's `launcher` map.
+pub fn platform_key() -> &'static str {
+    if cfg!(windows) {
+        "windows-x64"
+    } else {
+        "linux-x64"
+    }
+}

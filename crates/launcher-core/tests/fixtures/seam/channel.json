@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 3,
+  "product": "example-mod",
+  "version": "0.3.0",
+  "manifest": "releases/0.3.0/release-manifest.json",
+  "manifestSha256": "8888888888888888888888888888888888888888888888888888888888888888",
+  "publishedAt": "2026-12-17T00:00:00Z"
+}

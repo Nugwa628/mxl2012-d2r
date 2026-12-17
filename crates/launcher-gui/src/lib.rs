@@ -1,0 +1,28 @@
+//! Windowed frontend: hand-written egui host (`host`, `painter`, `input`, `snapshot`) and the launcher screens (`app`, `screens`).
+
+pub mod app;
+pub mod host;
+pub mod input;
+pub mod painter;
+pub mod screens;
+pub mod snapshot;
+pub mod theme;
+pub mod worker;
+
+/// What the host drives: the screens implement it, the host knows nothing else about the launcher.
+pub trait UiApp {
+    fn title(&self) -> String;
+
+    /// Build the UI for one frame.
+    fn update(&mut self, ctx: &egui::Context);
+
+    /// Background work is running: the host repaints every 250 ms.
+    fn is_busy(&self) -> bool;
+
+    /// The app asked to close (for example after Play).
+    fn wants_close(&self) -> bool;
+
+    fn initial_size(&self) -> (u32, u32) {
+        (960, 640)
+    }
+}
