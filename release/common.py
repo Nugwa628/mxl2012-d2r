@@ -4,8 +4,10 @@ import json
 import re
 import shutil
 import subprocess
+import tempfile
 import unicodedata
 from pathlib import Path
+from typing import NamedTuple
 
 SCHEMA_VERSION = 3
 BRAND_SCHEMA_VERSION = 1
@@ -250,8 +252,27 @@ def find_sevenzip(explicit=None):
     return None
 
 
+class ArchiveEntry(NamedTuple):
+    path: str
+    size: int
+    is_dir: bool
+    file_type: str  # "-" regular, "d" directory, "l" symlink, "h" hardlink, other unix mode letters (p, c, b, s)
+
+
+def _entry_file_type(fields):
+    if fields.get("Folder") == "+" or "D" in fields.get("Attributes", "").split(" ")[0]:
+        return "d"
+    if fields.get("Symbolic Link"):
+        return "l"
+    if fields.get("Hard Link"):
+        return "h"
+    parts = fields.get("Attributes", "").split(" ")
+    mode = parts[1] if len(parts) > 1 else ""
+    return mode[0] if mode and mode[0] in "lpcbsd" else "-"
+
+
 def list_archive(sevenzip, archive):
-    """`7z l -slt` entries as (path, size, is_dir) tuples; raises ReleaseError when 7z fails."""
+    """`7z l -slt` entries in archive order as ArchiveEntry tuples; raises ReleaseError when 7z fails."""
     result = subprocess.run([sevenzip, "l", "-slt", "-bd", str(archive)], capture_output=True, text=True,
                             encoding="utf-8", errors="replace")
     if result.returncode != 0:
@@ -268,6 +289,36 @@ def list_archive(sevenzip, archive):
                 fields[key] = value
         if "Path" not in fields:
             continue
-        is_dir = fields.get("Folder") == "+" or "D" in fields.get("Attributes", "").split(" ")[0]
-        entries.append((fields["Path"].replace("\\", "/"), int(fields.get("Size") or 0), is_dir))
+        file_type = _entry_file_type(fields)
+        entries.append(ArchiveEntry(fields["Path"].replace("\\", "/"), int(fields.get("Size") or 0),
+                                    file_type == "d", file_type))
     return entries
+
+
+def hash_archive_members(sevenzip, archive, members):
+    """Stream `7z x -so` once and return {path: sha256} for `members`, a list of (path, size) in archive order.
+
+    Nothing is written to disk. Raises ReleaseError when 7z fails or the stream is not exactly the listed sizes."""
+    digests = {}
+    with tempfile.TemporaryFile() as errors:
+        process = subprocess.Popen([sevenzip, "x", "-so", "-bd", "-y", str(archive)], stdout=subprocess.PIPE,
+                                   stderr=errors)
+        try:
+            for path, size in members:
+                digest, remaining = hashlib.sha256(), size
+                while remaining:
+                    chunk = process.stdout.read(min(1 << 20, remaining))
+                    if not chunk:
+                        raise ReleaseError(f"7z x stream ended inside '{path}'")
+                    digest.update(chunk)
+                    remaining -= len(chunk)
+                digests[path] = digest.hexdigest()
+            if process.stdout.read(1):
+                raise ReleaseError("7z x stream holds more data than the listed sizes")
+        finally:
+            process.stdout.close()
+            code = process.wait()
+        if code != 0:
+            errors.seek(0)
+            raise ReleaseError(f"7z x failed ({code}): {errors.read().decode('utf-8', 'replace').strip()}")
+    return digests

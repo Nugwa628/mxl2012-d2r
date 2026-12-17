@@ -23,6 +23,10 @@ MANIFEST_REQUIRED = {"schemaVersion", "product", "name", "version", "complete", 
                      "fileCount", "totalSize", "files"}
 
 
+_MEMBER_TYPES = {"l": "symlink", "h": "hardlink", "p": "FIFO", "c": "character device", "b": "block device",
+                 "s": "socket"}
+
+
 def _is_count(value):
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
@@ -148,9 +152,18 @@ def _check_components(manifest, brand, by_path, release_dir, problems):
 def _check_mod_toml(release_dir, entry, mod, problems):
     path = release_dir / "objects" / entry["sha256"][:2] / entry["sha256"]
     try:
-        meta = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return  # a missing or corrupt object is reported by the object check
+        raw = path.read_bytes()
+    except OSError:
+        return  # a missing object is reported by the object check
+    where = f"mod.toml of '{mod['id']}' (objects/{entry['sha256'][:2]}/{entry['sha256']})"
+    try:
+        meta = tomllib.loads(raw.decode("utf-8"))
+    except UnicodeDecodeError as error:
+        problems.append(f"manifest: {where} is not valid UTF-8 ({error})")
+        return
+    except tomllib.TOMLDecodeError as error:
+        problems.append(f"manifest: {where} is not valid TOML ({error})")
+        return
     if meta.get("id") != mod["id"]:
         problems.append(f"manifest: mod.toml of '{mod['id']}' has id '{meta.get('id')}'")
     if meta.get("version") != mod["version"]:
@@ -240,6 +253,25 @@ def _check_binary(label, path, entry, problems):
     return False
 
 
+def _check_archive_members(listing, problems):
+    """Reject duplicate, unsafe and non-regular members; True when the listing cannot be trusted for extraction."""
+    structural, seen = False, set()
+    for entry in listing:
+        if entry.path in seen:
+            problems.append(f"archive: '{entry.path}' is listed twice")
+            structural = True
+        seen.add(entry.path)
+        if entry.file_type not in ("-", "d"):
+            problems.append(f"archive: '{entry.path}' is a {_MEMBER_TYPES.get(entry.file_type, 'special')}, "
+                            "only files and directories may ship")
+            structural = True
+        message = None if entry.path == "client" else common.safe_relative_path(entry.path)
+        if message:
+            problems.append(f"archive: {message}")
+            structural = True
+    return structural
+
+
 def _check_archive(manifest, brand, release_dir, by_path, empty_dirs, sevenzip, problems):
     entry = manifest.get("archive")
     if entry is None:
@@ -263,14 +295,23 @@ def _check_archive(manifest, brand, release_dir, by_path, empty_dirs, sevenzip, 
     except ReleaseError as error:
         problems.append(f"archive: {error}")
         return
-    files, folders = {}, set()
-    for entry_path, size, is_dir in listing:
-        if is_dir:
-            folders.add(entry_path)
-        else:
-            files[entry_path] = size
-        if entry_path != "client" and common.safe_relative_path(entry_path):
-            problems.append(f"archive: {common.safe_relative_path(entry_path)}")
+    structural = _check_archive_members(listing, problems)
+    folders = {e.path for e in listing if e.is_dir}
+    files = {e.path: e.size for e in listing if not e.is_dir}
+    if not structural:
+        try:
+            streamed = common.hash_archive_members(
+                binary, path, [(e.path, e.size) for e in listing if not e.is_dir and e.size])
+        except ReleaseError as error:
+            problems.append(f"archive: {error}")
+            streamed = {}
+        for member, size in sorted(files.items()):
+            wanted = by_path.get(member)
+            if wanted is None or wanted["size"] != size:
+                continue  # reported below as extra or wrong size
+            digest = common.sha256_bytes(b"") if size == 0 else streamed.get(member)
+            if digest is not None and digest != wanted["sha256"]:
+                problems.append(f"archive: '{member}' content does not match its manifest sha256")
     expected = {p: e["size"] for p, e in by_path.items()}
     for missing in sorted(expected.keys() - files.keys()):
         problems.append(f"archive: '{missing}' is missing")

@@ -1,7 +1,9 @@
 import testkit  # noqa: F401  (first: it stops bytecode files being written)
 
 import json
+import os
 import shutil
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -23,6 +25,46 @@ class Verify(Workspace):
         manifest = json.loads((self.release / "release-manifest.json").read_text())
         digest = next(f["sha256"] for f in manifest["files"] if f["path"] == rel)
         return self.release / "objects" / digest[:2] / digest
+
+    def manifest(self, release):
+        return json.loads((release / "release-manifest.json").read_text())
+
+    def replace_object(self, release, rel, data):
+        """Swap one file's bytes for `data` with a consistent object store, manifest sizes and hashes."""
+        old = next(f for f in self.manifest(release)["files"] if f["path"] == rel)
+        digest = common.sha256_bytes(data)
+        (release / "objects" / old["sha256"][:2] / old["sha256"]).unlink()
+        target = release / "objects" / digest[:2] / digest
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+
+        def edit(manifest):
+            for entry in manifest["files"]:
+                if entry["path"] == rel:
+                    entry.update(size=len(data), sha256=digest)
+            manifest["totalSize"] = sum(f["size"] for f in manifest["files"])
+        self.mutate(release, edit)
+
+    def rebuild_archive(self, release, edit_stage=None, pack_args=(), after_pack=None):
+        """Replace the release's archive by one packed from its own objects, then fix the manifest's archive entry."""
+        manifest = self.manifest(release)
+        stage = self.tmp / f"stage-{len(list(self.tmp.glob('stage-*')))}"
+        for entry in manifest["files"]:
+            target = stage / entry["path"]
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes((release / "objects" / entry["sha256"][:2] / entry["sha256"]).read_bytes())
+        for rel in manifest.get("emptyDirs", []):
+            (stage / rel).mkdir(parents=True, exist_ok=True)
+        if edit_stage:
+            edit_stage(stage)
+        archive = release / manifest["archive"]["name"]
+        archive.unlink()
+        subprocess.run([SEVENZIP, *common.SEVENZIP_ARGS, *pack_args, str(archive), "client"], cwd=stage, check=True,
+                       capture_output=True)
+        if after_pack:
+            after_pack(archive, stage)
+        self.mutate(release, lambda m: m["archive"].update(size=archive.stat().st_size,
+                                                           sha256=common.sha256_file(archive)))
 
     def test_clean_release_passes(self):
         self.assertEqual(self.verify(self.release), [])
@@ -258,6 +300,94 @@ class Verify(Workspace):
         self.assertIn("archive: 'client/mods/test-mod/mod.toml' is missing", text)
         self.assertIn("archive: directory 'client/stray-dir' is not in the manifest", text)
         self.assertIn("archive: empty directory 'client/mods/test-mod/data/empty' is missing", text)
+
+    def test_invalid_toml_in_mod_toml_fails_verification(self):
+        self.replace_object(self.release, "client/mods/test-mod/mod.toml", b'id = "test-mod\nversion = = 1\n')
+        text = self.problems()
+        self.assertIn("mod.toml of 'test-mod'", text)
+        self.assertIn("is not valid TOML", text)
+
+    def test_non_utf8_mod_toml_fails_verification(self):
+        self.replace_object(self.release, "client/mods/test-mod/mod.toml", b'id = "test-mod"\nversion = "\xff\xfe"\n')
+        text = self.problems()
+        self.assertIn("mod.toml of 'test-mod'", text)
+        self.assertIn("is not valid UTF-8", text)
+
+    def test_valid_replacement_mod_toml_still_passes(self):
+        self.replace_object(self.release, "client/mods/test-mod/mod.toml", b'id = "test-mod"\nversion = "1.0.0"\n# x\n')
+        self.assertEqual(self.verify(self.release), [])
+
+    @NEEDS_7Z
+    def test_rebuilt_archive_from_the_objects_passes(self):
+        release = self.package(archive=True, out=self.tmp / "with-archive")
+        self.rebuild_archive(release)
+        self.assertEqual(self.verify(release), [])
+
+    @NEEDS_7Z
+    def test_archive_member_with_divergent_same_size_content_fails(self):
+        release = self.package(archive=True, out=self.tmp / "with-archive")
+        size = len(b"server")
+
+        def edit(stage):
+            (stage / "client" / "d2-server.exe").write_bytes(b"X" * size)
+        self.rebuild_archive(release, edit)
+        text = "\n".join(self.verify(release))
+        self.assertIn("archive: 'client/d2-server.exe' content does not match its manifest sha256", text)
+        self.assertNotIn("has size", text)
+        self.assertEqual(text.count("content does not match"), 1)
+
+    @NEEDS_7Z
+    def test_archive_with_a_duplicate_member_fails(self):
+        release = self.package(archive=True, out=self.tmp / "with-archive")
+
+        def edit(stage):
+            (stage / "client" / "zz-copy.bin").write_bytes(b"x" * len(b"client"))
+
+        def after(archive, stage):
+            subprocess.run([SEVENZIP, "rn", str(archive), "client/zz-copy.bin", "client/d2r-client.exe"], check=True,
+                           capture_output=True)
+        self.rebuild_archive(release, edit, after_pack=after)
+        text = "\n".join(self.verify(release))
+        self.assertIn("archive: 'client/d2r-client.exe' is listed twice", text)
+
+    @NEEDS_7Z
+    def test_archive_with_a_symlink_or_special_member_fails(self):
+        for label, make in (("symlink", lambda p: os.symlink("d2-server.exe", p)), ("FIFO", os.mkfifo)):
+            with self.subTest(kind=label):
+                release = self.package(archive=True, out=self.tmp / f"with-{label}")
+
+                def edit(stage, make=make):
+                    target = stage / "client" / "d2r-client.exe"
+                    target.unlink()
+                    make(target)
+                self.rebuild_archive(release, edit, pack_args=["-snl"])
+                text = "\n".join(self.verify(release))
+                self.assertIn(f"archive: 'client/d2r-client.exe' is a {label}", text)
+                self.assertIn("only files and directories may ship", text)
+
+    @NEEDS_7Z
+    def test_archive_of_many_mixed_files_streams_in_listing_order(self):
+        extra = {f"data/f{i}.{ext}": (str(i) * (i * 7919 % 4000)) for i, ext in
+                 enumerate(["txt", "bin", "json", "dat", "txt", "zz", "a"] * 8)}
+        make_mod(self.mods, "test-mod", extra=extra)
+        release = self.package(archive=True, out=self.tmp / "mixed")
+        self.assertEqual(self.verify(release), [])
+        self.replace_object(release, "client/mods/test-mod/data/f3.dat", b"y" * len(extra["data/f3.dat"]))
+        self.assertIn("'client/mods/test-mod/data/f3.dat' content does not match", "\n".join(self.verify(release)))
+
+    def test_member_type_letters_are_named(self):
+        entry = common.ArchiveEntry("client/x", 0, False, "l")
+        problems = []
+        self.assertTrue(verify_package._check_archive_members([entry], problems))
+        self.assertEqual(problems, ["archive: 'client/x' is a symlink, only files and directories may ship"])
+
+    def test_unsafe_member_paths_stop_extraction_checks(self):
+        problems = []
+        listing = [common.ArchiveEntry("client", 0, True, "d"), common.ArchiveEntry("client/../evil", 3, False, "-"),
+                   common.ArchiveEntry("/abs", 1, False, "-")]
+        self.assertTrue(verify_package._check_archive_members(listing, problems))
+        self.assertEqual(len(problems), 2)
+        self.assertTrue(all("unsafe segment" in p or "absolute" in p for p in problems))
 
     @NEEDS_7Z
     def test_archive_manifest_entry_rules(self):

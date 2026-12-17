@@ -180,8 +180,8 @@ class HappyPath(Workspace):
     def test_archive_listing_has_every_file_and_empty_dir(self):
         release = self.package(archive=True)
         listing = common.list_archive(common.find_sevenzip(), release / ("test-mod-1.0.0" + ".7z"))
-        files = {p for p, _, d in listing if not d}
-        dirs = {p for p, _, d in listing if d}
+        files = {e.path for e in listing if not e.is_dir}
+        dirs = {e.path for e in listing if e.is_dir}
         self.assertEqual(files, {f["path"] for f in manifest_of(release)["files"]})
         self.assertIn("client/mods/test-mod/data/empty", dirs)
 
