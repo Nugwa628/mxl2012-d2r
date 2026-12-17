@@ -141,7 +141,8 @@ def stash_tabs_config(src: Path) -> dict:
     allow = {"Median": ",".join(MEDIAN_TAB_TYPES), "Orbs": ",".join(ORBS_TAB_TYPES)}
     tabs = [{"name": n, "width": sizes[n][0], "height": sizes[n][1], "allow": allow[n]} for n in names]
     check_type_coverage(src, ns)
-    return {"enabled": True, "tabs": tabs}
+    # Disabled because bankexpansionlayouthd.json authors Median and Orbs natively as 1:1 slotted stackable tabs backed by stash.materials.
+    return {"enabled": False, "tabs": tabs}
 
 
 def _tsv(path: Path):
@@ -771,8 +772,9 @@ def check_manifest(slug: str, meta: dict) -> list:
     if not (isinstance(config, dict) and set(config) == {slug} and isinstance(config[slug], dict)):
         errors.append(f"{MARKER}: config must hold exactly the [config.{slug}] table")
         return errors
-    if config[slug].get("enabled") is not True:
-        errors.append(f"{MARKER}: config.{slug}.enabled must be true")
+    want_enabled = slug != "stash-tabs"
+    if config[slug].get("enabled") is not want_enabled:
+        errors.append(f"{MARKER}: config.{slug}.enabled must be {str(want_enabled).lower()}")
     return errors + [f"{MARKER}: {e}" for e in CONFIG_CHECKS[slug](config[slug])]
 
 

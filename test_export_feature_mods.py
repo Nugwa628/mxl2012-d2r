@@ -279,7 +279,7 @@ class FeatureContentTests(Base):
             self.assertEqual(meta["side"], "both")
             self.assertEqual(meta["version"], "0.1.0")
             self.assertTrue(meta["license"] and meta["credits"] and meta["authors"] and meta["description"])
-            self.assertIs(meta["config"][slug]["enabled"], True)
+            self.assertIs(meta["config"][slug]["enabled"], slug != "stash-tabs")
             self.assertEqual(set(meta["config"]), {slug})
             self.assertLessEqual(set(meta), ex.MANIFEST_FIELDS)
             self.assertTrue((self.pkg(slug) / ex.MARKER).read_text().startswith(ex.OWNERSHIP_HEADER))
@@ -290,7 +290,9 @@ class FeatureContentTests(Base):
         self.assertEqual(self.manifest("player-pages")["keybinds"], [{"id": "open-charm-tab", "label": "Open Charm Tab", "default": "I"}])
 
     def test_stash_tabs(self):
-        tabs = self.manifest("stash-tabs")["config"]["stash-tabs"]["tabs"]
+        cfg = self.manifest("stash-tabs")["config"]["stash-tabs"]
+        self.assertIs(cfg["enabled"], False)
+        tabs = cfg["tabs"]
         self.assertEqual([(t["name"], t["width"], t["height"]) for t in tabs], [("Median", 10, 10), ("Orbs", 10, 10)])
         self.assertEqual([t["allow"] for t in tabs], ["thng,hpot,poti", "asaa"])
         self.assertNotIn("keybinds", self.manifest("stash-tabs"))
@@ -325,7 +327,7 @@ class FeatureContentTests(Base):
         self.assertEqual(ex.CATALOG_REL, "data/devmenu/catalog.tsv")
         self.assertTrue(ex.parse_catalog(data.decode())["ok"])
         meta = self.manifest("dev-menu")
-        self.assertEqual(meta["keybinds"][0]["default"], "Ctrl+F12")
+        self.assertEqual(meta["keybinds"][0]["default"], "F12")
         self.assertIn("MIT", meta["license"])
 
     def test_only_the_dev_menu_ships_data_files(self):
@@ -595,6 +597,13 @@ class VerifyTests(Base):
         self.rewrite("combat-telemetry", lambda m: m["config"]["combat-telemetry"].__setitem__("enabled", "yes"))
         self.assertTrue(any("enabled must be true" in e for e in self.errors("combat-telemetry")))
 
+    def test_verify_fails_when_stash_tabs_is_enabled(self):
+        self.rewrite("stash-tabs", lambda m: m["config"]["stash-tabs"].__setitem__("enabled", True))
+        self.assertTrue(any("enabled must be false" in e for e in self.errors("stash-tabs")))
+        self.export()
+        self.rewrite("stash-tabs", lambda m: m["config"]["stash-tabs"].__setitem__("enabled", "no"))
+        self.assertTrue(any("enabled must be false" in e for e in self.errors("stash-tabs")))
+
     def test_verify_fails_for_config_under_the_wrong_name(self):
         self.rewrite("combat-telemetry", lambda m: m["config"].update({"combat_telemetry": m["config"].pop("combat-telemetry")}))
         self.assertTrue(any("exactly the [config.combat-telemetry]" in e for e in self.errors("combat-telemetry")))
@@ -772,7 +781,9 @@ class RealSourceTests(unittest.TestCase):
         self.assertEqual(self.cfg("player-pages")["pages"], [{"page_id": 6, "cols": 16, "rows": 16, "name": "Charms", "charm_rects": [[0, 0, 10, 6]]}])
 
     def test_real_stash_tabs_are_median_and_orbs(self):
-        tabs = self.cfg("stash-tabs")["tabs"]
+        cfg = self.cfg("stash-tabs")
+        self.assertIs(cfg["enabled"], False)
+        tabs = cfg["tabs"]
         self.assertEqual([(t["name"], t["width"], t["height"]) for t in tabs], [("Median", 10, 10), ("Orbs", 10, 10)])
 
     def test_real_stackable_codes_cover_every_median_tab_code(self):
