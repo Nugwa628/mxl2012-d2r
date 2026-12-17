@@ -1,0 +1,10 @@
+id = "median-xl-2012-qol"
+name = "Median XL 2012 Quality of Life"
+version = "0.1.0"
+side = "client"
+client_only = true
+description = "Shows the area level on the automap and limits repeated voice lines (Baal's laugh, Act 5 soldier calls) in the chat."
+wasm_client_module = "median_qol.wasm"
+capabilities = ["hud", "world_read"]
+license = "MIT"
+authors = ["Median XL 2012 contributors"]

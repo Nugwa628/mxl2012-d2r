@@ -1,0 +1,23 @@
+[package]
+name = "median-xl-2012-qol"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Client-side WebAssembly quality-of-life mod: automap area level line and voice-line chat throttling."
+
+[workspace]
+
+[lib]
+name = "median_qol"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+d2r-mod-sdk = { path = "../../../d2r-client/mods/sdk/rust" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
