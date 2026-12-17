@@ -4,10 +4,10 @@ use d2r_mod_sdk::hud::{Anchor, AnchoredPos, HudCommand, SetLayer, TextAlign};
 
 /// Retained HUD layer that holds the line.
 pub const LAYER_ID: &str = "qol.area_level";
-/// Text colour (RGBA) of the line.
-pub const TEXT_RGBA: u32 = 0xFFFF_FFFF;
-/// Text size of the line in points.
-pub const TEXT_PT: f32 = 16.0;
+/// Text colour (RGBA) of the line: the game's `$FontColorGoldYellow` of its `InfoText` lines.
+pub const TEXT_RGBA: u32 = 0xC7B3_77FF;
+/// Text size of the line in points: the game's `$MediumFontSize` of its `InfoText` lines.
+pub const TEXT_PT: f32 = 26.0;
 
 /// The area level columns of one `levels.txt` row: `MonLvl` (classic) and `MonLvlEx` (expansion) per difficulty.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -291,8 +291,8 @@ Bad\t4\t4\t5\t6\tx\t99999\t\r\n";
         expected.extend_from_slice(&0.0f32.to_le_bytes());
         expected.extend_from_slice(&13u16.to_le_bytes());
         expected.extend_from_slice(b"Area Level 75");
-        expected.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
-        expected.extend_from_slice(&16.0f32.to_le_bytes());
+        expected.extend_from_slice(&0xC7B3_77FFu32.to_le_bytes());
+        expected.extend_from_slice(&26.0f32.to_le_bytes());
         expected.push(0x02);
         let layer = line_layer(75);
         let bytes = layer.encode().unwrap();
@@ -302,8 +302,8 @@ Bad\t4\t4\t5\t6\tx\t99999\t\r\n";
             bytes,
             [
                 0x01, 0x0E, 0x00, b'q', b'o', b'l', b'.', b'a', b'r', b'e', b'a', b'_', b'l', b'e', b'v', b'e', b'l', 0x01, 0x00, 0x02, 0x09, 0, 0,
-                0, 0, 0, 0, 0, 0, 0x0D, 0x00, b'A', b'r', b'e', b'a', b' ', b'L', b'e', b'v', b'e', b'l', b' ', b'7', b'5', 0xFF, 0xFF, 0xFF,
-                0xFF, 0x00, 0x00, 0x80, 0x41, 0x02,
+                0, 0, 0, 0, 0, 0, 0x0D, 0x00, b'A', b'r', b'e', b'a', b' ', b'L', b'e', b'v', b'e', b'l', b' ', b'7', b'5', 0xFF, 0x77, 0xB3,
+                0xC7, 0x00, 0x00, 0xD0, 0x41, 0x02,
             ]
         );
     }
