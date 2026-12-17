@@ -23,6 +23,9 @@ walkdir.workspace = true
 filetime.workspace = true
 dirs.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
 [target.'cfg(windows)'.dependencies]
 windows-registry.workspace = true
 windows-sys.workspace = true

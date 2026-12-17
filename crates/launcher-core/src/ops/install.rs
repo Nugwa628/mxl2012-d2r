@@ -5,8 +5,9 @@ use std::path::Path;
 use std::process;
 use std::time::SystemTime;
 
-use super::{has_content, new_marker_id, remove_dir_if_present, Launcher, CURRENT_VERSION, WORK_DIR};
+use super::{has_content, new_marker_id, Launcher, CURRENT_VERSION, WORK_DIR};
 use crate::apply;
+use crate::confine;
 use crate::channel::{self, compare_versions};
 use crate::datadir;
 use crate::download;
@@ -107,13 +108,13 @@ impl Launcher {
                 }
             };
 
-        let stage_root = install_dir.join(WORK_DIR).join("stage");
-        remove_dir_if_present(&stage_root)?;
-        let stage_dir = stage_root.join(format!("{}-{}", datadir::format_stamp(SystemTime::now()), process::id()));
-        fs::create_dir_all(&stage_dir)?;
+        let stage_rel = format!("{WORK_DIR}/stage");
+        confine::remove_tree(&install_dir, &stage_rel)?;
+        let stage_name = format!("{}-{}", datadir::format_stamp(SystemTime::now()), process::id());
+        let stage_dir = confine::ensure_dir(&install_dir, &format!("{stage_rel}/{stage_name}"))?;
         let outcome = self.stage_and_apply(&http, &site, &release, &plan, &req, &install_dir, &stage_dir, marker, sink, cancel);
         if outcome.is_err() {
-            let _ = fs::remove_dir_all(&stage_root);
+            let _ = confine::remove_tree(&install_dir, &stage_rel);
         }
         let (via_used, bytes_fetched, applied, record) = outcome?;
 
@@ -200,8 +201,7 @@ impl Launcher {
                     Err(Error::Cancelled) => Err(Error::Cancelled),
                     Err(error) => {
                         sink.emit(Event::Log(format!("the 7z archive could not be used ({error}); falling back to objects")));
-                        remove_dir_if_present(stage_dir)?;
-                        fs::create_dir_all(stage_dir)?;
+                        reset_stage(stage_dir)?;
                         Ok((TransportVia::Objects, objects(sink)?))
                     }
                 }
@@ -230,6 +230,16 @@ impl Launcher {
     }
 }
 
+/// Empties a stage folder this run created inside the validated work folder.
+fn reset_stage(stage_dir: &Path) -> Result<()> {
+    let (Some(parent), Some(name)) = (stage_dir.parent(), stage_dir.file_name().and_then(|n| n.to_str())) else {
+        return Err(Error::UnsafePath(stage_dir.display().to_string()));
+    };
+    confine::remove_tree(parent, name)?;
+    confine::ensure_dir(parent, name)?;
+    Ok(())
+}
+
 /// Downloads the distinct objects below `<install>/.download/objects`, then copies each into the stage folder.
 #[allow(clippy::too_many_arguments)]
 fn fetch_objects(
@@ -242,7 +252,11 @@ fn fetch_objects(
     sink: &dyn Sink,
     cancel: &Cancel,
 ) -> Result<u64> {
-    let objects_dir = install_dir.join(WORK_DIR).join("objects");
+    let objects_rel = format!("{WORK_DIR}/objects");
+    let objects_dir = confine::ensure_dir(install_dir, &objects_rel)?;
+    for file in &plan.fetch {
+        confine::ensure_dir(install_dir, &format!("{objects_rel}/{}", file.sha256.get(..2).unwrap_or("xx").to_ascii_lowercase()))?;
+    }
     let bytes = download::download_objects(http, root, &release.objects_base, &plan.fetch, &objects_dir, sink, cancel)?;
     sink.emit(Event::Stage("Staging files".to_string()));
     for file in &plan.fetch {

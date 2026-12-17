@@ -1,12 +1,13 @@
 //! Blocking transport for `https://`, `http://`, `file://` and plain-folder sites (spec 8.3).
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use url::Url;
 
+use crate::confine;
 use crate::error::{Error, Result};
 use crate::events::Cancel;
 
@@ -120,9 +121,9 @@ impl Http {
                             message: format!("the server resumed at {start:?} instead of {offset}"),
                         });
                     }
-                    (OpenOptions::new().append(true).create(true).open(part)?, offset)
+                    (confine::open_part(part, true)?, offset)
                 }
-                200 => (File::create(part)?, 0),
+                200 => (confine::open_part(part, false)?, 0),
                 416 if offset > 0 => match content_range_total(&response) {
                     Some(total) if total == offset => return Ok(offset),
                     _ => {
@@ -214,6 +215,7 @@ fn resolve(location: &str) -> Result<Location> {
 }
 
 fn part_len(part: &Path) -> Result<u64> {
+    confine::refuse_link(part)?;
     match fs::metadata(part) {
         Ok(meta) if meta.is_file() => Ok(meta.len()),
         Ok(_) => Err(Error::Io(io::Error::other(format!("{} is not a file", part.display())))),
@@ -343,11 +345,11 @@ fn copy_local(
     let offset = part_len(part)?;
     let (mut file, start) = if offset > 0 && offset < total {
         source.seek(SeekFrom::Start(offset))?;
-        (OpenOptions::new().append(true).open(part)?, offset)
+        (confine::open_part(part, true)?, offset)
     } else if offset == total && offset > 0 {
         return Ok(offset);
     } else {
-        (File::create(part)?, 0)
+        (confine::open_part(part, false)?, 0)
     };
     pump(source, &mut file, start, interrupted, progress, ReadSide::Local, url)
 }

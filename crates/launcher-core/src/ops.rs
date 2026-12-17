@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 
 use crate::brand::{is_safe_segment, Brand, BRAND_FILE_ENV};
 use crate::channel;
+use crate::confine;
 use crate::datadir::{self, DATA_DIR_ENV};
 use crate::detect;
 use crate::error::{Error, Result};
@@ -449,7 +450,7 @@ impl Launcher {
         let install_dir = self.install_dir();
         let ours = state::read_marker(&install_dir).ok().flatten().is_some_and(|m| m.made_by == self.brand.product_id);
         if ours || !has_content(&install_dir) {
-            remove_dir_if_present(&install_dir.join(WORK_DIR))?;
+            confine::remove_tree(&install_dir, WORK_DIR)?;
         }
         Ok(())
     }

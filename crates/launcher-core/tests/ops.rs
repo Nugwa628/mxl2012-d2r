@@ -812,3 +812,75 @@ fn verify_data_with_a_runner_that_does_not_speak_the_protocol_fails_cleanly() {
     let error = launcher.verify_data(&NullSink, &Cancel::new()).unwrap_err();
     assert!(matches!(error, Error::Launch(_)), "{error}");
 }
+
+/// An external folder with a canary a careless cleanup or download would delete or change.
+fn external_canary(env: &Env, name: &str, link_rel: &str) -> (PathBuf, PathBuf) {
+    let external = env.s.path(name);
+    let canary = external.join("stage/keep.txt");
+    write_file(&canary, b"outside");
+    write_file(&external.join("objects/keep.txt"), b"outside");
+    let link = env.inst().join(link_rel);
+    fs::create_dir_all(link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&external, &link).unwrap();
+    (external, canary)
+}
+
+fn external_listing(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = walkdir::WalkDir::new(dir)
+        .into_iter()
+        .map(|e| e.unwrap().path().strip_prefix(dir).unwrap().display().to_string())
+        .collect();
+    names.sort();
+    names
+}
+
+fn assert_install_refused_untouched(env: &Env, external: &Path, canary: &Path) {
+    let before = external_listing(external);
+    env.site.publish(CHANNEL, &Release::new("0.0.1"));
+    let mut launcher = env.open();
+    let error = install(&mut launcher, InstallMode::Install, TransportVia::Objects).unwrap_err();
+    assert!(matches!(error, Error::Refused(_)), "{error:?}");
+    assert_eq!(fs::read(canary).unwrap(), b"outside");
+    assert_eq!(external_listing(external), before, "nothing outside the install was created or removed");
+    assert!(!env.inst().join(datadir::MARKER_FILE).exists());
+}
+
+#[test]
+fn a_symlinked_work_folder_is_refused_and_the_target_stays_untouched() {
+    let env = Env::new("link-download");
+    let (external, canary) = external_canary(&env, "outside-download", ".download");
+    assert_install_refused_untouched(&env, &external, &canary);
+}
+
+#[test]
+fn a_symlinked_stage_folder_is_refused_and_the_target_stays_untouched() {
+    let env = Env::new("link-stage");
+    let (external, canary) = external_canary(&env, "outside-stage", ".download/stage");
+    assert_install_refused_untouched(&env, &external, &canary);
+}
+
+#[test]
+fn a_symlinked_objects_folder_is_refused_and_nothing_is_downloaded_into_the_target() {
+    let env = Env::new("link-objects");
+    let (external, canary) = external_canary(&env, "outside-objects", ".download/objects");
+    assert_install_refused_untouched(&env, &external, &canary);
+}
+
+#[test]
+fn a_symlinked_object_shard_folder_is_refused() {
+    let env = Env::new("link-shard");
+    let release = Release::new("0.0.1");
+    let sha = launcher_core::verify::sha256_bytes(&release.files[0].1);
+    let (external, canary) = external_canary(&env, "outside-shard", &format!(".download/objects/{}", &sha[..2]));
+    assert_install_refused_untouched(&env, &external, &canary);
+}
+
+#[test]
+fn clean_cache_unlinks_nothing_through_a_symlinked_work_folder() {
+    let env = Env::new("link-clean");
+    let (external, canary) = external_canary(&env, "outside-clean", ".download");
+    let mut launcher = env.open();
+    assert!(launcher.clean_cache().is_err());
+    assert_eq!(fs::read(&canary).unwrap(), b"outside");
+    assert!(external.exists());
+}

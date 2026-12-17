@@ -12,6 +12,7 @@ use crate::types::CleanupReport;
 pub const DATA_DIR_ENV: &str = "LAUNCHER_DATA_DIR";
 /// Install marker file name, relative to the install folder.
 pub const MARKER_FILE: &str = ".launcher-install.json";
+pub const STATE_FILE: &str = "launcher.json";
 /// `launcher.log` moves to `launcher.log.old` once it reaches this size.
 pub const LOG_ROTATE_BYTES: u64 = 4 * 1024 * 1024;
 /// Client run logs kept in `logs/`.
@@ -20,7 +21,7 @@ pub const CLIENT_LOGS_KEPT: usize = 10;
 const SAVE_COPIES: &str = "save-copies";
 const LOCK_NAME: &str = "launcher.lock";
 const KNOWN_ENTRIES: &[&str] =
-    &["launcher.json", LOCK_NAME, "launcher.log", "launcher.log.old", "download", "logs", SAVE_COPIES];
+    &[STATE_FILE, LOCK_NAME, "launcher.log", "launcher.log.old", "download", "logs", SAVE_COPIES];
 
 /// `--data-dir` > `LAUNCHER_DATA_DIR` > `%LOCALAPPDATA%\<dataFolder>` / `$XDG_DATA_HOME/<dataFolder>`.
 pub fn resolve_data_dir(brand: &Brand, override_dir: Option<&Path>) -> Result<PathBuf> {
@@ -66,7 +67,7 @@ fn absolutize(dir: &Path) -> Result<PathBuf> {
 }
 
 pub fn state_file(data_dir: &Path) -> PathBuf {
-    data_dir.join("launcher.json")
+    data_dir.join(STATE_FILE)
 }
 
 pub fn lock_file(data_dir: &Path) -> PathBuf {

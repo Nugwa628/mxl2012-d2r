@@ -1,13 +1,14 @@
 //! `launcher.json` state, site moves and the install marker (spec 7).
 
-use std::fs::{self, File};
-use std::io::{ErrorKind, Write};
+use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
 use crate::brand::Brand;
-use crate::datadir::{marker_file, state_file};
+use crate::confine;
+use crate::datadir::{marker_file, state_file, MARKER_FILE, STATE_FILE};
 use crate::error::{Error, Result};
 use crate::types::{InstallMarker, LauncherState};
 
@@ -31,7 +32,7 @@ pub fn load_state(data_dir: &Path) -> Result<LauncherState> {
 
 /// Atomic write (temp file and rename).
 pub fn save_state(data_dir: &Path, state: &LauncherState) -> Result<()> {
-    write_json_atomic(&state_file(data_dir), state)
+    write_json_atomic(data_dir, STATE_FILE, state)
 }
 
 /// Rewrite a retired site host once per `brand.site_moves` entry; returns whether the state changed.
@@ -74,8 +75,7 @@ pub fn read_marker(install_dir: &Path) -> Result<Option<InstallMarker>> {
 }
 
 pub fn write_marker(install_dir: &Path, marker: &InstallMarker) -> Result<()> {
-    fs::create_dir_all(install_dir)?;
-    write_json_atomic(&marker_path(install_dir), marker)
+    write_json_atomic(install_dir, MARKER_FILE, marker)
 }
 
 /// The marker must be made by this product and carry an id and a version.
@@ -89,34 +89,8 @@ pub fn validate_marker(marker: &InstallMarker, brand: &Brand) -> Result<()> {
     Ok(())
 }
 
-// ---------------------------------------------------------------- atomic write
-
-/// Write `bytes` to a temp file beside `path`, sync it and rename it into place.
-pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
-    let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
-    fs::create_dir_all(dir)?;
-    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
-    let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
-    let result = (|| -> Result<()> {
-        let mut file = File::create(&tmp)?;
-        file.write_all(bytes)?;
-        file.flush()?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&tmp, path)?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&tmp);
-        return result;
-    }
-    #[cfg(unix)]
-    File::open(dir)?.sync_all()?;
-    Ok(())
-}
-
-fn write_json_atomic<T: serde::Serialize>(path: &Path, value: &T) -> Result<()> {
+fn write_json_atomic<T: serde::Serialize>(root: &Path, rel: &str, value: &T) -> Result<()> {
     let mut bytes = serde_json::to_vec_pretty(value)?;
     bytes.push(b'\n');
-    write_atomic(path, &bytes)
+    confine::write_atomic(root, rel, &bytes)
 }

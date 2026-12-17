@@ -1,11 +1,11 @@
 //! Linux prefix bootstrap, Battle.net installer and desktop entry (spec 8.2).
 
 use std::fs;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::brand::Brand;
+use crate::confine;
 use crate::detect;
 use crate::error::{Error, Result};
 use crate::events::{Event, NullSink, Sink};
@@ -340,11 +340,9 @@ pub fn write_desktop_entry(brand: &Brand, exe: &Path) -> Result<PathBuf> {
 /// [`write_desktop_entry`] into `applications_dir`, with an optional icon.
 pub fn write_desktop_entry_in(brand: &Brand, exe: &Path, icon: Option<&Path>, applications_dir: &Path) -> Result<PathBuf> {
     let text = desktop_entry_text(brand, exe, icon)?;
-    fs::create_dir_all(applications_dir)?;
-    let path = applications_dir.join(format!("{}-launcher.desktop", brand.product_id));
-    let mut file = fs::File::create(&path)?;
-    file.write_all(text.as_bytes())?;
-    Ok(path)
+    let name = format!("{}-launcher.desktop", brand.product_id);
+    confine::write_atomic(applications_dir, &name, text.as_bytes())?;
+    Ok(applications_dir.join(name))
 }
 
 /// The FreeDesktop entry text for `exe`.

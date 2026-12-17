@@ -2,13 +2,14 @@
 
 use std::cmp::Reverse;
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use walkdir::WalkDir;
 
 use crate::brand::{is_safe_segment, Brand};
+use crate::confine;
 use crate::datadir::{format_stamp, is_stamp, save_copies_dir};
 use crate::error::{Error, Result};
 use crate::types::{BackupKind, BackupReason, SaveCopy};
@@ -85,7 +86,7 @@ pub fn restore(install_dir: &Path, data_dir: &Path, _brand: &Brand, name: &str, 
             return Err(Error::Refused(format!("{} is not a plain folder", to.display())));
         }
         for (src, rel) in regular_files(&from)? {
-            copy_file(&src, &to.join(rel), true)?;
+            copy_file(&src, &to.join(rel))?;
         }
     }
     Ok(())
@@ -111,7 +112,7 @@ fn backup_labeled(install_dir: &Path, data_dir: &Path, label: &str, at: SystemTi
     fs::create_dir_all(&root)?;
     let base = format!("{} {label}", format_stamp(at));
     let (name, path) = create_unique_dir(&root, &base)?;
-    let copied = sources.iter().try_for_each(|(src, rel)| copy_file(src, &path.join(rel), false));
+    let copied = sources.iter().try_for_each(|(src, rel)| copy_file(src, &path.join(rel)));
     if let Err(e) = copied {
         let _ = fs::remove_dir_all(&path);
         return Err(e);
@@ -167,30 +168,22 @@ fn count_files(dir: &Path) -> Result<(u64, u64)> {
     Ok((count, bytes))
 }
 
-/// Copy keeping the modification time; `replace` goes through a temp file so an existing file is never left half written.
-fn copy_file(src: &Path, dest: &Path, replace: bool) -> Result<()> {
-    if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let target = if replace {
-        let name = dest.file_name().and_then(|n| n.to_str()).unwrap_or("file");
-        dest.with_file_name(format!(".{name}.restore-tmp"))
-    } else {
-        dest.to_path_buf()
-    };
-    let result = (|| -> Result<()> {
-        fs::copy(src, &target)?;
-        let mtime = filetime::FileTime::from_last_modification_time(&fs::metadata(src)?);
-        filetime::set_file_mtime(&target, mtime)?;
-        if replace {
-            fs::rename(&target, dest)?;
-        }
+/// Copy keeping the modification time; always through a fresh temp file, so a link at `dest` is refused and never written through.
+fn copy_file(src: &Path, dest: &Path) -> Result<()> {
+    let dir = dest.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    let name = dest
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| Error::UnsafePath(dest.display().to_string()))?;
+    fs::create_dir_all(dir)?;
+    let meta = fs::metadata(src)?;
+    let mtime = filetime::FileTime::from_last_modification_time(&meta);
+    confine::write_atomic_with(dir, name, |file| {
+        io::copy(&mut fs::File::open(src)?, file)?;
+        file.set_permissions(meta.permissions())?;
+        filetime::set_file_handle_times(file, None, Some(mtime))?;
         Ok(())
-    })();
-    if result.is_err() && replace {
-        let _ = fs::remove_file(&target);
-    }
-    result
+    })
 }
 
 fn is_real_dir(path: &Path) -> bool {

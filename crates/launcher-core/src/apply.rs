@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::brand::Brand;
+use crate::confine::{self, check_no_links, is_link, link_error};
 use crate::download::sha256_file;
 use crate::error::{Error, Result};
 use crate::events::{Cancel, Event, Sink};
@@ -31,18 +32,9 @@ pub fn read_marker(install_dir: &Path) -> Result<Option<InstallMarker>> {
 
 /// Writes through a temporary file and a rename, so a reader never sees a half-written marker.
 pub fn write_marker(install_dir: &Path, marker: &InstallMarker) -> Result<()> {
-    let path = install_dir.join(MARKER_FILE);
-    if fs::symlink_metadata(&path).is_ok_and(|meta| is_link(&meta)) {
-        return Err(link_error(MARKER_FILE));
-    }
-    let temp = install_dir.join(format!("{MARKER_FILE}.tmp"));
     let mut text = serde_json::to_string_pretty(marker)?;
     text.push('\n');
-    fs::write(&temp, text)?;
-    fs::rename(&temp, &path).inspect_err(|_| {
-        let _ = fs::remove_file(&temp);
-    })?;
-    Ok(())
+    confine::write_atomic(install_dir, MARKER_FILE, text.as_bytes())
 }
 
 /// Move staged files in (journaled), create empty dirs, apply removals and return the record to store; rolls back on failure.
@@ -68,7 +60,7 @@ pub fn apply(
     let outcome = job.commit(&mut journal, marker, cancel);
     match outcome {
         Ok((result, record)) => {
-            if let Err(e) = fs::remove_dir_all(install_dir.join(WORK_DIR)) {
+            if let Err(e) = confine::remove_tree(install_dir, WORK_DIR) {
                 sink.emit(Event::Warning(format!("could not remove {WORK_DIR}: {e}")));
             }
             Ok((result, record))
@@ -79,7 +71,7 @@ pub fn apply(
                 sink.emit(Event::Warning(format!("rollback: {problem}")));
             }
             if problems.is_empty() {
-                let _ = fs::remove_dir_all(&journal.dir);
+                let _ = confine::remove_tree(install_dir, &journal.rel);
             }
             Err(error)
         }
@@ -108,10 +100,8 @@ pub fn remove_installed(install_dir: &Path, record: &InstalledRecord, brand: &Br
     }
     prune_empty_parents(install_dir, targets.iter().map(String::as_str), &BTreeSet::new());
     remove_file_if_present(&install_dir.join(MARKER_FILE))?;
-    if let Err(e) = fs::remove_dir_all(install_dir.join(WORK_DIR)) {
-        if e.kind() != io::ErrorKind::NotFound {
-            sink.emit(Event::Warning(format!("could not remove {WORK_DIR}: {e}")));
-        }
+    if let Err(e) = confine::remove_tree(install_dir, WORK_DIR) {
+        sink.emit(Event::Warning(format!("could not remove {WORK_DIR}: {e}")));
     }
     let _ = fs::remove_dir(install_dir);
     Ok(())
@@ -295,6 +285,7 @@ enum Undo {
 
 /// Moves replaced and removed files aside on the install's own volume so a failure can put everything back.
 struct Journal {
+    rel: String,
     dir: PathBuf,
     next: usize,
     undo: Vec<Undo>,
@@ -303,9 +294,9 @@ struct Journal {
 impl Journal {
     fn new(install: &Path) -> Result<Journal> {
         let unique = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-        let dir = install.join(WORK_DIR).join(format!("journal-{}-{unique}", std::process::id()));
-        fs::create_dir_all(&dir)?;
-        Ok(Journal { dir, next: 0, undo: Vec::new() })
+        let rel = format!("{WORK_DIR}/journal-{}-{unique}", std::process::id());
+        let dir = confine::ensure_dir(install, &rel)?;
+        Ok(Journal { rel, dir, next: 0, undo: Vec::new() })
     }
 
     fn backup_path(&mut self) -> PathBuf {
@@ -402,41 +393,6 @@ fn safe_rel(path: &str) -> Result<String> {
         return Err(Error::UnsafePath(path.to_string()));
     }
     Ok(path.to_string())
-}
-
-fn is_link(meta: &fs::Metadata) -> bool {
-    meta.file_type().is_symlink() || is_reparse_point(meta)
-}
-
-#[cfg(windows)]
-fn is_reparse_point(meta: &fs::Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt;
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-    meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-}
-
-#[cfg(not(windows))]
-fn is_reparse_point(_meta: &fs::Metadata) -> bool {
-    false
-}
-
-fn link_error(rel: &str) -> Error {
-    Error::Refused(format!("{rel} is a link; links inside the install folder are never followed"))
-}
-
-/// Refuses when any existing component of `install/rel` is a symlink or junction.
-fn check_no_links(install: &Path, rel: &str) -> Result<()> {
-    let mut path = install.to_path_buf();
-    for segment in rel.split('/') {
-        path.push(segment);
-        match fs::symlink_metadata(&path) {
-            Ok(meta) if is_link(&meta) => return Err(link_error(rel)),
-            Ok(_) => {}
-            Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => return Ok(()),
-            Err(e) => return Err(e.into()),
-        }
-    }
-    Ok(())
 }
 
 /// Every declared empty folder and its ancestors, as install-relative paths.

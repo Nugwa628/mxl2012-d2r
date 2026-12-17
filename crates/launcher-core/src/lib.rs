@@ -13,6 +13,7 @@ pub mod plan;
 pub mod verify;
 
 pub mod apply;
+pub mod confine;
 pub mod download;
 pub mod http;
 pub mod selfupdate;
