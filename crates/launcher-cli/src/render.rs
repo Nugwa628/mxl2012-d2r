@@ -1,0 +1,249 @@
+//! Human and JSON text of every command's result.
+
+use std::fmt::Write as _;
+
+use launcher_core::error::Error;
+use launcher_core::types::{
+    CleanupReport, Detection, InstallMode, InstallReport, LaunchCommand, PlayReport, PrefixReport, SaveCopy,
+    SelfUpdateReport, SignInVerdict, Status, VerifyManifestReport, VerifyReport,
+};
+use serde_json::{json, Value};
+
+/// What a command produced: the JSON document, the human text and the exit status.
+pub struct Output {
+    pub json: Value,
+    pub text: String,
+    pub code: i32,
+}
+
+impl Output {
+    pub fn new(json: Value, text: impl Into<String>) -> Self {
+        Self { json, text: text.into(), code: 0 }
+    }
+
+    pub fn ok(text: impl Into<String>) -> Self {
+        Self::new(json!({ "ok": true }), text)
+    }
+}
+
+pub fn output_text(output: &Output, json: bool) -> String {
+    if json {
+        return format!("{}\n", serde_json::to_string_pretty(&output.json).unwrap_or_default());
+    }
+    if output.text.is_empty() || output.text.ends_with('\n') {
+        output.text.clone()
+    } else {
+        format!("{}\n", output.text)
+    }
+}
+
+pub fn error_json(error: &Error, code: i32) -> String {
+    json!({ "ok": false, "error": error.to_string(), "exit_code": code }).to_string()
+}
+
+pub fn status(s: &Status) -> String {
+    let mut t = String::new();
+    let _ = writeln!(t, "{} (launcher {})", s.display_name, s.launcher_version);
+    let _ = writeln!(t, "Site: {} (channel {})", s.site, s.channel);
+    let _ = writeln!(t, "Install folder: {}", s.install_dir.display());
+    let installed = match (&s.installed_version, s.foreign_install) {
+        (_, true) => "not ours: the folder belongs to another product or has no install marker".to_string(),
+        (Some(v), false) => v.clone(),
+        (None, false) => "not installed".to_string(),
+    };
+    let _ = writeln!(t, "Installed: {installed}");
+    match (&s.available, &s.offline_reason) {
+        (Some(a), _) => {
+            let test = if a.complete { "" } else { " (test package)" };
+            let _ = writeln!(t, "Available: {}{test}, {} bytes", a.version, a.total_size);
+        }
+        (None, Some(reason)) => {
+            let _ = writeln!(t, "Available: unknown ({reason})");
+        }
+        (None, None) => {}
+    }
+    if let Some(entry) = &s.launcher_update {
+        let _ = writeln!(t, "Launcher update: {} is available (run self-update)", entry.version);
+    }
+    match &s.d2r {
+        Some(d) => {
+            let build = d
+                .build_info
+                .as_ref()
+                .map_or(String::new(), |b| format!(" (version {}, build {})", b.version, b.build));
+            let _ = writeln!(t, "Diablo II: Resurrected: {}{build}", d.path.display());
+        }
+        None => {
+            let _ = writeln!(t, "Diablo II: Resurrected: not found");
+        }
+    }
+    if let Some(sign_in) = &s.sign_in {
+        let verdict = match sign_in.verdict {
+            SignInVerdict::Valid => "valid",
+            SignInVerdict::Expired => "expired",
+            SignInVerdict::ClockSkew => "clock skew",
+            SignInVerdict::Missing => "missing",
+            SignInVerdict::Unknown => "unknown",
+        };
+        let _ = writeln!(t, "Battle.net sign-in: {verdict} ({})", sign_in.message);
+    }
+    let _ = writeln!(t, "Game running: {}", if s.game_running { "yes" } else { "no" });
+    if let Some(reason) = launcher_core::ops::play_blocked(s) {
+        let _ = writeln!(t, "Play is blocked: {reason}");
+    }
+    t
+}
+
+pub fn detection(d: &Detection) -> String {
+    let mut t = String::new();
+    section(&mut t, "Diablo II: Resurrected", d.installs.iter().map(|i| format!("{} [{}]", i.path.display(), i.source)));
+    section(
+        &mut t,
+        "Wine prefixes",
+        d.prefixes.iter().map(|p| format!("{} [{}]{}", p.path.display(), p.source, if p.has_d2r { " has D2R" } else { "" })),
+    );
+    section(&mut t, "Runners", d.runners.iter().map(|r| format!("{} ({})", r.name, r.path.display())));
+    section(&mut t, "Warnings", d.warnings.iter().map(|w| format!("{}: {}", w.code, w.message)));
+    t
+}
+
+fn section(out: &mut String, title: &str, lines: impl Iterator<Item = String>) {
+    let lines: Vec<String> = lines.collect();
+    if lines.is_empty() {
+        let _ = writeln!(out, "{title}: none");
+        return;
+    }
+    let _ = writeln!(out, "{title}:");
+    for line in lines {
+        let _ = writeln!(out, "  {line}");
+    }
+}
+
+pub fn install(r: &InstallReport) -> String {
+    let verb = match r.mode {
+        InstallMode::Install => "Installed",
+        InstallMode::Update => "Updated to",
+        InstallMode::Repair => "Repaired",
+    };
+    let mut t = String::new();
+    if r.up_to_date {
+        let _ = writeln!(t, "Already up to date ({}).", r.to_version);
+    } else {
+        let from = r.from_version.as_deref().map_or(String::new(), |v| format!(" from {v}"));
+        let _ = writeln!(
+            t,
+            "{verb} {}{from} via {}: {} bytes fetched, {} files written, {} removed, {} kept.",
+            r.to_version, r.via_used, r.bytes_fetched, r.applied.written, r.applied.removed, r.applied.kept
+        );
+    }
+    if let Some(backup) = &r.backup {
+        let _ = writeln!(t, "Saves copied to {}", backup.path.display());
+    }
+    if let Some(error) = &r.backup_error {
+        let _ = writeln!(t, "Warning: {error}");
+    }
+    if !r.applied.foreign.is_empty() {
+        let _ = writeln!(t, "Kept {} files that are not part of the release.", r.applied.foreign.len());
+    }
+    t
+}
+
+pub fn play(r: &PlayReport, plan_only: bool) -> String {
+    let mut t = String::new();
+    match (r.pid, plan_only) {
+        (Some(pid), _) => {
+            let log = r.log_path.as_ref().map_or(String::new(), |p| format!(", log {}", p.display()));
+            let _ = writeln!(t, "Started the game (pid {pid}{log}).");
+        }
+        (None, _) => {
+            let _ = writeln!(t, "Plan only, nothing was started.");
+            t.push_str(&command_details(&r.command));
+        }
+    }
+    for warning in &r.warnings {
+        let _ = writeln!(t, "Warning: {}", warning.message);
+    }
+    t
+}
+
+fn command_details(c: &LaunchCommand) -> String {
+    let mut t = String::new();
+    let _ = writeln!(t, "program: {}", c.program.display());
+    let _ = writeln!(t, "cwd: {}", c.cwd.display());
+    for arg in &c.args {
+        let _ = writeln!(t, "arg: {arg}");
+    }
+    for (key, value) in &c.env_set {
+        let _ = writeln!(t, "env: {key}={value}");
+    }
+    for key in &c.env_remove {
+        let _ = writeln!(t, "env removed: {key}");
+    }
+    t
+}
+
+/// One copy-pasteable shell line: `cd CWD && env -u X K=V PROGRAM ARGS`.
+pub fn shell_command(c: &LaunchCommand) -> String {
+    let mut line = format!("cd {} && env", quote(&c.cwd.to_string_lossy()));
+    for key in &c.env_remove {
+        let _ = write!(line, " -u {}", quote(key));
+    }
+    for (key, value) in &c.env_set {
+        let _ = write!(line, " {}={}", quote(key), quote(value));
+    }
+    let _ = write!(line, " {}", quote(&c.program.to_string_lossy()));
+    for arg in &c.args {
+        let _ = write!(line, " {}", quote(arg));
+    }
+    line
+}
+
+fn quote(text: &str) -> String {
+    let plain = !text.is_empty()
+        && text.chars().all(|c| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c));
+    if plain {
+        text.to_string()
+    } else {
+        format!("'{}'", text.replace('\'', "'\\''"))
+    }
+}
+
+pub fn verify(r: &VerifyReport) -> String {
+    let build = r.data_build.map_or("unknown".to_string(), |b| b.to_string());
+    format!("Game data read successfully: build {build}, loaded in {} ms.", r.load_ms)
+}
+
+pub fn cleanup(r: &CleanupReport) -> String {
+    format!("Removed {} entries, kept {}.", r.removed.len(), r.kept.len())
+}
+
+pub fn self_update(r: &SelfUpdateReport) -> String {
+    r.message.clone()
+}
+
+pub fn saves(copies: &[SaveCopy]) -> String {
+    if copies.is_empty() {
+        return "No save copies.".to_string();
+    }
+    copies
+        .iter()
+        .map(|c| format!("{}  ({} files, {} bytes)", c.name, c.file_count, c.total_bytes))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn prefix(r: &PrefixReport) -> String {
+    r.message.clone()
+}
+
+pub fn manifest_check(r: &VerifyManifestReport) -> String {
+    if r.is_ok() {
+        let test = if r.complete { "" } else { " (test package)" };
+        return format!("ok: {} {}{test}, {} files, {} bytes", r.product, r.version, r.file_count, r.total_size);
+    }
+    let mut t = format!("{} problems in {} {}:\n", r.problems.len(), r.product, r.version);
+    for problem in &r.problems {
+        let _ = writeln!(t, "  {problem}");
+    }
+    t
+}

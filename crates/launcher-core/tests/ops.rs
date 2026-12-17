@@ -1,0 +1,814 @@
+//! End-to-end tests of the ops facade against a `file://` site, a fake D2R folder and fake runners; no game, no d2-server.
+
+#![cfg(unix)]
+
+#[path = "../../launcher-cli/tests/support/site.rs"]
+mod site;
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use launcher_core::datadir;
+use launcher_core::error::Error;
+use launcher_core::events::{Cancel, Event, NullSink, Sink};
+use launcher_core::ops::{self, verify_data_command, Launcher};
+use launcher_core::types::*;
+use serde_json::json;
+use site::*;
+
+#[derive(Default)]
+struct Recorder(Mutex<Vec<Event>>);
+
+impl Sink for Recorder {
+    fn emit(&self, event: Event) {
+        self.0.lock().unwrap().push(event);
+    }
+}
+
+impl Recorder {
+    fn lines(&self) -> Vec<String> {
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|e| match e {
+                Event::Log(t) | Event::Warning(t) | Event::Stage(t) => Some(t.clone()),
+                Event::Progress { .. } => None,
+            })
+            .collect()
+    }
+
+    fn has(&self, needle: &str) -> bool {
+        self.lines().iter().any(|l| l.contains(needle))
+    }
+}
+
+/// A child forked by a parallel test briefly shares a just-released lock file, so `LockBusy` is retried.
+fn try_open(options: Options, env: &dyn Fn(&str) -> Option<String>) -> Result<Launcher, Error> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match Launcher::open_with_env(options.clone(), env) {
+            Err(Error::LockBusy) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            other => return other,
+        }
+    }
+}
+
+struct Env {
+    s: Scratch,
+    site: Site,
+    d2r: PathBuf,
+    prefix: PathBuf,
+}
+
+impl Env {
+    fn new(tag: &str) -> Env {
+        let s = Scratch::new(tag);
+        let site = Site::new(s.path("site"));
+        let (prefix, d2r) = fake_d2r(&s.root);
+        Env { s, site, d2r, prefix }
+    }
+
+    fn inst(&self) -> PathBuf {
+        self.s.path("inst")
+    }
+
+    fn data(&self) -> PathBuf {
+        self.s.path("data")
+    }
+
+    fn options(&self) -> Options {
+        Options {
+            brand: Some(brand_file(&self.s.root)),
+            data_dir: Some(self.data()),
+            install_dir: Some(self.inst()),
+            game_dir: Some(self.d2r.clone()),
+            site: Some(self.site.url()),
+            channel: Some(CHANNEL.to_string()),
+            prefix: Some(self.prefix.clone()),
+            runner: Some(RunnerChoice::Explicit { kind: RunnerKind::Wine, path: PathBuf::from("/bin/true") }),
+        }
+    }
+
+    fn open(&self) -> Launcher {
+        self.open_with(self.options())
+    }
+
+    fn open_with(&self, options: Options) -> Launcher {
+        try_open(options, &|_| None).unwrap()
+    }
+
+    fn client_file(&self, rel: &str) -> PathBuf {
+        self.inst().join(rel)
+    }
+}
+
+fn request(mode: InstallMode, via: TransportVia) -> InstallRequest {
+    InstallRequest { mode, via, replace: false }
+}
+
+fn install(l: &mut Launcher, mode: InstallMode, via: TransportVia) -> Result<InstallReport, Error> {
+    l.install(request(mode, via), &NullSink, &Cancel::new())
+}
+
+fn plain_play(dry_run: bool) -> PlayRequest {
+    PlayRequest {
+        install_dir: PathBuf::new(),
+        d2r_dir: PathBuf::new(),
+        data_dir: PathBuf::new(),
+        launch: LaunchConfig::default(),
+        prefix: None,
+        runner: None,
+        dry_run,
+    }
+}
+
+fn assert_release_on_disk(env: &Env, release: &Release) {
+    for (path, bytes) in &release.files {
+        assert_eq!(&fs::read(env.client_file(path)).unwrap(), bytes, "{path}");
+    }
+}
+
+fn write_script(path: &Path, body: &str) {
+    fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn launcher_is_send() {
+    fn assert_send<T: Send>() {}
+    assert_send::<Launcher>();
+}
+
+#[test]
+fn precedence_is_options_then_env_then_state_then_brand() {
+    let env = Env::new("precedence");
+    let brand = launcher_core::brand::Brand::from_str(BRAND_JSON).unwrap();
+    let bare = Options { brand: env.options().brand, data_dir: Some(env.data()), ..Options::default() };
+    let none = |_: &str| None;
+
+    let mut launcher = env.open_with(bare.clone());
+    assert_eq!(launcher.site(), brand.site);
+    assert_eq!(launcher.channel(), brand.default_channel);
+
+    launcher
+        .set_settings(Settings { site: Some("https://state.invalid/".into()), channel: Some("state".into()), ..Settings::default() })
+        .unwrap();
+    drop(launcher);
+    let launcher = try_open(bare.clone(), &none).unwrap();
+    assert_eq!((launcher.site().as_str(), launcher.channel().as_str()), ("https://state.invalid/", "state"));
+    drop(launcher);
+
+    let from_env = |key: &str| match key {
+        "LAUNCHER_SITE" => Some("https://env.invalid/".to_string()),
+        "LAUNCHER_CHANNEL" => Some("envch".to_string()),
+        "LAUNCHER_INSTALL_DIR" => Some("/env/install".to_string()),
+        _ => None,
+    };
+    let launcher = try_open(bare.clone(), &from_env).unwrap();
+    assert_eq!((launcher.site().as_str(), launcher.channel().as_str()), ("https://env.invalid/", "envch"));
+    assert_eq!(launcher.install_dir(), PathBuf::from("/env/install"));
+    drop(launcher);
+
+    let options = Options { site: Some("https://cli.invalid/".into()), channel: Some("cli".into()), ..bare };
+    let launcher = try_open(options, &from_env).unwrap();
+    assert_eq!((launcher.site().as_str(), launcher.channel().as_str()), ("https://cli.invalid/", "cli"));
+}
+
+#[test]
+fn invalid_channel_and_runner_are_usage_errors() {
+    let env = Env::new("badopts");
+    let options = Options { channel: Some("../x".into()), ..env.options() };
+    assert!(matches!(try_open(options, &|_| None), Err(Error::InvalidArgs(_))));
+    let runner_env = |key: &str| (key == "LAUNCHER_RUNNER").then(|| "nonsense".to_string());
+    let options = Options { runner: None, ..env.options() };
+    assert!(matches!(try_open(options, &runner_env), Err(Error::InvalidArgs(_))));
+}
+
+#[test]
+fn a_second_launcher_on_the_same_data_folder_is_refused() {
+    let env = Env::new("lock");
+    let first = env.open();
+    assert!(matches!(Launcher::open_with_env(env.options(), &|_| None), Err(Error::LockBusy)));
+    drop(first);
+    env.open();
+}
+
+#[test]
+fn status_reports_install_state_and_the_channel() {
+    let env = Env::new("status");
+    let launcher = env.open();
+    let status = launcher.status(false).unwrap();
+    assert_eq!(status.installed_version, None);
+    assert!(!status.foreign_install);
+    assert_eq!(status.d2r.as_ref().unwrap().path, env.d2r);
+    assert!(status.available.is_none() && status.offline_reason.is_none());
+    assert_eq!(ops::play_blocked(&status).as_deref(), Some("not installed yet"));
+
+    let offline = launcher.status(true).unwrap();
+    assert!(offline.available.is_none());
+    assert!(offline.offline_reason.is_some(), "an empty site is reported, not raised");
+
+    env.site.publish(CHANNEL, &Release::new("0.0.1").incomplete());
+    let online = launcher.status(true).unwrap();
+    let available = online.available.unwrap();
+    assert_eq!((available.version.as_str(), available.complete), ("0.0.1", false));
+    assert_eq!(available.d2r.unwrap().build, Some(95032));
+    assert!(online.launcher_update.is_none());
+}
+
+#[test]
+fn status_offers_a_newer_launcher_and_survives_a_newer_schema() {
+    let env = Env::new("launcher-entry");
+    let launcher = env.open();
+    env.site.publish(CHANNEL, &Release::new("0.0.1").launcher("9.9.9"));
+    let status = launcher.status(true).unwrap();
+    assert_eq!(status.launcher_update.unwrap().version, "9.9.9");
+
+    env.site.publish(CHANNEL, &Release::new("0.0.1").launcher(env!("CARGO_PKG_VERSION")));
+    assert!(launcher.status(true).unwrap().launcher_update.is_none(), "the same version is not an update");
+
+    let entry = json!({ "version": "9.0.0", "path": "launcher/9.0.0/x", "size": 10, "sha256": "c".repeat(64) });
+    let manifest = json!({
+        "schemaVersion": 4, "product": PRODUCT,
+        "launcher": { launcher_core::platform::platform_key(): entry }
+    });
+    let bytes = serde_json::to_vec(&manifest).unwrap();
+    write_file(&env.site.dir.join("releases/9.0.0/release-manifest.json"), &bytes);
+    let channel = ChannelFile {
+        schema_version: SCHEMA_VERSION,
+        product: PRODUCT.to_string(),
+        version: "9.0.0".to_string(),
+        manifest: "releases/9.0.0/release-manifest.json".to_string(),
+        manifest_sha256: launcher_core::verify::sha256_bytes(&bytes),
+        published_at: "2026-12-17T00:00:00Z".to_string(),
+    };
+    write_file(&env.site.dir.join(format!("channels/{CHANNEL}.json")), &serde_json::to_vec(&channel).unwrap());
+    let status = launcher.status(true).unwrap();
+    assert!(status.available.is_none());
+    assert!(status.offline_reason.unwrap().contains("schema version 4"));
+    assert_eq!(status.launcher_update.unwrap().version, "9.0.0");
+}
+
+#[test]
+fn full_lifecycle_over_objects() {
+    let env = Env::new("lifecycle");
+    let v1 = Release::new("0.0.1");
+    env.site.publish(CHANNEL, &v1);
+    let mut launcher = env.open();
+
+    let report = install(&mut launcher, InstallMode::Install, TransportVia::Objects).unwrap();
+    assert_eq!((report.to_version.as_str(), report.from_version.clone(), report.via_used), ("0.0.1", None, TransportVia::Objects));
+    assert!(report.bytes_fetched > 0 && !report.up_to_date);
+    assert_release_on_disk(&env, &v1);
+    assert!(!env.inst().join(".download").exists(), "the work folder is removed on success");
+    let status = launcher.status(false).unwrap();
+    assert_eq!(status.installed_version.as_deref(), Some("0.0.1"));
+    assert!(ops::play_blocked(&status).is_none());
+    assert!(fs::read_to_string(datadir::log_file(&env.data())).unwrap().contains("0.0.1"));
+
+    // player data and a foreign file
+    write_file(&env.client_file("client/d2r-saves/A.d2s"), b"character");
+    write_file(&env.client_file("client/mods/mods-state.json"), b"{}");
+    write_file(&env.client_file("client/user-notes.txt"), b"mine");
+
+    // up to date: nothing is rewritten
+    let marker_before = fs::read(env.inst().join(datadir::MARKER_FILE)).unwrap();
+    let state_before = fs::read(datadir::state_file(&env.data())).unwrap();
+    let saves_before = launcher.save_copies().unwrap().len();
+    let report = install(&mut launcher, InstallMode::Update, TransportVia::Auto).unwrap();
+    assert!(report.up_to_date && report.bytes_fetched == 0 && report.backup.is_none());
+    assert_eq!(fs::read(env.inst().join(datadir::MARKER_FILE)).unwrap(), marker_before);
+    assert_eq!(fs::read(datadir::state_file(&env.data())).unwrap(), state_before);
+    assert_eq!(launcher.save_copies().unwrap().len(), saves_before);
+
+    // 0.0.2: one changed, one added, one removed file
+    let v2 = Release::new("0.0.2")
+        .with("client/d2-server.exe", payload("server v2", 5500))
+        .with("client/mods/example-mod/data/b.txt", payload("b", 800))
+        .without("client/mods/example-mod/data/a.txt");
+    env.site.publish(CHANNEL, &v2);
+    let report = install(&mut launcher, InstallMode::Update, TransportVia::Auto).unwrap();
+    assert_eq!((report.from_version.as_deref(), report.to_version.as_str()), (Some("0.0.1"), "0.0.2"));
+    assert_eq!((report.applied.removed, report.applied.foreign.clone()), (1, vec!["client/user-notes.txt".to_string()]));
+    assert_release_on_disk(&env, &v2);
+    assert!(!env.client_file("client/mods/example-mod/data/a.txt").exists());
+    assert_eq!(fs::read(env.client_file("client/d2r-saves/A.d2s")).unwrap(), b"character");
+    assert_eq!(fs::read(env.client_file("client/mods/mods-state.json")).unwrap(), b"{}");
+    assert_eq!(fs::read(env.client_file("client/user-notes.txt")).unwrap(), b"mine");
+    let copy = report.backup.expect("a save copy is made before the update");
+    assert!(copy.name.ends_with("0.0.1 to 0.0.2"), "{}", copy.name);
+    assert_eq!(fs::read(copy.path.join("d2r-saves/A.d2s")).unwrap(), b"character");
+    assert_eq!(launcher.status(false).unwrap().installed_version.as_deref(), Some("0.0.2"));
+
+    // the record survives a restart of the launcher
+    drop(launcher);
+    let mut launcher = env.open();
+    assert!(install(&mut launcher, InstallMode::Update, TransportVia::Auto).unwrap().up_to_date);
+
+    // uninstall keeps player data and unknown files
+    launcher.uninstall(&NullSink).unwrap();
+    assert!(!env.inst().join(datadir::MARKER_FILE).exists() && !env.inst().join(".download").exists());
+    assert!(!env.client_file("client/d2r-client.exe").exists());
+    assert_eq!(fs::read(env.client_file("client/d2r-saves/A.d2s")).unwrap(), b"character");
+    assert_eq!(fs::read(env.client_file("client/mods/mods-state.json")).unwrap(), b"{}");
+    assert_eq!(fs::read(env.client_file("client/user-notes.txt")).unwrap(), b"mine");
+    assert!(!env.client_file("client/mods/example-mod").exists(), "emptied folders go");
+    assert_eq!(launcher.status(false).unwrap().installed_version, None);
+    assert!(matches!(launcher.uninstall(&NullSink), Err(Error::Refused(_))));
+
+    // cleanup keeps the save copies
+    let report = launcher.cleanup().unwrap();
+    assert!(!report.kept.is_empty() && datadir::save_copies_dir(&env.data()).is_dir());
+    assert!(!datadir::state_file(&env.data()).exists());
+    assert!(!launcher.save_copies().unwrap().is_empty());
+}
+
+#[test]
+fn repair_restores_a_corrupted_file_and_keeps_player_data() {
+    let env = Env::new("repair");
+    let release = Release::new("0.0.1");
+    env.site.publish(CHANNEL, &release);
+    let mut launcher = env.open();
+    install(&mut launcher, InstallMode::Install, TransportVia::Objects).unwrap();
+    write_file(&env.client_file("client/d2r-saves/A.d2s"), b"character");
+
+    let healthy = install(&mut launcher, InstallMode::Repair, TransportVia::Objects).unwrap();
+    assert!(healthy.up_to_date, "nothing to repair");
+
+    let victim = env.client_file("client/mods/example-mod/data/a.txt");
+    let original = fs::read(&victim).unwrap();
+    let mut damaged = original.clone();
+    damaged[10] ^= 0xff;
+    fs::write(&victim, &damaged).unwrap();
+    let report = install(&mut launcher, InstallMode::Repair, TransportVia::Objects).unwrap();
+    assert_eq!((report.mode, report.applied.written), (InstallMode::Repair, 1));
+    assert_eq!(fs::read(&victim).unwrap(), original);
+    assert_eq!(fs::read(env.client_file("client/d2r-saves/A.d2s")).unwrap(), b"character");
+
+    fs::remove_file(&victim).unwrap();
+    install(&mut launcher, InstallMode::Repair, TransportVia::Objects).unwrap();
+    assert_eq!(fs::read(&victim).unwrap(), original);
+}
+
+#[test]
+fn update_and_repair_need_an_install() {
+    let env = Env::new("needs-install");
+    env.site.publish(CHANNEL, &Release::new("0.0.1"));
+    let mut launcher = env.open();
+    for mode in [InstallMode::Update, InstallMode::Repair] {
+        assert!(matches!(install(&mut launcher, mode, TransportVia::Auto), Err(Error::Refused(_))), "{mode:?}");
+    }
+    assert!(!env.inst().exists(), "a refusal creates nothing");
+}
+
+#[test]
+fn seven_z_transport_installs_from_a_real_archive() {
+    if !sevenzip_available() {
+        eprintln!("skipped: no 7z binary");
+        return;
+    }
+    let env = Env::new("sevenz");
+    let release = Release::new("0.0.1").archive(ArchiveKind::Real7z);
+    env.site.publish(CHANNEL, &release);
+    let mut launcher = env.open();
+    let report = install(&mut launcher, InstallMode::Install, TransportVia::SevenZ).unwrap();
+    assert_eq!(report.via_used, TransportVia::SevenZ);
+    assert_release_on_disk(&env, &release);
+    assert!(datadir::download_dir(&env.data()).join("example-mod-0.0.1.7z").is_file());
+
+    // auto prefers the archive when it is smaller than the objects to fetch
+    let env = Env::new("sevenz-auto");
+    env.site.publish(CHANNEL, &release);
+    let mut launcher = env.open();
+    let report = install(&mut launcher, InstallMode::Install, TransportVia::Auto).unwrap();
+    assert_eq!(report.via_used, TransportVia::SevenZ);
+    assert_release_on_disk(&env, &release);
+    launcher.clean_cache().unwrap();
+    assert!(!datadir::download_dir(&env.data()).exists());
+}
+
+#[test]
+fn auto_falls_back_to_objects_when_the_archive_is_unusable_but_forced_7z_fails() {
+    let env = Env::new("fallback");
+    let release = Release::new("0.0.1").archive(ArchiveKind::Garbage);
+    env.site.publish(CHANNEL, &release);
+    let mut launcher = env.open();
+    let recorder = Recorder::default();
+    let report = launcher.install(request(InstallMode::Install, TransportVia::Auto), &recorder, &Cancel::new()).unwrap();
+    assert_eq!(report.via_used, TransportVia::Objects);
+    assert!(recorder.has("falling back to objects"), "{:?}", recorder.lines());
+    assert_release_on_disk(&env, &release);
+
+    let env = Env::new("forced-7z");
+    env.site.publish(CHANNEL, &release);
+    let mut launcher = env.open();
+    let error = install(&mut launcher, InstallMode::Install, TransportVia::SevenZ).unwrap_err();
+    assert!(!matches!(error, Error::Cancelled), "{error}");
+    assert!(!env.client_file("client/d2r-client.exe").exists() && !env.inst().join(datadir::MARKER_FILE).exists());
+    assert_eq!(launcher.status(false).unwrap().installed_version, None);
+
+    env.site.publish(CHANNEL, &Release::new("0.0.1"));
+    let error = install(&mut launcher, InstallMode::Install, TransportVia::SevenZ).unwrap_err();
+    assert!(matches!(error, Error::Unsupported(_)), "a release without an archive: {error}");
+}
+
+#[test]
+fn an_interrupted_download_resumes_from_its_part_file() {
+    let env = Env::new("resume");
+    let release = Release::new("0.0.1");
+    env.site.publish(CHANNEL, &release);
+    let (path, bytes) = release.files[0].clone();
+    let sha = launcher_core::verify::sha256_bytes(&bytes);
+    let part = env.inst().join(".download/objects").join(&sha[..2]).join(format!("{sha}.part"));
+    write_file(&part, &bytes[..bytes.len() / 2]);
+    let mut launcher = env.open();
+    // the work folder holds only launcher files, so the folder still counts as empty
+    assert!(!launcher.status(false).unwrap().foreign_install);
+    let report = install(&mut launcher, InstallMode::Install, TransportVia::Objects).unwrap();
+    assert_eq!(fs::read(env.client_file(&path)).unwrap(), bytes);
+    assert_release_on_disk(&env, &release);
+    let total: u64 = release.files.iter().map(|(_, b)| b.len() as u64).sum();
+    assert!(report.bytes_fetched < total, "{} of {total} bytes: the part was kept", report.bytes_fetched);
+}
+
+#[test]
+fn a_failed_download_changes_nothing_and_the_next_run_completes() {
+    let env = Env::new("failed-download");
+    let release = Release::new("0.0.1");
+    env.site.publish(CHANNEL, &release);
+    let missing = release.files[3].1.clone();
+    env.site.drop_object(&missing);
+    let mut launcher = env.open();
+    assert!(install(&mut launcher, InstallMode::Install, TransportVia::Objects).is_err());
+    assert!(!env.client_file("client/d2r-client.exe").exists());
+    assert!(!env.inst().join(datadir::MARKER_FILE).exists());
+    assert!(!env.inst().join(".download/stage").exists());
+    assert!(!launcher.status(false).unwrap().foreign_install, "a failed first install leaves no foreign folder");
+
+    env.site.publish(CHANNEL, &release);
+    install(&mut launcher, InstallMode::Install, TransportVia::Objects).unwrap();
+    assert_release_on_disk(&env, &release);
+}
+
+#[test]
+fn cancelling_stops_before_anything_is_written() {
+    let env = Env::new("cancel");
+    env.site.publish(CHANNEL, &Release::new("0.0.1"));
+    let mut launcher = env.open();
+    let cancel = Cancel::new();
+    cancel.cancel();
+    let error = launcher.install(request(InstallMode::Install, TransportVia::Objects), &NullSink, &cancel).unwrap_err();
+    assert!(matches!(error, Error::Cancelled));
+    assert_eq!(error.exit_code(), 130);
+    assert!(!env.client_file("client/d2r-client.exe").exists());
+    assert!(!env.inst().join(datadir::MARKER_FILE).exists());
+}
+
+#[test]
+fn a_folder_without_our_marker_is_refused_unless_replaced() {
+    let env = Env::new("foreign");
+    let release = Release::new("0.0.1");
+    env.site.publish(CHANNEL, &release);
+    write_file(&env.client_file("client/user.txt"), b"theirs");
+    let mut launcher = env.open();
+    let status = launcher.status(false).unwrap();
+    assert!(status.foreign_install);
+    assert!(ops::play_blocked(&status).unwrap().contains("another product"));
+    let error = install(&mut launcher, InstallMode::Install, TransportVia::Objects).unwrap_err();
+    assert!(matches!(error, Error::Refused(_)) && error.exit_code() == 3, "{error}");
+    assert!(!env.client_file("client/d2r-client.exe").exists());
+    assert!(matches!(launcher.uninstall(&NullSink), Err(Error::Refused(_))));
+
+    let report = launcher
+        .install(InstallRequest { mode: InstallMode::Install, via: TransportVia::Objects, replace: true }, &NullSink, &Cancel::new())
+        .unwrap();
+    assert_eq!(report.applied.foreign, vec!["client/user.txt".to_string()]);
+    assert_eq!(fs::read(env.client_file("client/user.txt")).unwrap(), b"theirs", "unknown files are never deleted");
+    assert_release_on_disk(&env, &release);
+    assert!(!launcher.status(false).unwrap().foreign_install);
+}
+
+#[test]
+fn another_products_marker_blocks_install_uninstall_and_play() {
+    let env = Env::new("other-marker");
+    env.site.publish(CHANNEL, &Release::new("0.0.1"));
+    write_file(
+        &env.inst().join(datadir::MARKER_FILE),
+        br#"{"madeBy":"other-product","id":"abc","version":"1.0.0"}"#,
+    );
+    let mut launcher = env.open();
+    assert!(launcher.status(false).unwrap().foreign_install);
+    assert!(matches!(install(&mut launcher, InstallMode::Install, TransportVia::Objects), Err(Error::Refused(_))));
+    assert!(matches!(launcher.uninstall(&NullSink), Err(Error::Refused(_))));
+    assert!(matches!(launcher.play(plain_play(true), &NullSink), Err(Error::Refused(_))));
+    assert!(env.inst().join(datadir::MARKER_FILE).is_file());
+}
+
+#[test]
+fn a_test_package_installs_only_from_a_non_stable_channel() {
+    let env = Env::new("incomplete");
+    let release = Release::new("0.0.1").incomplete();
+    env.site.publish("stable", &release);
+    let stable = Options { channel: Some("stable".into()), ..env.options() };
+    let mut launcher = env.open_with(stable);
+    let error = install(&mut launcher, InstallMode::Install, TransportVia::Objects).unwrap_err();
+    assert!(matches!(error, Error::Refused(m) if m.contains("test package")));
+    assert!(!env.inst().exists());
+    drop(launcher);
+
+    env.site.publish(CHANNEL, &release);
+    let mut launcher = env.open();
+    install(&mut launcher, InstallMode::Install, TransportVia::Objects).unwrap();
+}
+
+#[test]
+fn a_manifest_of_another_product_is_refused() {
+    let env = Env::new("product");
+    env.site.publish(CHANNEL, &Release::new("0.0.1"));
+    let other = fs::read_to_string(brand_file(&env.s.root)).unwrap().replace("example-mod\"", "other-mod\"");
+    fs::write(env.s.path("other-brand.json"), other).unwrap();
+    let options = Options { brand: Some(env.s.path("other-brand.json")), ..env.options() };
+    let mut launcher = env.open_with(options);
+    let error = install(&mut launcher, InstallMode::Install, TransportVia::Objects).unwrap_err();
+    assert!(matches!(error, Error::ProductMismatch { .. }) && error.exit_code() == 3, "{error}");
+}
+
+#[test]
+fn a_running_game_blocks_install_uninstall_restore_and_play() {
+    let env = Env::new("running");
+    env.site.publish(CHANNEL, &Release::new("0.0.1"));
+    let mut launcher = env.open();
+    install(&mut launcher, InstallMode::Install, TransportVia::Objects).unwrap();
+    write_file(&env.client_file("client/d2r-saves/A.d2s"), b"x");
+    let copy = launcher.backup_saves(BackupReason::Play { version: "0.0.1".into() }).unwrap().unwrap();
+
+    let mut game: Child = Command::new("/bin/sh")
+        .args(["-c", "sleep 30; true", "d2r-client.exe"])
+        .arg(env.inst().join("client"))
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let blocked = |r: Result<(), Error>| matches!(r, Err(Error::Refused(m)) if m.contains("running"));
+    assert!(launcher.status(false).unwrap().game_running);
+    assert!(blocked(install(&mut launcher, InstallMode::Update, TransportVia::Auto).map(|_| ())));
+    assert!(blocked(launcher.uninstall(&NullSink)));
+    assert!(blocked(launcher.restore_save_copy(&copy.name)));
+    let error = launcher.play(plain_play(true), &NullSink).unwrap_err();
+    assert!(matches!(error, Error::Refused(m) if m.contains("already running")));
+    game.kill().unwrap();
+    game.wait().unwrap();
+    assert!(!launcher.status(false).unwrap().game_running);
+    launcher.restore_save_copy(&copy.name).unwrap();
+}
+
+#[test]
+fn play_dry_run_plans_the_wine_command_without_side_effects() {
+    let env = Env::new("dry-run");
+    env.site.publish(CHANNEL, &Release::new("0.0.1").shared_stash());
+    let mut launcher = env.open();
+    install(&mut launcher, InstallMode::Install, TransportVia::Objects).unwrap();
+    write_file(&env.client_file("client/d2r-saves/A.d2s"), b"x");
+
+    let report = launcher.play(launcher.play_request(true).unwrap(), &NullSink).unwrap();
+    assert!(report.pid.is_none() && report.log_path.is_none());
+    let command = report.command;
+    assert_eq!(command.program, PathBuf::from("/bin/true"));
+    assert_eq!(command.cwd, env.inst().join("client"));
+    let args = command.args.join(" ");
+    assert!(args.contains("--d2r --shared-stash"), "the installed launch block is used: {args}");
+    assert!(args.contains("Z:") && args.contains("--server-data-dir"), "{args}");
+    assert!(command.env_set.iter().any(|(k, v)| k == "WINEPREFIX" && Path::new(v) == env.prefix));
+    assert!(command.env_set.iter().any(|(k, _)| k == "D2R_GAME"));
+    assert!(command.env_remove.iter().any(|k| k == "D2R_NO_MODS"));
+    assert!(launcher.save_copies().unwrap().iter().all(|c| c.kind != BackupKind::Play), "a dry run makes no backup");
+    assert!(!datadir::logs_dir(&env.data()).exists());
+}
+
+#[test]
+fn play_starts_the_runner_backs_up_saves_and_logs() {
+    let env = Env::new("play");
+    env.site.publish(CHANNEL, &Release::new("0.0.1"));
+    let mut launcher = env.open();
+    install(&mut launcher, InstallMode::Install, TransportVia::Objects).unwrap();
+    write_file(&env.client_file("client/d2r-saves/A.d2s"), b"x");
+    let report = launcher.play(launcher.play_request(false).unwrap(), &NullSink).unwrap();
+    assert!(report.pid.is_some());
+    assert!(report.log_path.as_ref().unwrap().is_file());
+    let copies = launcher.save_copies().unwrap();
+    assert!(copies.iter().any(|c| c.kind == BackupKind::Play && c.detail.contains("0.0.1")), "{copies:?}");
+    assert!(fs::read_to_string(datadir::log_file(&env.data())).unwrap().contains("play 0.0.1"));
+}
+
+#[test]
+fn play_is_refused_without_install_or_a_valid_d2r_folder() {
+    let env = Env::new("play-refused");
+    env.site.publish(CHANNEL, &Release::new("0.0.1"));
+    let mut launcher = env.open();
+    let error = launcher.play(plain_play(true), &NullSink).unwrap_err();
+    assert!(matches!(&error, Error::Refused(m) if m.contains("not installed")) && error.exit_code() == 3);
+    install(&mut launcher, InstallMode::Install, TransportVia::Objects).unwrap();
+    drop(launcher);
+
+    let wrong = env.s.path("not-d2r");
+    fs::create_dir_all(&wrong).unwrap();
+    let options = Options { game_dir: Some(wrong), ..env.options() };
+    let mut launcher = env.open_with(options);
+    assert!(launcher.status(false).unwrap().d2r.is_none(), "an invalid explicit folder is not replaced by detection");
+    let error = launcher.play(launcher.play_request(true).unwrap(), &NullSink).unwrap_err();
+    assert!(matches!(error, Error::Refused(m) if m.contains("not a Diablo II")));
+}
+
+#[test]
+fn save_copies_can_be_restored() {
+    let env = Env::new("restore");
+    env.site.publish(CHANNEL, &Release::new("0.0.1"));
+    let mut launcher = env.open();
+    install(&mut launcher, InstallMode::Install, TransportVia::Objects).unwrap();
+    let save = env.client_file("client/d2r-saves/A.d2s");
+    write_file(&save, b"version one");
+    let copy = launcher.backup_saves(BackupReason::Update { from: "0.0.1".into(), to: "manual".into() }).unwrap().unwrap();
+    fs::write(&save, b"version two").unwrap();
+    launcher.restore_save_copy(&copy.name).unwrap();
+    assert_eq!(fs::read(&save).unwrap(), b"version one");
+    let copies = launcher.save_copies().unwrap();
+    assert!(copies.iter().any(|c| c.kind == BackupKind::Restore), "the current saves are copied before a restore: {copies:?}");
+    assert!(matches!(launcher.restore_save_copy("../etc"), Err(Error::UnsafePath(_))));
+    assert!(matches!(launcher.restore_save_copy("20200101-000000 nothing"), Err(Error::Refused(_))));
+}
+
+#[test]
+fn cleanup_is_refused_while_installed_and_clean_cache_only_removes_download_files() {
+    let env = Env::new("cleanup");
+    env.site.publish(CHANNEL, &Release::new("0.0.1"));
+    let mut launcher = env.open();
+    install(&mut launcher, InstallMode::Install, TransportVia::Objects).unwrap();
+    assert!(matches!(launcher.cleanup(), Err(Error::Refused(_))));
+    write_file(&datadir::download_dir(&env.data()).join("x.7z"), b"old");
+    write_file(&env.inst().join(".download/objects/aa/bb.part"), b"part");
+    launcher.clean_cache().unwrap();
+    assert!(!datadir::download_dir(&env.data()).exists() && !env.inst().join(".download").exists());
+    assert!(env.client_file("client/d2r-client.exe").is_file());
+}
+
+#[test]
+fn settings_persist_and_are_validated() {
+    let env = Env::new("settings");
+    let mut launcher = env.open();
+    let mut settings = launcher.settings();
+    settings.channel = Some("beta".into());
+    settings.close_after_play = true;
+    settings.via = TransportVia::SevenZ;
+    settings.extra.insert("futureKey".into(), json!(7));
+    launcher.set_settings(settings.clone()).unwrap();
+    drop(launcher);
+    let launcher = env.open();
+    assert_eq!(launcher.settings(), settings);
+    let text = fs::read_to_string(datadir::state_file(&env.data())).unwrap();
+    assert!(text.contains("futureKey"));
+
+    let mut launcher = launcher;
+    let bad = Settings { channel: Some("../x".into()), ..launcher.settings() };
+    assert!(matches!(launcher.set_settings(bad), Err(Error::InvalidArgs(_))));
+    let bad = Settings { site: Some("ftp://x.invalid/".into()), ..launcher.settings() };
+    assert!(launcher.set_settings(bad).is_err());
+    assert_eq!(launcher.settings(), settings, "a rejected change leaves the settings alone");
+}
+
+#[test]
+fn self_update_reports_when_no_launcher_is_published() {
+    let env = Env::new("self-update");
+    env.site.publish(CHANNEL, &Release::new("0.0.1"));
+    let mut launcher = env.open();
+    let report = launcher.self_update(&NullSink, &Cancel::new()).unwrap();
+    assert!(!report.updated && report.latest.is_none(), "{report:?}");
+}
+
+#[test]
+fn detect_lists_the_explicit_d2r_folder_first() {
+    let env = Env::new("detect");
+    let detection = env.open().detect();
+    assert_eq!(detection.installs[0].path, env.d2r);
+    assert_eq!(detection.installs[0].source, "option");
+    assert!(detection.installs[0].build_info.is_some());
+}
+
+// ---------------------------------------------------------------- verify_data protocol
+
+fn shell(script: &str) -> LaunchCommand {
+    LaunchCommand {
+        program: PathBuf::from("/bin/sh"),
+        args: vec!["-c".into(), script.into()],
+        cwd: std::env::temp_dir(),
+        ..LaunchCommand::default()
+    }
+}
+
+const CONVERSATION: &str = r#"
+echo "umu-run: Proton ready"
+echo "pressure-vessel noise" >&2
+echo '{"event":"ready","data_build":95032,"load_ms":42}'
+read line
+case "$line" in *shutdown*) echo '{"event":"bye"}'; exit 0;; esac
+exit 3
+"#;
+
+#[test]
+fn verify_protocol_skips_wrapper_lines_and_answers_ready_with_shutdown() {
+    let recorder = Recorder::default();
+    let report = verify_data_command(&shell(CONVERSATION), Duration::from_secs(20), &recorder, &Cancel::new()).unwrap();
+    assert_eq!((report.data_build, report.load_ms), (Some(95032), 42));
+    assert_eq!(report.wrapper_lines, vec!["umu-run: Proton ready".to_string()]);
+    assert!(recorder.has("umu-run: Proton ready") && recorder.has("pressure-vessel noise"));
+}
+
+#[test]
+fn verify_protocol_reports_an_error_event() {
+    let script = r#"echo 'wrapper'; echo '{"event":"error","message":"cannot read the CASC data"}'; sleep 30"#;
+    let started = Instant::now();
+    let error = verify_data_command(&shell(script), Duration::from_secs(20), &NullSink, &Cancel::new()).unwrap_err();
+    assert!(matches!(&error, Error::Launch(m) if m.contains("cannot read the CASC data")), "{error}");
+    assert!(started.elapsed() < Duration::from_secs(10), "the child is stopped, not waited for");
+}
+
+#[test]
+fn verify_protocol_fails_without_ready_bye_or_a_clean_exit() {
+    let run = |script: &str| verify_data_command(&shell(script), Duration::from_secs(20), &NullSink, &Cancel::new());
+    let error = run("echo only wrapper; exit 1").unwrap_err();
+    assert!(matches!(&error, Error::Launch(m) if m.contains("before it reported ready")), "{error}");
+    let error = run(r#"echo '{"event":"ready","data_build":1,"load_ms":2}'; read l; exit 0"#).unwrap_err();
+    assert!(matches!(&error, Error::Launch(m) if m.contains("bye: false")), "{error}");
+    let error = run(r#"echo '{"event":"ready","data_build":1,"load_ms":2}'; read l; echo '{"event":"bye"}'; exit 4"#).unwrap_err();
+    assert!(matches!(&error, Error::Launch(m) if m.contains("exit")), "{error}");
+    assert!(matches!(
+        verify_data_command(&LaunchCommand { program: "/nonexistent/runner".into(), ..shell("") }, Duration::from_secs(5), &NullSink, &Cancel::new()),
+        Err(Error::Launch(_))
+    ));
+}
+
+#[test]
+fn verify_protocol_times_out_and_cancels_without_hanging() {
+    let started = Instant::now();
+    let error = verify_data_command(&shell("sleep 30"), Duration::from_millis(400), &NullSink, &Cancel::new()).unwrap_err();
+    assert!(matches!(&error, Error::Launch(m) if m.contains("did not answer")), "{error}");
+    assert!(started.elapsed() < Duration::from_secs(10));
+
+    let cancel = Cancel::new();
+    let flag = cancel.clone();
+    let canceller = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        flag.cancel();
+    });
+    let started = Instant::now();
+    let error = verify_data_command(&shell("sleep 30"), Duration::from_secs(60), &NullSink, &cancel).unwrap_err();
+    canceller.join().unwrap();
+    assert!(matches!(error, Error::Cancelled) && error.exit_code() == 130);
+    assert!(started.elapsed() < Duration::from_secs(10));
+}
+
+#[test]
+fn verify_protocol_applies_the_command_environment() {
+    let mut command = shell(
+        r#"echo "foo=$FOO home=${HOME-unset}"; echo '{"event":"ready","data_build":"95032","load_ms":1}'; read l; echo '{"event":"bye"}'"#,
+    );
+    command.env_set = vec![("FOO".into(), "bar".into())];
+    command.env_remove = vec!["HOME".into()];
+    let report = verify_data_command(&command, Duration::from_secs(20), &NullSink, &Cancel::new()).unwrap();
+    assert_eq!(report.wrapper_lines, vec!["foo=bar home=unset".to_string()]);
+    assert_eq!(report.data_build, Some(95032), "a numeric string counts");
+}
+
+#[test]
+fn verify_data_plans_the_server_through_the_runner_and_reads_its_answer() {
+    let env = Env::new("verify-data");
+    env.site.publish(CHANNEL, &Release::new("0.0.1"));
+    let runner = env.s.path("fake-wine");
+    write_script(&runner, &format!("printf 'args: %s\\n' \"$*\"\n{CONVERSATION}"));
+    let options = Options {
+        runner: Some(RunnerChoice::Explicit { kind: RunnerKind::Wine, path: runner }),
+        ..env.options()
+    };
+    let mut launcher = env.open_with(options);
+    let blocked = launcher.verify_data(&NullSink, &Cancel::new()).unwrap_err();
+    assert!(matches!(blocked, Error::Refused(m) if m.contains("not installed")));
+
+    install(&mut launcher, InstallMode::Install, TransportVia::Objects).unwrap();
+    let report = launcher.verify_data(&NullSink, &Cancel::new()).unwrap();
+    assert_eq!((report.data_build, report.load_ms), (Some(95032), 42));
+    let args = report.wrapper_lines.iter().find(|l| l.starts_with("args:")).expect("the runner saw the server command");
+    assert!(args.contains("d2-server.exe") && args.contains("serve-control") && args.contains("--data d2r"), "{args}");
+}
+
+#[test]
+fn verify_data_with_a_runner_that_does_not_speak_the_protocol_fails_cleanly() {
+    let env = Env::new("verify-data-true");
+    env.site.publish(CHANNEL, &Release::new("0.0.1"));
+    let mut launcher = env.open();
+    install(&mut launcher, InstallMode::Install, TransportVia::Objects).unwrap();
+    let error = launcher.verify_data(&NullSink, &Cancel::new()).unwrap_err();
+    assert!(matches!(error, Error::Launch(_)), "{error}");
+}
