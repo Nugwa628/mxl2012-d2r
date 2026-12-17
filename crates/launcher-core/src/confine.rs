@@ -236,6 +236,29 @@ impl Dir {
         self.open_file(leaf(name)?, Open::Read)
     }
 
+    /// Creates or truncates the regular file `rel` below this folder, making its parent folders.
+    ///
+    /// Every step runs from this handle, so a parent or leaf swapped for a link is refused, never followed.
+    pub fn create_file_confined(&self, rel: &str) -> Result<File> {
+        let segs = segments(rel)?;
+        let Some((name, parents)) = segs.split_last() else {
+            return Err(Error::UnsafePath(rel.to_string()));
+        };
+        self.ensure(&parents.join("/"))?.open_part(name, false)
+    }
+
+    /// Removes the file or link at `rel` below this folder without following it; a missing parent or file is fine.
+    pub fn remove_file_confined(&self, rel: &str) -> Result<()> {
+        let segs = segments(rel)?;
+        let Some((name, parents)) = segs.split_last() else {
+            return Err(Error::UnsafePath(rel.to_string()));
+        };
+        match self.descend(&parents.join("/"), false)? {
+            Some(parent) => parent.remove_file(name),
+            None => Ok(()),
+        }
+    }
+
     /// Opens a resumable `.part` file for appending (or truncating); a link at `name` is refused.
     pub fn open_part(&self, name: &str, append: bool) -> Result<File> {
         let file = self.open_file(leaf(name)?, Open::Part { append })?;

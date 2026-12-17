@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use launcher_core::error::Error;
 use launcher_core::events::{Cancel, Event, FnSink, NullSink};
+use launcher_core::confine::Dir;
 use launcher_core::sevenz::extract_selected;
 use launcher_core::types::ManifestFile;
 
@@ -33,7 +34,7 @@ fn expected_files() -> Vec<ManifestFile> {
 
 fn extract(archive: &Path, wanted: &[ManifestFile]) -> (tempfile::TempDir, Result<u64, Error>) {
     let dir = tempfile::tempdir().unwrap();
-    let result = extract_selected(archive, dir.path(), wanted, &NullSink, &Cancel::new());
+    let result = extract_selected(archive, &Dir::open_root(dir.path()).unwrap(), wanted, &NullSink, &Cancel::new());
     (dir, result)
 }
 
@@ -220,7 +221,7 @@ fn good_archive_reports_progress() {
     let dir = tempfile::tempdir().unwrap();
     let written = extract_selected(
         &fixture("good.7z"),
-        dir.path(),
+        &Dir::open_root(dir.path()).unwrap(),
         &files,
         &sink,
         &Cancel::new(),
@@ -486,7 +487,7 @@ fn cancellation_stops_extraction() {
     let dir = tempfile::tempdir().unwrap();
     let cancel = Cancel::new();
     cancel.cancel();
-    let result = extract_selected(&fixture("good.7z"), dir.path(), &files, &NullSink, &cancel);
+    let result = extract_selected(&fixture("good.7z"), &Dir::open_root(dir.path()).unwrap(), &files, &NullSink, &cancel);
     assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
 
     let cancel = Cancel::new();
@@ -494,7 +495,7 @@ fn cancellation_stops_extraction() {
         let cancel = cancel.clone();
         FnSink(move |_: Event| cancel.cancel())
     };
-    let result = extract_selected(&fixture("good.7z"), dir.path(), &files, &sink, &cancel);
+    let result = extract_selected(&fixture("good.7z"), &Dir::open_root(dir.path()).unwrap(), &files, &sink, &cancel);
     assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
 }
 
@@ -507,11 +508,28 @@ fn links_in_the_destination_are_refused() {
     let files = expected_files();
     let result = extract_selected(
         &fixture("good.7z"),
-        tmp.path(),
+        &Dir::open_root(tmp.path()).unwrap(),
         &files,
         &NullSink,
         &Cancel::new(),
     );
-    assert!(matches!(result, Err(Error::UnsafePath(_))), "{result:?}");
+    assert!(matches!(result, Err(Error::Refused(_))), "{result:?}");
     assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn extraction_stays_in_the_held_destination_when_its_path_is_swapped_for_a_link() {
+    let tmp = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let dest = tmp.path().join("stage");
+    fs::create_dir(&dest).unwrap();
+    let held = Dir::open_root(&dest).unwrap();
+    let moved = tmp.path().join("moved");
+    fs::rename(&dest, &moved).unwrap();
+    std::os::unix::fs::symlink(outside.path(), &dest).unwrap();
+    let files = expected_files();
+    extract_selected(&fixture("good.7z"), &held, &files, &NullSink, &Cancel::new()).unwrap();
+    assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+    assert_tree_matches(&moved, &files);
 }

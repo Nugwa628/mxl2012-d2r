@@ -1,6 +1,5 @@
 //! The install, update and repair pipeline of `Launcher::install` (spec 10, "Install order").
 
-use std::fs::{self, File};
 use std::io;
 use std::path::Path;
 use std::process;
@@ -22,9 +21,11 @@ use crate::saves;
 use crate::sevenz;
 use crate::state;
 use crate::types::{
-    ApplyResult, BackupReason, InstallMarker, InstallMode, InstallPlan, InstallReport, InstallRequest, ReleaseManifest,
-    TransportVia,
+    ApplyResult, BackupReason, InstallMarker, InstallMode, InstallPlan, InstallReport, InstallRequest, ManifestFile,
+    ReleaseManifest, TransportVia,
 };
+
+const STAGE_DIR: &str = "stage";
 
 impl Launcher {
     pub(super) fn install_impl(&mut self, req: InstallRequest, sink: &dyn Sink, cancel: &Cancel) -> Result<InstallReport> {
@@ -109,13 +110,10 @@ impl Launcher {
                 }
             };
 
-        let stage_rel = format!("{WORK_DIR}/stage");
-        confine::remove_tree(&install_dir, &stage_rel)?;
         let stage_name = format!("{}-{}", datadir::format_stamp(SystemTime::now()), process::id());
-        let stage_dir = confine::ensure_dir(&install_dir, &format!("{stage_rel}/{stage_name}"))?;
-        let outcome = self.stage_and_apply(&http, &site, &release, &plan, &req, &install_dir, &stage_dir, marker, sink, cancel);
+        let outcome = self.stage_and_apply(&http, &site, &release, &plan, &req, &install_dir, &stage_name, marker, sink, cancel);
         if outcome.is_err() {
-            let _ = confine::remove_tree(&install_dir, &stage_rel);
+            let _ = confine::remove_tree(&install_dir, &format!("{WORK_DIR}/{STAGE_DIR}"));
         }
         let (via_used, bytes_fetched, applied, record) = outcome?;
 
@@ -154,23 +152,31 @@ impl Launcher {
         plan: &InstallPlan,
         req: &InstallRequest,
         install_dir: &Path,
-        stage_dir: &Path,
+        stage_name: &str,
         marker: Option<InstallMarker>,
         sink: &dyn Sink,
         cancel: &Cancel,
     ) -> Result<(TransportVia, u64, ApplyResult, crate::types::InstalledRecord)> {
         let root = channel::site_root(site)?;
-        let (via_used, bytes) = self.fetch_into_stage(http, &root, release, plan, req.via, install_dir, stage_dir, sink, cancel)?;
+        let (stage_dir, via_used, bytes) = {
+            // The work folder handle stays open through staging and is released before `apply` removes it.
+            let work = Dir::open_root(install_dir)?.ensure(WORK_DIR)?;
+            work.remove_tree(STAGE_DIR)?;
+            let stage_rel = format!("{STAGE_DIR}/{stage_name}");
+            let stage_dir = work.ensure(&stage_rel)?.path().to_path_buf();
+            let (via_used, bytes) = self.fetch_into_stage(http, &root, release, plan, req.via, &work, &stage_rel, sink, cancel)?;
+            (stage_dir, via_used, bytes)
+        };
         let marker = InstallMarker {
             made_by: self.brand.product_id.clone(),
             id: marker.map_or_else(|| new_marker_id(install_dir), |m| m.id),
             version: release.version.clone(),
         };
-        let (applied, record) = apply::apply(install_dir, stage_dir, plan, release, &self.brand, &marker, sink, cancel)?;
+        let (applied, record) = apply::apply(install_dir, &stage_dir, plan, release, &self.brand, &marker, sink, cancel)?;
         Ok((via_used, bytes, applied, record))
     }
 
-    /// Puts every file of `plan.fetch` into `stage_dir`; returns the transport used and the bytes downloaded.
+    /// Puts every file of `plan.fetch` into `<work>/<stage_rel>`; returns the transport used and the bytes downloaded.
     #[allow(clippy::too_many_arguments)]
     fn fetch_into_stage(
         &self,
@@ -179,16 +185,22 @@ impl Launcher {
         release: &ReleaseManifest,
         plan: &InstallPlan,
         via: TransportVia,
-        install_dir: &Path,
-        stage_dir: &Path,
+        work: &Dir,
+        stage_rel: &str,
         sink: &dyn Sink,
         cancel: &Cancel,
     ) -> Result<(TransportVia, u64)> {
         if plan.fetch.is_empty() {
             return Ok((via, 0));
         }
-        let objects = |sink: &dyn Sink| fetch_objects(http, root, release, plan, install_dir, stage_dir, sink, cancel);
-        let archive = |sink: &dyn Sink| self.fetch_archive(http, root, release, plan, stage_dir, sink, cancel);
+        let objects = |sink: &dyn Sink| {
+            let stage = work.ensure(stage_rel)?;
+            fetch_objects(http, root, release, plan, work, &stage, sink, cancel)
+        };
+        let archive = |sink: &dyn Sink| {
+            let stage = work.ensure(stage_rel)?;
+            self.fetch_archive(http, root, release, plan, &stage, sink, cancel)
+        };
         match via {
             TransportVia::Objects => Ok((TransportVia::Objects, objects(sink)?)),
             TransportVia::SevenZ => Ok((TransportVia::SevenZ, archive(sink)?)),
@@ -202,7 +214,7 @@ impl Launcher {
                     Err(Error::Cancelled) => Err(Error::Cancelled),
                     Err(error) => {
                         sink.emit(Event::Log(format!("the 7z archive could not be used ({error}); falling back to objects")));
-                        reset_stage(stage_dir)?;
+                        reset_stage(work, stage_rel)?;
                         Ok((TransportVia::Objects, objects(sink)?))
                     }
                 }
@@ -217,7 +229,7 @@ impl Launcher {
         root: &str,
         release: &ReleaseManifest,
         plan: &InstallPlan,
-        stage_dir: &Path,
+        stage_dir: &Dir,
         sink: &dyn Sink,
         cancel: &Cancel,
     ) -> Result<u64> {
@@ -232,41 +244,157 @@ impl Launcher {
     }
 }
 
-/// Empties a stage folder this run created inside the validated work folder.
-fn reset_stage(stage_dir: &Path) -> Result<()> {
-    let (Some(parent), Some(name)) = (stage_dir.parent(), stage_dir.file_name().and_then(|n| n.to_str())) else {
-        return Err(Error::UnsafePath(stage_dir.display().to_string()));
-    };
-    confine::remove_tree(parent, name)?;
-    confine::ensure_dir(parent, name)?;
+/// Empties and recreates the stage folder through the work folder handle held since the stage was made.
+fn reset_stage(work: &Dir, stage_rel: &str) -> Result<()> {
+    work.remove_tree(STAGE_DIR)?;
+    work.ensure(stage_rel)?;
     Ok(())
 }
 
-/// Downloads the distinct objects below `<install>/.download/objects`, then copies each into the stage folder.
+/// Downloads the distinct objects below `<work>/objects`, then copies each into the stage folder.
 #[allow(clippy::too_many_arguments)]
 fn fetch_objects(
     http: &Http,
     root: &str,
     release: &ReleaseManifest,
     plan: &InstallPlan,
-    install_dir: &Path,
-    stage_dir: &Path,
+    work: &Dir,
+    stage_dir: &Dir,
     sink: &dyn Sink,
     cancel: &Cancel,
 ) -> Result<u64> {
-    let objects = Dir::open_root(install_dir)?.ensure(&format!("{WORK_DIR}/objects"))?;
+    let objects = work.ensure("objects")?;
     let bytes = download::download_objects(http, root, &release.objects_base, &plan.fetch, &objects, sink, cancel)?;
     sink.emit(Event::Stage("Staging files".to_string()));
-    for file in &plan.fetch {
+    stage_objects(&objects, stage_dir, &plan.fetch, cancel)?;
+    Ok(bytes)
+}
+
+/// Copies each downloaded object into the stage folder, every write anchored to the held `stage_dir`.
+fn stage_objects(objects: &Dir, stage_dir: &Dir, files: &[ManifestFile], cancel: &Cancel) -> Result<()> {
+    for file in files {
         cancel.check()?;
         let sha = file.sha256.to_ascii_lowercase();
         let mut source = objects.ensure(&sha[..2])?.open_read(&sha)?;
-        let target = stage_dir.join(&file.path);
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent)?;
-        }
         // A copy, never a link: installed files must not share an inode with each other or the cache.
-        io::copy(&mut source, &mut File::create(&target)?)?;
+        io::copy(&mut source, &mut stage_dir.create_file_confined(&file.path)?)?;
     }
-    Ok(bytes)
+    Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
+    use sha2::{Digest, Sha256};
+
+    use super::*;
+
+    struct Fixture {
+        _tmp: tempfile::TempDir,
+        install: std::path::PathBuf,
+        outside: std::path::PathBuf,
+        files: Vec<ManifestFile>,
+    }
+
+    fn fixture(paths: &[&str]) -> Fixture {
+        let tmp = tempfile::tempdir().unwrap();
+        let install = tmp.path().join("install");
+        let outside = tmp.path().join("outside");
+        fs::create_dir_all(&install).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        let objects = Dir::open_root(&install).unwrap().ensure(".download/objects").unwrap();
+        let mut files = Vec::new();
+        for path in paths {
+            let body = format!("object for {path}").into_bytes();
+            let sha = hex::encode(Sha256::digest(&body));
+            objects.ensure(&sha[..2]).unwrap().write_atomic(&sha, &body).unwrap();
+            files.push(ManifestFile { path: (*path).to_string(), size: body.len() as u64, sha256: sha });
+        }
+        Fixture { _tmp: tmp, install, outside, files }
+    }
+
+    fn outside_is_empty(fx: &Fixture) -> bool {
+        fs::read_dir(&fx.outside).unwrap().next().is_none()
+    }
+
+    #[test]
+    fn staging_writes_stay_in_the_held_stage_when_its_ancestor_is_swapped_for_a_link() {
+        let fx = fixture(&["client/a.bin", "client/deep/b.bin"]);
+        let work = Dir::open_root(&fx.install).unwrap().ensure(WORK_DIR).unwrap();
+        let objects = work.ensure("objects").unwrap();
+        let stage = work.ensure("stage/run").unwrap();
+
+        let moved = fx.install.join("moved-download");
+        fs::rename(fx.install.join(WORK_DIR), &moved).unwrap();
+        symlink(&fx.outside, fx.install.join(WORK_DIR)).unwrap();
+
+        stage_objects(&objects, &stage, &fx.files, &Cancel::new()).unwrap();
+        assert!(outside_is_empty(&fx), "a write followed the swapped link");
+        assert!(moved.join("stage/run/client/deep/b.bin").is_file());
+    }
+
+    #[test]
+    fn staging_refuses_a_link_inside_the_stage() {
+        let fx = fixture(&["client/a.bin"]);
+        let work = Dir::open_root(&fx.install).unwrap().ensure(WORK_DIR).unwrap();
+        let objects = work.ensure("objects").unwrap();
+        let stage = work.ensure("stage/run").unwrap();
+        symlink(&fx.outside, stage.path().join("client")).unwrap();
+
+        let result = stage_objects(&objects, &stage, &fx.files, &Cancel::new());
+        assert!(matches!(result, Err(Error::Refused(_))), "{result:?}");
+        assert!(outside_is_empty(&fx));
+    }
+
+    #[test]
+    fn staging_refuses_a_link_in_place_of_the_destination_file() {
+        let fx = fixture(&["client/a.bin"]);
+        let work = Dir::open_root(&fx.install).unwrap().ensure(WORK_DIR).unwrap();
+        let objects = work.ensure("objects").unwrap();
+        let stage = work.ensure("stage/run").unwrap();
+        fs::create_dir_all(stage.path().join("client")).unwrap();
+        let target = fx.outside.join("victim.txt");
+        fs::write(&target, "keep").unwrap();
+        symlink(&target, stage.path().join("client/a.bin")).unwrap();
+
+        let result = stage_objects(&objects, &stage, &fx.files, &Cancel::new());
+        assert!(matches!(result, Err(Error::Refused(_))), "{result:?}");
+        assert_eq!(fs::read_to_string(&target).unwrap(), "keep");
+    }
+
+    #[test]
+    fn archive_fallback_reset_works_on_the_held_work_folder_not_the_path() {
+        let fx = fixture(&[]);
+        let work = Dir::open_root(&fx.install).unwrap().ensure(WORK_DIR).unwrap();
+        let stage = work.ensure("stage/run").unwrap();
+        fs::write(stage.path().join("partial.bin"), "half").unwrap();
+        drop(stage);
+
+        let victim = fx.outside.join("stage/run");
+        fs::create_dir_all(&victim).unwrap();
+        fs::write(victim.join("precious.txt"), "keep").unwrap();
+        let moved = fx.install.join("moved-download");
+        fs::rename(fx.install.join(WORK_DIR), &moved).unwrap();
+        symlink(&fx.outside, fx.install.join(WORK_DIR)).unwrap();
+
+        reset_stage(&work, "stage/run").unwrap();
+        assert_eq!(fs::read_to_string(victim.join("precious.txt")).unwrap(), "keep");
+        assert!(moved.join("stage/run").is_dir());
+        assert!(!moved.join("stage/run/partial.bin").exists());
+    }
+
+    #[test]
+    fn a_swapped_stage_folder_is_refused_when_the_stage_is_reopened() {
+        let fx = fixture(&["client/a.bin"]);
+        let work = Dir::open_root(&fx.install).unwrap().ensure(WORK_DIR).unwrap();
+        work.ensure("stage/run").unwrap();
+        fs::remove_dir_all(fx.install.join(WORK_DIR).join("stage/run")).unwrap();
+        symlink(&fx.outside, fx.install.join(WORK_DIR).join("stage/run")).unwrap();
+
+        let reopened = work.ensure("stage/run");
+        assert!(matches!(reopened, Err(Error::Refused(_))));
+        assert!(outside_is_empty(&fx));
+    }
 }

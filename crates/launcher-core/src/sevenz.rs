@@ -4,13 +4,14 @@ mod crc;
 mod header;
 
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, File, OpenOptions};
+use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use lzma_rust2::{Lzma2Reader, LzmaReader};
 use sha2::{Digest, Sha256};
 
+use crate::confine::Dir;
 use crate::error::{Error, Result};
 use crate::events::{Cancel, Event, Sink};
 use crate::types::ManifestFile;
@@ -20,10 +21,10 @@ use header::{bad, Archive, Folder, Kind, Method};
 const CHUNK: usize = 64 * 1024;
 const PROGRESS_STEP: u64 = 1024 * 1024;
 
-/// Extract only the `wanted` entries (paths under `client/`) into `dest`, checking CRC32 and sha256; returns bytes written.
+/// Extract only the `wanted` entries (paths under `client/`) into the held `dest` folder, checking CRC32 and sha256; returns bytes written.
 pub fn extract_selected(
     archive: &Path,
-    dest: &Path,
+    dest: &Dir,
     wanted: &[ManifestFile],
     sink: &dyn Sink,
     cancel: &Cancel,
@@ -119,7 +120,7 @@ impl<'a> Plan<'a> {
 
 struct Job<'a> {
     archive: &'a Path,
-    dest: &'a Path,
+    dest: &'a Dir,
     sink: &'a dyn Sink,
     cancel: &'a Cancel,
     buf: Vec<u8>,
@@ -144,7 +145,7 @@ impl Job<'_> {
         self.cancel.check()?;
         let out = create_output(self.dest, &file.path)?;
         let result = verify_sha(&file.path, file, &Sha256::new().finalize());
-        finish_output(out, result)
+        finish_output(self.dest, out, result)
     }
 
     fn extract_folder(
@@ -194,7 +195,7 @@ impl Job<'_> {
         self.cancel.check()?;
         let mut out = create_output(self.dest, &file.path)?;
         let result = self.pump(reader, size, crc, file, &mut out.0);
-        finish_output(out, result)
+        finish_output(self.dest, out, result)
     }
 
     fn pump(
@@ -279,45 +280,18 @@ fn open_decoder(archive: &Path, folder: &Folder) -> Result<Box<dyn Read>> {
     })
 }
 
-struct Output(File, PathBuf);
+struct Output(File, String);
 
-/// Creates `dest/rel` (parents included) without ever following a link.
-fn create_output(dest: &Path, rel: &str) -> Result<Output> {
-    let mut path = dest.to_path_buf();
-    let mut parts = rel.split('/').peekable();
-    while let Some(part) = parts.next() {
-        path.push(part);
-        let last = parts.peek().is_none();
-        match fs::symlink_metadata(&path) {
-            Ok(meta) if last && meta.is_file() => {}
-            Ok(meta) if !last && meta.is_dir() => {}
-            Ok(_) => {
-                return Err(Error::UnsafePath(format!(
-                    "{rel}: {} is a link or the wrong type",
-                    path.display()
-                )))
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                if !last {
-                    fs::create_dir(&path)?;
-                }
-            }
-            Err(e) => return Err(e.into()),
-        }
-    }
-    let file = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(&path)?;
-    Ok(Output(file, path))
+/// Creates `dest/rel` (parents included) through the held `dest` handle, never following a link.
+fn create_output(dest: &Dir, rel: &str) -> Result<Output> {
+    Ok(Output(dest.create_file_confined(rel)?, rel.to_string()))
 }
 
 /// Removes the partial file when the write or verification failed.
-fn finish_output(out: Output, result: Result<()>) -> Result<()> {
+fn finish_output(dest: &Dir, out: Output, result: Result<()>) -> Result<()> {
     if result.is_err() {
         drop(out.0);
-        let _ = fs::remove_file(&out.1);
+        let _ = dest.remove_file_confined(&out.1);
     }
     result
 }
