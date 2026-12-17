@@ -1,0 +1,26 @@
+{
+  "client/bin/tool.dat": {
+    "size": 3000,
+    "sha256": "8c8daaa6015bbcc43796a83bff661145705a20c3184ee3de3499264fd52c201c"
+  },
+  "client/empty.txt": {
+    "size": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "client/mods/alpha/data/big.bin": {
+    "size": 70000,
+    "sha256": "82727d147d4df4448cd91b1cabd0b835a89d01ea9c0b3d75ef430343031973cc"
+  },
+  "client/mods/alpha/mod.toml": {
+    "size": 13,
+    "sha256": "f27d0481efe5c9ca311aeb6a63bcb6e8abe09796e0e1a8f27d95a317288ff484"
+  },
+  "client/mods/beta/notes.txt": {
+    "size": 5200,
+    "sha256": "6013c11806ac3a66db96817e3cebc88486399d2a519f51a7ff4655b6143bf54d"
+  },
+  "client/readme.txt": {
+    "size": 256,
+    "sha256": "27e26967aa4c9d07b250f70cb124d6fb116ffa41d56f1811ff9a351ff1e46b53"
+  }
+}
