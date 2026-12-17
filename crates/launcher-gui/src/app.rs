@@ -1,10 +1,1082 @@
-//! Launcher application state and screens wiring; filled by the gui-screens lane.
+//! Launcher application state: the worker, the model and the action handling behind the screens.
 
-use launcher_core::error::{Error, Result};
-use launcher_core::types::Options;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
+use egui::{Id, LayerId, Panel, UiBuilder};
+use launcher_core::brand::Brand;
+use launcher_core::datadir;
+use launcher_core::error::Result;
+use launcher_core::events::Event;
+use launcher_core::types::{
+    InstallMode, InstallRequest, Options, PrefixSetupRequest, RunnerChoice, Settings,
+};
+
+use crate::screens::{self, Action, Dialog, Model, Progress};
+use crate::theme::{self, Tone};
+use crate::worker::{self, Backend, Command, Done, Msg, Op, Outcome, RealBackend, Worker};
 use crate::UiApp;
 
-pub fn make_app(_options: Options) -> Result<Box<dyn UiApp>> {
-    Err(Error::Unimplemented("launcher_gui::app::make_app"))
+/// How often `game_running` is polled while idle (port of `GameStateChanged`).
+pub const GAME_POLL_INTERVAL: Duration = Duration::from_secs(3);
+
+type FolderPicker = Box<dyn FnMut(&str) -> Option<PathBuf>>;
+
+pub struct LauncherApp {
+    model: Model,
+    worker: Worker,
+    picker: FolderPicker,
+    themed: bool,
+}
+
+/// Open the real launcher; the host drives the returned app.
+pub fn make_app(options: Options) -> Result<Box<dyn UiApp>> {
+    let backend = RealBackend::open(options)?;
+    let brand = backend.brand().clone();
+    Ok(Box::new(LauncherApp::with_backend(
+        brand,
+        Box::new(backend),
+    )))
+}
+
+fn native_folder_picker(title: &str) -> Option<PathBuf> {
+    rfd::FileDialog::new().set_title(title).pick_folder()
+}
+
+impl LauncherApp {
+    /// An app over any backend; the unit tests use a fake one.
+    pub fn with_backend(brand: Brand, backend: Box<dyn Backend>) -> LauncherApp {
+        let model = Model::new(brand, backend.data_dir(), Instant::now());
+        let mut app = LauncherApp {
+            model,
+            worker: Worker::spawn(backend),
+            picker: Box::new(native_folder_picker),
+            themed: false,
+        };
+        app.start(Command::Refresh);
+        app
+    }
+
+    pub fn model(&self) -> &Model {
+        &self.model
+    }
+
+    pub fn set_folder_picker(&mut self, picker: impl FnMut(&str) -> Option<PathBuf> + 'static) {
+        self.picker = Box::new(picker);
+    }
+
+    /// Submit a command; an operation is refused while another one runs.
+    fn start(&mut self, cmd: Command) -> bool {
+        if let Some(op) = cmd.op() {
+            if let Some(running) = self.model.busy {
+                self.model.push_log(
+                    Tone::Warn,
+                    format!(
+                        "{} is not possible while {} is in progress.",
+                        op.label(),
+                        running.label()
+                    ),
+                );
+                return false;
+            }
+            self.model.busy = Some(op);
+            self.model.stage.clear();
+            self.model.progress = None;
+        }
+        self.worker.submit(cmd);
+        true
+    }
+
+    /// Apply everything the worker has sent so far.
+    pub fn drain(&mut self) {
+        while let Some(msg) = self.worker.try_recv() {
+            self.handle(msg);
+        }
+    }
+
+    /// The 3 s game-state timer: only while nothing else is running.
+    pub fn tick(&mut self, now: Instant) {
+        if now.duration_since(self.model.last_poll) < GAME_POLL_INTERVAL {
+            return;
+        }
+        if self.model.busy.is_some() || self.worker.in_flight() > 0 {
+            return;
+        }
+        let Some(status) = &self.model.status else {
+            return;
+        };
+        let dir = status.install_dir.clone();
+        self.model.last_poll = now;
+        self.start(Command::PollGame(dir));
+    }
+
+    fn settings_with(&self, change: impl FnOnce(&mut Settings)) -> Settings {
+        let mut settings = self.model.settings.clone();
+        change(&mut settings);
+        settings
+    }
+
+    fn save_settings(&mut self, change: impl FnOnce(&mut Settings)) {
+        let settings = self.settings_with(change);
+        self.start(Command::SaveSettings(settings));
+    }
+
+    fn install_with(&mut self, mode: InstallMode) {
+        let req = InstallRequest {
+            mode,
+            via: self.model.settings.via,
+            replace: false,
+        };
+        self.start(Command::Install(req));
+    }
+
+    fn pick(&mut self, title: &str) -> Option<PathBuf> {
+        (self.picker)(title)
+    }
+
+    /// One user action; blocked actions are ignored exactly like their disabled buttons.
+    pub fn apply(&mut self, action: Action) {
+        match action {
+            Action::SelectTab(tab) => self.model.tab = tab,
+            Action::Refresh => {
+                self.start(Command::Refresh);
+            }
+            Action::SelectGameDir(path) => self.save_settings(|s| s.game_dir = Some(path)),
+            Action::BrowseGameDir => {
+                if let Some(path) = self.pick("Choose the Diablo II: Resurrected folder") {
+                    self.apply(Action::SelectGameDir(path));
+                }
+            }
+            Action::SetInstallDir(path) => self.save_settings(|s| s.install_dir = Some(path)),
+            Action::BrowseInstallDir => {
+                if let Some(path) = self.pick("Choose the install folder") {
+                    self.apply(Action::SetInstallDir(path));
+                }
+            }
+            Action::SelectPrefix(prefix) => self.save_settings(|s| s.prefix = prefix),
+            Action::SelectRunner(choice) => {
+                self.save_settings(|s| s.runner = (choice != RunnerChoice::Auto).then_some(choice));
+            }
+            Action::SetupPrefix => {
+                let settings = &self.model.settings;
+                let req = PrefixSetupRequest {
+                    prefix: settings.prefix.clone(),
+                    runner: worker::resolve_runner(
+                        settings.runner.as_ref(),
+                        &self.model.detection.runners,
+                    ),
+                    existing_d2r: None,
+                    copy_data: false,
+                };
+                self.start(Command::SetupPrefix(req));
+            }
+            Action::Install => {
+                if self.model.install_blocked().is_none() {
+                    let mode = if self
+                        .model
+                        .status
+                        .as_ref()
+                        .is_some_and(|s| s.installed_version.is_some())
+                    {
+                        InstallMode::Update
+                    } else {
+                        InstallMode::Install
+                    };
+                    self.install_with(mode);
+                }
+            }
+            Action::Repair => {
+                if self.model.repair_blocked().is_none() {
+                    self.install_with(InstallMode::Repair);
+                }
+            }
+            Action::Play => {
+                if self.model.play_blocked().is_none() {
+                    self.start(Command::Play { dry_run: false });
+                }
+            }
+            Action::VerifyData => {
+                if self.model.verify_blocked().is_none() {
+                    self.start(Command::VerifyData);
+                }
+            }
+            Action::Stop => {
+                if self.model.stop_enabled() {
+                    self.worker.stop();
+                    self.model.push_log(Tone::Warn, "Stopping...");
+                }
+            }
+            Action::UpdateLauncher => {
+                if self
+                    .model
+                    .status
+                    .as_ref()
+                    .is_some_and(|s| s.launcher_update.is_some())
+                {
+                    self.start(Command::SelfUpdate);
+                }
+            }
+            Action::CloseLauncher => self.model.wants_close = true,
+            Action::BackupNow => {
+                self.start(Command::BackupSaves);
+            }
+            Action::AskRestore(name) => {
+                if self.model.busy.is_none()
+                    && !self.model.status.as_ref().is_some_and(|s| s.game_running)
+                {
+                    self.model.dialog = Some(Dialog::RestoreConfirm(name));
+                }
+            }
+            Action::ConfirmRestore => {
+                if let Some(Dialog::RestoreConfirm(name)) = self.model.dialog.take() {
+                    self.start(Command::RestoreSave(name));
+                }
+            }
+            Action::OpenSavesFolder => {
+                let dir = datadir::save_copies_dir(&self.model.data_dir);
+                self.start(Command::OpenFolder(dir));
+            }
+            Action::SetSite(site) => self.save_settings(|s| s.site = Some(site)),
+            Action::SetChannel(channel) => self.save_settings(|s| s.channel = Some(channel)),
+            Action::SetVia(via) => self.save_settings(|s| s.via = via),
+            Action::SetCloseAfterPlay(on) => self.save_settings(|s| s.close_after_play = on),
+            Action::CleanCache => {
+                self.start(Command::CleanCache);
+            }
+            Action::AskUninstall => {
+                if self.model.busy.is_none() {
+                    self.model.dialog = Some(Dialog::UninstallStep1);
+                }
+            }
+            Action::ConfirmUninstall => {
+                if self.model.dialog == Some(Dialog::UninstallStep1) {
+                    self.model.dialog = None;
+                    self.start(Command::Uninstall);
+                }
+            }
+            Action::ConfirmCleanup => {
+                if self.model.dialog == Some(Dialog::UninstallStep2) {
+                    self.model.dialog = None;
+                    self.start(Command::Cleanup);
+                }
+            }
+            Action::KeepLauncherFiles | Action::CancelDialog => self.model.dialog = None,
+            Action::OpenLink(url) => {
+                self.start(Command::OpenUrl(url));
+            }
+        }
+    }
+
+    pub fn handle(&mut self, msg: Msg) {
+        let m = &mut self.model;
+        match msg {
+            Msg::Event(Event::Stage(stage)) => {
+                m.push_log(Tone::Info, stage.clone());
+                m.stage = stage;
+            }
+            Msg::Event(Event::Progress { done, total, label }) => {
+                m.progress = Some(Progress { done, total, label })
+            }
+            Msg::Event(Event::Log(text)) => m.push_log(Tone::Muted, text),
+            Msg::Event(Event::Warning(text)) => m.push_log(Tone::Warn, format!("Warning: {text}")),
+            Msg::Status(status) => {
+                m.status = Some(*status);
+                m.status_error = None;
+                m.sync_edits();
+            }
+            Msg::StatusFailed(error) => {
+                m.push_log(Tone::Error, format!("Status failed: {error}"));
+                m.status_error = Some(error);
+            }
+            Msg::Detection(detection) => m.detection = *detection,
+            Msg::Settings(settings) => {
+                m.settings = *settings;
+                m.sync_edits();
+            }
+            Msg::SaveCopies(copies) => {
+                m.save_copies = copies;
+                m.saves_error = None;
+            }
+            Msg::SaveCopiesFailed(error) => m.saves_error = Some(error),
+            Msg::GameRunning(running) => {
+                if let Some(status) = &mut m.status {
+                    if status.game_running != running {
+                        status.game_running = running;
+                        m.push_log(
+                            Tone::Info,
+                            if running {
+                                "The game is running."
+                            } else {
+                                "The game was closed."
+                            },
+                        );
+                    }
+                }
+            }
+            Msg::Notice(text) => m.push_log(Tone::Error, text),
+            Msg::Finished { op, outcome } => self.finished(op, outcome),
+            Msg::Idle => {}
+        }
+    }
+
+    fn finished(&mut self, op: Op, outcome: Outcome) {
+        let m = &mut self.model;
+        if m.busy == Some(op) {
+            m.busy = None;
+        }
+        m.stage.clear();
+        m.progress = None;
+        match outcome {
+            Outcome::Cancelled => m.push_log(Tone::Warn, format!("{} was cancelled.", op.label())),
+            Outcome::Failed(error) => {
+                m.push_log(Tone::Error, format!("{} failed: {error}", op.label()))
+            }
+            Outcome::Done(done) => self.done(*done),
+        }
+    }
+
+    fn done(&mut self, done: Done) {
+        let m = &mut self.model;
+        match done {
+            Done::Refreshed | Done::SettingsSaved => {}
+            Done::Install(report) => {
+                if report.up_to_date {
+                    m.push_log(
+                        Tone::Ok,
+                        format!("Already up to date ({}).", report.to_version),
+                    );
+                } else {
+                    m.push_log(
+                        Tone::Ok,
+                        format!("Installed version {}.", report.to_version),
+                    );
+                }
+                if let Some(error) = &report.backup_error {
+                    m.push_log(
+                        Tone::Warn,
+                        format!("The save copy could not be made: {error}"),
+                    );
+                }
+            }
+            Done::Play(report) => {
+                match report.pid {
+                    Some(pid) => m.push_log(Tone::Ok, format!("The game started (process {pid}).")),
+                    None => m.push_log(Tone::Info, "The game command was planned."),
+                }
+                for warning in &report.warnings {
+                    m.push_log(Tone::Warn, format!("Note: {}", warning.message));
+                }
+                if m.settings.close_after_play {
+                    m.wants_close = true;
+                }
+                if let Some(dir) = m.status.as_ref().map(|s| s.install_dir.clone()) {
+                    self.start(Command::PollGame(dir));
+                }
+            }
+            Done::Verified(report) => {
+                let build = report
+                    .data_build
+                    .map(|b| format!("build {b}"))
+                    .unwrap_or_else(|| "unknown build".into());
+                m.push_log(
+                    Tone::Ok,
+                    format!("The game data loads fine ({build}, {} ms).", report.load_ms),
+                );
+                for line in &report.wrapper_lines {
+                    m.push_log(Tone::Muted, line.clone());
+                }
+            }
+            Done::Uninstalled => {
+                m.push_log(
+                    Tone::Ok,
+                    "The game files were removed. Your saves were kept.",
+                );
+                m.dialog = Some(Dialog::UninstallStep2);
+            }
+            Done::CleanedUp(report) => {
+                m.push_log(
+                    Tone::Ok,
+                    format!("Removed {} launcher files.", report.removed.len()),
+                );
+                m.wants_close = true;
+            }
+            Done::CacheCleaned => m.push_log(Tone::Ok, "The download cache was cleaned."),
+            Done::SelfUpdated(report) => {
+                if !report.message.is_empty() {
+                    m.push_log(Tone::Info, report.message.clone());
+                }
+                if report.updated && report.restart_required {
+                    m.restart_to_version = Some(
+                        report
+                            .latest
+                            .clone()
+                            .unwrap_or_else(|| "the latest version".to_string()),
+                    );
+                }
+            }
+            Done::BackedUp(Some(copy)) => m.push_log(
+                Tone::Ok,
+                format!("Saved a copy of your saves ({} files).", copy.file_count),
+            ),
+            Done::BackedUp(None) => m.push_log(Tone::Info, "There are no save files to copy yet."),
+            Done::Restored(name) => {
+                m.push_log(Tone::Ok, format!("Restored the saves from {name}."))
+            }
+            Done::PrefixReady(report) => m.push_log(Tone::Ok, report.message),
+        }
+    }
+}
+
+impl UiApp for LauncherApp {
+    fn title(&self) -> String {
+        self.model.brand.launcher_name.clone()
+    }
+
+    fn update(&mut self, ctx: &egui::Context) {
+        if !self.themed {
+            theme::apply(ctx);
+            let wake_ctx = ctx.clone();
+            self.worker
+                .set_repaint(Arc::new(move || wake_ctx.request_repaint()));
+            self.themed = true;
+        }
+        self.drain();
+        self.tick(Instant::now());
+
+        let mut out = Vec::new();
+        let mut root = egui::Ui::new(
+            ctx.clone(),
+            Id::new("launcher_root"),
+            UiBuilder::new()
+                .layer_id(LayerId::background())
+                .max_rect(ctx.content_rect()),
+        );
+        Panel::top("header").show(&mut root, |ui| screens::header(ui, &self.model, &mut out));
+        Panel::bottom("footer").show(&mut root, |ui| screens::footer(ui, &self.model, &mut out));
+        egui::CentralPanel::default_margins().show(&mut root, |ui| {
+            screens::show_tab(ui, &mut self.model, &mut out)
+        });
+        screens::show_dialog(ctx, &self.model, &mut out);
+        for action in out {
+            self.apply(action);
+        }
+
+        ctx.request_repaint_after(if self.is_busy() {
+            Duration::from_millis(250)
+        } else {
+            Duration::from_secs(1)
+        });
+    }
+
+    fn is_busy(&self) -> bool {
+        self.model.busy.is_some() || self.worker.in_flight() > 0
+    }
+
+    fn wants_close(&self) -> bool {
+        self.model.wants_close
+    }
+
+    fn initial_size(&self) -> (u32, u32) {
+        (960, 700)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::sync::mpsc::Receiver;
+    use std::sync::{Arc, Mutex};
+
+    use launcher_core::types::*;
+
+    use super::*;
+    use crate::screens::{Tab, LOG_CAPACITY};
+    use crate::worker::fake::{self, FakeState};
+
+    const BRAND: &str = r#"{
+        "schemaVersion": 1, "productId": "example-mod", "displayName": "Example Mod",
+        "launcherName": "Example Mod Launcher", "exeBaseName": "Example-Mod-Launcher",
+        "userAgent": "Example-Mod-Launcher", "site": "https://example.invalid/example-mod/",
+        "defaultChannel": "stable", "channels": ["stable", "test"], "dataFolder": "example-mod-launcher",
+        "installFolder": "Example Mod", "archiveBase": "example-mod", "requiredMods": ["example-mod"],
+        "links": { "homepage": "https://example.invalid/", "issues": "https://example.invalid/issues", "source": "" }
+    }"#;
+
+    struct Harness {
+        app: LauncherApp,
+        state: Arc<Mutex<FakeState>>,
+        started: Receiver<&'static str>,
+    }
+
+    impl Harness {
+        fn new() -> Harness {
+            Self::with(|_| {})
+        }
+
+        fn with(tweak: impl FnOnce(&mut FakeState)) -> Harness {
+            let (backend, state, started) = fake::new();
+            tweak(&mut state.lock().unwrap());
+            let brand = Brand::from_str(BRAND).unwrap();
+            let mut h = Harness {
+                app: LauncherApp::with_backend(brand, Box::new(backend)),
+                state,
+                started,
+            };
+            h.settle();
+            h
+        }
+
+        /// Wait (blocking on the channel, no polling) until every submitted command is answered.
+        fn settle(&mut self) {
+            while self.app.worker.in_flight() > 0 {
+                let msg = self
+                    .app
+                    .worker
+                    .recv_timeout(Duration::from_secs(10))
+                    .expect("the worker answers");
+                self.app.handle(msg);
+            }
+        }
+
+        fn act(&mut self, action: Action) {
+            self.app.apply(action);
+            self.settle();
+        }
+
+        fn calls(&self) -> Vec<String> {
+            self.state.lock().unwrap().calls.clone()
+        }
+
+        fn called(&self, name: &str) -> bool {
+            self.calls().iter().any(|c| c.starts_with(name))
+        }
+
+        fn log_has(&self, needle: &str) -> bool {
+            self.app.model.log.iter().any(|l| l.text.contains(needle))
+        }
+
+        fn m(&self) -> &Model {
+            &self.app.model
+        }
+    }
+
+    #[test]
+    fn startup_refresh_fills_status_settings_saves_and_goes_idle() {
+        let h = Harness::new();
+        assert!(h.m().status.is_some());
+        assert_eq!(h.m().save_copies.len(), 1);
+        assert_eq!(h.m().install_dir_edit, "/games/example");
+        assert_eq!(h.m().site_edit, "https://example.invalid/example-mod/");
+        assert!(!h.app.is_busy());
+        assert!(!h.app.wants_close());
+        assert_eq!(h.app.title(), "Example Mod Launcher");
+    }
+
+    #[test]
+    fn play_is_enabled_only_when_the_core_allows_it() {
+        let mut h = Harness::new();
+        assert_eq!(h.m().play_blocked(), None);
+
+        h.state.lock().unwrap().status.installed_version = None;
+        h.act(Action::Refresh);
+        assert_eq!(h.m().play_blocked().as_deref(), Some("not installed yet"));
+
+        h.state.lock().unwrap().status.installed_version = Some("1.0.0".into());
+        h.state.lock().unwrap().status.d2r = None;
+        h.act(Action::Refresh);
+        assert!(h.m().play_blocked().unwrap().contains("Diablo II"));
+
+        h.state.lock().unwrap().status = fake::status();
+        h.state.lock().unwrap().status.game_running = true;
+        h.act(Action::Refresh);
+        assert!(h.m().play_blocked().unwrap().contains("already running"));
+
+        h.state.lock().unwrap().status = fake::status();
+        h.state.lock().unwrap().status.foreign_install = true;
+        h.act(Action::Refresh);
+        assert!(h.m().play_blocked().unwrap().contains("another product"));
+    }
+
+    #[test]
+    fn blocked_play_does_nothing_and_allowed_play_starts_the_game() {
+        let mut h = Harness::with(|s| s.status.game_running = true);
+        h.act(Action::Play);
+        assert!(!h.called("play"));
+
+        let mut h = Harness::new();
+        h.act(Action::Play);
+        assert!(h.called("play dry_run=false"));
+        assert!(h.log_has("The game started"));
+    }
+
+    #[test]
+    fn nothing_starts_while_an_operation_runs() {
+        let mut h = Harness::with(|s| s.block_install = true);
+        h.app.apply(Action::Install);
+        assert_eq!(
+            h.started.recv_timeout(Duration::from_secs(10)),
+            Ok("install")
+        );
+        assert!(h.m().play_blocked().unwrap().contains("in progress"));
+        assert!(h.m().install_blocked().unwrap().contains("in progress"));
+        assert!(h.m().verify_blocked().is_some());
+        h.app.apply(Action::Play);
+        h.app.apply(Action::BackupNow);
+        h.app.apply(Action::AskUninstall);
+        assert_eq!(h.m().dialog, None);
+        h.app.apply(Action::Stop);
+        h.settle();
+        assert!(!h.called("play"));
+        assert!(!h.called("backup_saves"));
+    }
+
+    #[test]
+    fn install_button_follows_the_available_release() {
+        let mut h = Harness::new();
+        assert_eq!(h.m().install_label(), "Update");
+        assert_eq!(h.m().install_blocked(), None);
+
+        h.state.lock().unwrap().status.installed_version = Some("1.1.0".into());
+        h.act(Action::Refresh);
+        assert_eq!(
+            h.m().install_blocked().as_deref(),
+            Some("already up to date")
+        );
+
+        h.state.lock().unwrap().status.installed_version = None;
+        h.act(Action::Refresh);
+        assert_eq!(h.m().install_label(), "Install");
+        assert_eq!(h.m().install_blocked(), None);
+
+        h.state.lock().unwrap().status.available = None;
+        h.state.lock().unwrap().status.offline_reason = Some("no network".into());
+        h.act(Action::Refresh);
+        assert_eq!(h.m().install_blocked().as_deref(), Some("no network"));
+    }
+
+    #[test]
+    fn install_update_and_repair_send_the_right_mode_and_transport() {
+        let mut h = Harness::new();
+        h.act(Action::SetVia(TransportVia::Objects));
+        h.act(Action::Install);
+        h.act(Action::Repair);
+        h.state.lock().unwrap().status.installed_version = None;
+        h.act(Action::Refresh);
+        h.act(Action::Install);
+        let reqs = h.state.lock().unwrap().install_requests.clone();
+        let modes: Vec<InstallMode> = reqs.iter().map(|r| r.mode).collect();
+        assert_eq!(
+            modes,
+            [
+                InstallMode::Update,
+                InstallMode::Repair,
+                InstallMode::Install
+            ]
+        );
+        assert!(reqs
+            .iter()
+            .all(|r| r.via == TransportVia::Objects && !r.replace));
+        assert!(h.log_has("Installed version 1.1.0"));
+    }
+
+    #[test]
+    fn the_test_package_badge_state_comes_from_complete_false() {
+        let mut h = Harness::new();
+        assert!(
+            h.m()
+                .status
+                .as_ref()
+                .unwrap()
+                .available
+                .as_ref()
+                .unwrap()
+                .complete
+        );
+        h.state
+            .lock()
+            .unwrap()
+            .status
+            .available
+            .as_mut()
+            .unwrap()
+            .complete = false;
+        h.act(Action::Refresh);
+        assert!(
+            !h.m()
+                .status
+                .as_ref()
+                .unwrap()
+                .available
+                .as_ref()
+                .unwrap()
+                .complete
+        );
+    }
+
+    #[test]
+    fn stop_is_only_enabled_while_a_cancellable_operation_runs() {
+        let mut h = Harness::new();
+        assert!(!h.m().stop_visible());
+        h.app.apply(Action::Stop);
+        assert!(h.m().log.iter().all(|l| !l.text.contains("Stopping")));
+        h.act(Action::Stop);
+    }
+
+    #[test]
+    fn stop_cancels_the_running_install_cleanly() {
+        let mut h = Harness::with(|s| s.block_install = true);
+        h.app.apply(Action::Install);
+        assert_eq!(
+            h.started.recv_timeout(Duration::from_secs(10)),
+            Ok("install")
+        );
+        assert!(h.m().stop_visible() && h.m().stop_enabled());
+        h.app.apply(Action::Stop);
+        h.settle();
+        assert!(h.state.lock().unwrap().install_cancelled);
+        assert_eq!(h.m().busy, None);
+        assert!(h.m().stage.is_empty() && h.m().progress.is_none());
+        assert!(h.log_has("was cancelled"));
+        assert!(!h.log_has("failed"));
+        // the next job is not cancelled by the old token
+        h.state.lock().unwrap().block_install = false;
+        h.act(Action::Install);
+        assert!(h.log_has("Installed version"));
+    }
+
+    #[test]
+    fn install_streams_stage_and_progress_into_the_model() {
+        let mut h = Harness::with(|s| s.block_install = true);
+        h.app.apply(Action::Install);
+        assert_eq!(
+            h.started.recv_timeout(Duration::from_secs(10)),
+            Ok("install")
+        );
+        while h.m().progress.is_none() {
+            let msg = h.app.worker.recv_timeout(Duration::from_secs(10)).unwrap();
+            h.app.handle(msg);
+        }
+        assert_eq!(h.m().stage, "Downloading");
+        assert_eq!(h.m().progress.as_ref().unwrap().fraction(), Some(0.5));
+        h.app.apply(Action::Stop);
+        h.settle();
+    }
+
+    #[test]
+    fn close_after_play_closes_only_when_enabled_and_play_succeeds() {
+        let mut h = Harness::new();
+        h.act(Action::Play);
+        assert!(!h.app.wants_close());
+
+        let mut h = Harness::new();
+        h.act(Action::SetCloseAfterPlay(true));
+        assert!(h.m().settings.close_after_play);
+        assert!(!h.app.wants_close());
+        h.act(Action::Play);
+        assert!(h.app.wants_close());
+
+        let mut h = Harness::new();
+        h.act(Action::SetCloseAfterPlay(true));
+        h.state.lock().unwrap().fail = Some("play");
+        h.act(Action::Play);
+        assert!(!h.app.wants_close());
+        assert!(h.log_has("failed"));
+    }
+
+    #[test]
+    fn uninstall_needs_two_confirmations_and_cleanup_closes_the_launcher() {
+        let mut h = Harness::new();
+        h.act(Action::AskUninstall);
+        assert_eq!(h.m().dialog, Some(Dialog::UninstallStep1));
+        h.act(Action::CancelDialog);
+        assert_eq!(h.m().dialog, None);
+        assert!(!h.called("uninstall"));
+
+        h.act(Action::AskUninstall);
+        h.act(Action::ConfirmUninstall);
+        assert!(h.called("uninstall"));
+        assert!(!h.called("cleanup"));
+        assert_eq!(h.m().dialog, Some(Dialog::UninstallStep2));
+        assert_eq!(h.m().status.as_ref().unwrap().installed_version, None);
+
+        h.act(Action::ConfirmCleanup);
+        assert!(h.called("cleanup"));
+        assert_eq!(h.m().dialog, None);
+        assert!(h.app.wants_close());
+    }
+
+    #[test]
+    fn keeping_the_launcher_after_uninstall_skips_cleanup() {
+        let mut h = Harness::new();
+        h.act(Action::AskUninstall);
+        h.act(Action::ConfirmUninstall);
+        h.act(Action::KeepLauncherFiles);
+        assert!(!h.called("cleanup"));
+        assert!(!h.app.wants_close());
+        assert_eq!(h.m().dialog, None);
+    }
+
+    #[test]
+    fn confirmations_cannot_be_skipped_and_a_failed_uninstall_has_no_step_two() {
+        let mut h = Harness::new();
+        h.act(Action::ConfirmUninstall);
+        h.act(Action::ConfirmCleanup);
+        h.act(Action::ConfirmRestore);
+        assert!(!h.called("uninstall") && !h.called("cleanup") && !h.called("restore"));
+
+        h.state.lock().unwrap().fail = Some("uninstall");
+        h.act(Action::AskUninstall);
+        h.act(Action::ConfirmUninstall);
+        assert_eq!(h.m().dialog, None);
+        assert!(h.log_has("failed"));
+    }
+
+    #[test]
+    fn restore_asks_first_and_names_the_copy() {
+        let mut h = Harness::new();
+        let name = h.m().save_copies[0].name.clone();
+        h.act(Action::AskRestore(name.clone()));
+        assert_eq!(h.m().dialog, Some(Dialog::RestoreConfirm(name.clone())));
+        assert!(!h.called("restore_save_copy"));
+        h.act(Action::CancelDialog);
+        assert!(!h.called("restore_save_copy"));
+
+        h.act(Action::AskRestore(name.clone()));
+        h.act(Action::ConfirmRestore);
+        assert_eq!(h.state.lock().unwrap().restored, [name]);
+        assert_eq!(h.m().dialog, None);
+        assert!(h.log_has("Restored the saves"));
+        assert_eq!(
+            screens::RESTORE_TEXT,
+            "Your current saves will be copied first before restoring."
+        );
+    }
+
+    #[test]
+    fn restore_is_refused_while_the_game_runs() {
+        let mut h = Harness::with(|s| s.status.game_running = true);
+        let name = h.m().save_copies[0].name.clone();
+        h.act(Action::AskRestore(name));
+        assert_eq!(h.m().dialog, None);
+    }
+
+    #[test]
+    fn backup_now_and_open_folder_use_the_data_folder() {
+        let mut h = Harness::new();
+        h.act(Action::BackupNow);
+        assert!(h.called("backup_saves"));
+        assert!(h.log_has("Saved a copy"));
+        h.act(Action::OpenSavesFolder);
+        assert_eq!(
+            h.state.lock().unwrap().opened_folders,
+            [Path::new("/data/save-copies")]
+        );
+    }
+
+    #[test]
+    fn self_update_banner_then_restart_prompt() {
+        let mut h = Harness::new();
+        h.act(Action::UpdateLauncher);
+        assert!(!h.called("self_update"), "no banner, no update");
+
+        let entry = LauncherEntry {
+            version: "2.0.0".into(),
+            path: "launcher/x".into(),
+            size: 1,
+            sha256: "0".repeat(64),
+        };
+        h.state.lock().unwrap().status.launcher_update = Some(entry);
+        h.state.lock().unwrap().self_update_report = SelfUpdateReport {
+            current: "1.0.0".into(),
+            latest: Some("2.0.0".into()),
+            updated: true,
+            restart_required: true,
+            message: String::new(),
+        };
+        h.act(Action::Refresh);
+        assert_eq!(
+            h.m()
+                .status
+                .as_ref()
+                .unwrap()
+                .launcher_update
+                .as_ref()
+                .unwrap()
+                .version,
+            "2.0.0"
+        );
+        assert_eq!(h.m().restart_to_version, None);
+
+        h.act(Action::UpdateLauncher);
+        assert!(h.called("self_update"));
+        assert_eq!(h.m().restart_to_version.as_deref(), Some("2.0.0"));
+        assert!(!h.app.wants_close());
+        h.act(Action::CloseLauncher);
+        assert!(h.app.wants_close());
+    }
+
+    #[test]
+    fn log_keeps_the_last_200_lines() {
+        let mut h = Harness::new();
+        for i in 0..350 {
+            h.app.model.push_log(Tone::Info, format!("line {i}"));
+        }
+        assert_eq!(h.m().log.len(), LOG_CAPACITY);
+        assert_eq!(h.m().log.front().unwrap().text, "line 150");
+        assert_eq!(h.m().log.back().unwrap().text, "line 349");
+    }
+
+    #[test]
+    fn settings_edits_are_saved_through_the_backend() {
+        let mut h = Harness::new();
+        h.act(Action::SetChannel("test".into()));
+        h.act(Action::SetSite("https://example.invalid/other/".into()));
+        h.act(Action::SetVia(TransportVia::SevenZ));
+        h.act(Action::SelectGameDir("/other/d2r".into()));
+        h.act(Action::SetInstallDir("/other/install".into()));
+        h.act(Action::SelectPrefix(Some("/pfx".into())));
+        let wine = RunnerChoice::Explicit {
+            kind: RunnerKind::Wine,
+            path: "/usr/bin/wine".into(),
+        };
+        h.act(Action::SelectRunner(wine.clone()));
+        let s = h.m().settings.clone();
+        assert_eq!(s.channel.as_deref(), Some("test"));
+        assert_eq!(s.site.as_deref(), Some("https://example.invalid/other/"));
+        assert_eq!(s.via, TransportVia::SevenZ);
+        assert_eq!(s.game_dir, Some(PathBuf::from("/other/d2r")));
+        assert_eq!(s.install_dir, Some(PathBuf::from("/other/install")));
+        assert_eq!(s.prefix, Some(PathBuf::from("/pfx")));
+        assert_eq!(s.runner, Some(wine));
+        h.act(Action::SelectRunner(RunnerChoice::Auto));
+        assert_eq!(h.m().settings.runner, None);
+        assert_eq!(h.state.lock().unwrap().saved_settings.len(), 8);
+    }
+
+    #[test]
+    fn browse_uses_the_folder_picker_and_a_cancelled_dialog_changes_nothing() {
+        let mut h = Harness::new();
+        h.app.set_folder_picker(|_| Some(PathBuf::from("/picked")));
+        h.act(Action::BrowseGameDir);
+        h.act(Action::BrowseInstallDir);
+        let s = h.m().settings.clone();
+        assert_eq!(
+            (s.game_dir, s.install_dir),
+            (Some("/picked".into()), Some("/picked".into()))
+        );
+
+        let mut h = Harness::new();
+        h.app.set_folder_picker(|_| None);
+        h.act(Action::BrowseGameDir);
+        assert!(h.state.lock().unwrap().saved_settings.is_empty());
+    }
+
+    #[test]
+    fn game_timer_polls_every_three_seconds_and_only_when_idle() {
+        let mut h = Harness::new();
+        let t0 = h.m().last_poll;
+        h.app.tick(t0 + Duration::from_secs(2));
+        assert_eq!(h.app.worker.in_flight(), 0);
+
+        h.state.lock().unwrap().status.game_running = true;
+        h.app.tick(t0 + Duration::from_secs(3));
+        assert_eq!(h.app.worker.in_flight(), 1);
+        h.settle();
+        assert!(h.m().status.as_ref().unwrap().game_running);
+        assert!(h.log_has("The game is running."));
+        assert!(h.m().play_blocked().unwrap().contains("already running"));
+        assert!(!h.app.is_busy());
+
+        h.state.lock().unwrap().status.game_running = false;
+        h.app.tick(t0 + Duration::from_secs(5));
+        assert_eq!(
+            h.app.worker.in_flight(),
+            0,
+            "the interval restarts at the last poll"
+        );
+        h.app.tick(t0 + Duration::from_secs(6));
+        h.settle();
+        assert!(!h.m().status.as_ref().unwrap().game_running);
+        assert!(h.log_has("The game was closed."));
+    }
+
+    #[test]
+    fn game_timer_skips_while_an_operation_runs() {
+        let mut h = Harness::with(|s| s.block_install = true);
+        h.app.apply(Action::Install);
+        assert_eq!(
+            h.started.recv_timeout(Duration::from_secs(10)),
+            Ok("install")
+        );
+        let t0 = h.m().last_poll;
+        h.app.tick(t0 + Duration::from_secs(10));
+        assert_eq!(h.app.worker.in_flight(), 1);
+        h.app.apply(Action::Stop);
+        h.settle();
+    }
+
+    #[test]
+    fn links_open_through_the_backend() {
+        let mut h = Harness::new();
+        h.act(Action::OpenLink("https://example.invalid/issues".into()));
+        assert_eq!(
+            h.state.lock().unwrap().opened_urls,
+            ["https://example.invalid/issues"]
+        );
+        assert!(!h.app.is_busy());
+        h.state.lock().unwrap().fail = Some("open_url");
+        h.act(Action::OpenLink("https://example.invalid/".into()));
+        assert!(h.log_has("Cannot open"));
+    }
+
+    #[test]
+    fn every_screen_and_dialog_renders_without_panicking() {
+        let mut h = Harness::new();
+        h.state.lock().unwrap().detection = Detection {
+            installs: vec![D2rInstall {
+                path: "/d2r".into(),
+                source: "steam".into(),
+                build_info: None,
+            }],
+            prefixes: vec![WinePrefix {
+                path: "/pfx".into(),
+                source: "env".into(),
+                has_d2r: true,
+            }],
+            runners: vec![Runner {
+                kind: RunnerKind::Wine,
+                path: "/usr/bin/wine".into(),
+                name: "wine".into(),
+                proton_path: None,
+            }],
+            warnings: vec![PreflightWarning {
+                code: "x".into(),
+                message: "something to know".into(),
+            }],
+        };
+        h.act(Action::Refresh);
+        let ctx = egui::Context::default();
+        let frame = |h: &mut Harness| {
+            ctx.run_ui(egui::RawInput::default(), |_ui| h.app.update(&ctx))
+                .drop_without_applying_deltas();
+        };
+        for tab in Tab::ALL {
+            h.app.apply(Action::SelectTab(tab));
+            frame(&mut h);
+        }
+        for dialog in [
+            Dialog::UninstallStep1,
+            Dialog::UninstallStep2,
+            Dialog::RestoreConfirm("copy".into()),
+        ] {
+            h.app.model.dialog = Some(dialog);
+            frame(&mut h);
+        }
+        h.app.model.dialog = None;
+        h.app.model.restart_to_version = Some("2.0.0".into());
+        h.app.apply(Action::SelectTab(Tab::Main));
+        frame(&mut h);
+        assert!(h.app.model.show_linux_section());
+    }
 }
