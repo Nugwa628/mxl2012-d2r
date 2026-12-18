@@ -51,5 +51,12 @@
     "homepage": "",
     "issues": "",
     "source": ""
+  },
+  "assets": {
+    "backgroundPng": "res/background.png",
+    "panelPng": "res/popup-window.png",
+    "titleFont": "res/CinzelDecorative-Bold.ttf",
+    "bodyFont": "res/RobotoCondensed.ttf",
+    "iconIco": "res/icon.ico"
   }
 }

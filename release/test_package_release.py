@@ -445,6 +445,15 @@ class BrandFile(unittest.TestCase):
         self.assertEqual((brand["dataFolder"], brand["installFolder"]), ("median-xl-2012-launcher", "Median XL 2012"))
         self.assertEqual(brand["playerData"], [])
         self.assertEqual(brand["links"], {"homepage": "", "issues": "", "source": ""})
+        self.assertEqual(brand["assets"], {
+            "backgroundPng": "res/background.png",
+            "panelPng": "res/popup-window.png",
+            "titleFont": "res/CinzelDecorative-Bold.ttf",
+            "bodyFont": "res/RobotoCondensed.ttf",
+            "iconIco": "res/icon.ico",
+        })
+        for rel in brand["assets"].values():
+            self.assertTrue((BRAND_FILE.parent / rel).is_file(), rel)
 
     def test_required_mods_are_the_base_and_feature_packages(self):
         mods = self.brand["requiredMods"]
@@ -483,6 +492,37 @@ class BrandFile(unittest.TestCase):
         self.assertTrue(common.brand_problems({**self.brand, "extra": 1}))
         self.assertTrue(common.brand_problems({k: v for k, v in self.brand.items() if k != "site"}))
         self.assertTrue(common.brand_problems([]))
+
+    def test_assets_validation(self):
+        without_assets = {k: v for k, v in self.brand.items() if k != "assets"}
+        self.assertEqual(common.brand_problems(without_assets), [])
+        self.assertEqual(common.brand_problems({**without_assets, "assets": {}}), [])
+        self.assertEqual(common.brand_problems({**without_assets, "assets": {"iconIco": "icon.ico"}}), [])
+        self.assertEqual(common.brand_problems({**without_assets, "assets": {"iconIco": None}}), [])
+        self.assertEqual(common.brand_problems({**without_assets, "assets": {
+            "backgroundPng": None,
+            "panelPng": None,
+            "titleFont": None,
+            "bodyFont": None,
+            "iconIco": None,
+        }}), [])
+        self.assertEqual(common.brand_problems({**without_assets, "assets": {
+            "backgroundPng": "res/background.png",
+            "panelPng": "res/popup-window.png",
+            "titleFont": "res/CinzelDecorative-Bold.ttf",
+            "bodyFont": "res/RobotoCondensed.ttf",
+            "iconIco": "res/icon.ico",
+        }}), [])
+        for bad_assets in (None, [], "res/background.png", {"unknownKey": "res/a.png"}):
+            with self.subTest(bad_assets=bad_assets):
+                self.assertTrue(common.brand_problems({**without_assets, "assets": bad_assets}))
+        unsafe_paths = (
+            "../x.png", "./x.png", "res/../x.png", "res/./x.png",
+            "/abs.png", "a\\b.png", "", "res//a.png", "res/", 123, True, [], {},
+        )
+        for bad_path in unsafe_paths:
+            with self.subTest(bad_path=bad_path):
+                self.assertTrue(common.brand_problems({**without_assets, "assets": {"backgroundPng": bad_path}}))
 
 
 class SafePaths(unittest.TestCase):

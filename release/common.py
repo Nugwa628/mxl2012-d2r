@@ -99,10 +99,17 @@ def relative_dir_path(path):
 _BRAND_KEYS = {
     "schemaVersion", "productId", "displayName", "launcherName", "exeBaseName", "userAgent", "site", "backupSites",
     "siteMoves", "defaultChannel", "channels", "dataFolder", "installFolder", "archiveBase", "requiredMods",
-    "playerData", "allowedDlls", "protectedPaths", "links",
+    "playerData", "allowedDlls", "protectedPaths", "links", "assets",
 }
 _BRAND_REQUIRED = _BRAND_KEYS - {"backupSites", "siteMoves", "requiredMods", "playerData", "allowedDlls",
-                                 "protectedPaths", "links"}
+                                 "protectedPaths", "links", "assets"}
+_BRAND_ASSET_KEYS = {"backgroundPng", "panelPng", "titleFont", "bodyFont", "iconIco"}
+
+
+def _is_asset_path(value):
+    if not isinstance(value, str) or not value or value.startswith("/") or "\\" in value:
+        return False
+    return all(is_safe_segment(segment) for segment in value.split("/"))
 
 
 def _site_problem(what, site):
@@ -188,6 +195,15 @@ def brand_problems(brand):
     if not isinstance(links, dict) or set(links) - {"homepage", "issues", "source"} \
             or not all(isinstance(v, str) for v in links.values()):
         problems.append("links must hold only the text fields homepage, issues and source")
+    if "assets" in brand:
+        assets = brand["assets"]
+        if not isinstance(assets, dict):
+            problems.append("assets must be a JSON object")
+        else:
+            problems += [f"unknown assets field '{k}'" for k in sorted(set(assets) - _BRAND_ASSET_KEYS)]
+            for key, value in sorted(assets.items()):
+                if key in _BRAND_ASSET_KEYS and value is not None and not _is_asset_path(value):
+                    problems.append(f"assets.{key} '{value}' must be a non-empty safe relative /-separated path")
     return problems
 
 

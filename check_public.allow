@@ -1,0 +1,4 @@
+# Generic-check false positives in launcher brand assets (see tools/check_public.py).
+brand/res/background.png :: ^screenshot$
+brand/res/CinzelDecorative-Bold.ttf :: info@ndiscovered\.com
+brand/res/OFL-CinzelDecorative.txt :: info@ndiscovered\.com
