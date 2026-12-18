@@ -984,6 +984,7 @@ fn auth_precedence_cli_then_env_then_settings_then_prefix_and_native_play() {
 
     // Save settings for all three, then verify per-field CLI > env > saved precedence.
     let saved_cookie = env.s.path("saved-cookie.bin");
+    write_file(&saved_cookie, b"cookie");
     let mut settings = launcher.settings();
     settings.cookie_path = Some(saved_cookie.clone());
     settings.machine_guid = Some("22222222-2222-2222-2222-222222222222".into());
@@ -993,6 +994,8 @@ fn auth_precedence_cli_then_env_then_settings_then_prefix_and_native_play() {
 
     let env_cookie = env.s.path("env-cookie.bin");
     let cli_cookie = env.s.path("cli-cookie.bin");
+    write_file(&env_cookie, b"cookie");
+    write_file(&cli_cookie, b"cookie");
     let env_vars = |key: &str| match key {
         ops::COOKIE_PATH_ENV => Some(env_cookie.to_string_lossy().into_owned()),
         ops::MACHINE_GUID_ENV => Some("33333333-3333-3333-3333-333333333333".to_string()),
@@ -1038,4 +1041,114 @@ fn auth_precedence_cli_then_env_then_settings_then_prefix_and_native_play() {
     let err = try_open(base_opts, &bad_env).err().expect("malformed env volume serial must fail");
     assert!(matches!(err, Error::InvalidArgs(_)));
     assert!(!err.to_string().contains("SECRET-INVALID-ENV-SER"));
+}
+
+#[test]
+fn status_sign_in_uses_selected_prefix_cookie_and_auth_overrides() {
+    let env = Env::new("status-sign-in");
+    let standalone_d2r = env.s.path("standalone-d2r");
+    write_file(&standalone_d2r.join("D2R.exe"), b"exe");
+    write_file(&standalone_d2r.join(".build.info"), b"Branch!STRING:0|Active!DEC:1|Version!STRING:0\nus|1|1.6.95032\n");
+    fs::create_dir_all(standalone_d2r.join("Data")).unwrap();
+
+    let selected_prefix = env.s.path("selected-prefix");
+    let pfx_cookie = selected_prefix
+        .join("drive_c/users/player/AppData/Local/Blizzard Entertainment/ClientSdk/cookie.bin");
+    write_file(&pfx_cookie, b"pfx-cookie");
+    write_file(
+        &selected_prefix.join("system.reg"),
+        b"WINE REGISTRY Version 2\n[Software\\\\Microsoft\\\\Cryptography]\n\"MachineGuid\"=\"11111111-1111-1111-1111-111111111111\"\n",
+    );
+    write_file(&selected_prefix.join("drive_c/.windows-serial"), b"12345678\n");
+
+    let base_opts = Options {
+        game_dir: Some(standalone_d2r),
+        prefix: Some(selected_prefix),
+        ..env.options()
+    };
+    let mut launcher = env.open_with(base_opts.clone());
+    let status = launcher.status(false).unwrap();
+    let sign_in = status.sign_in.expect("sign_in populated for selected prefix");
+    assert_eq!(sign_in.verdict, SignInVerdict::Valid);
+    assert_eq!(sign_in.account_ts, None);
+    assert_eq!(sign_in.message, "Ready (Battle.net sign-in detected from Wine prefix)");
+
+    let missing_cookie = env.s.path("missing-saved-cookie.bin");
+    let mut settings = launcher.settings();
+    settings.cookie_path = Some(missing_cookie);
+    launcher.set_settings(settings).unwrap();
+    let missing_status = launcher.status(false).unwrap().sign_in.unwrap();
+    assert_eq!(missing_status.verdict, SignInVerdict::Missing);
+    assert_eq!(missing_status.message, "Configured Battle.net cookie file was not found.");
+
+    let existing_saved_cookie = env.s.path("existing-saved-cookie.bin");
+    write_file(&existing_saved_cookie, b"saved-cookie");
+    let mut settings = launcher.settings();
+    settings.cookie_path = Some(existing_saved_cookie);
+    launcher.set_settings(settings).unwrap();
+    let saved_status = launcher.status(false).unwrap().sign_in.unwrap();
+    assert_eq!(saved_status.verdict, SignInVerdict::Valid);
+    assert_eq!(saved_status.message, "Ready (Battle.net cookie configured)");
+    drop(launcher);
+
+    let missing_cli_cookie = env.s.path("missing-cli-cookie.bin");
+    let cli_missing_opts = Options { cookie_path: Some(missing_cli_cookie), ..base_opts.clone() };
+    let launcher = env.open_with(cli_missing_opts);
+    let cli_missing = launcher.status(false).unwrap().sign_in.unwrap();
+    assert_eq!(cli_missing.verdict, SignInVerdict::Missing);
+    assert_eq!(cli_missing.message, "Configured Battle.net cookie file was not found.");
+    drop(launcher);
+
+    let existing_cli_cookie = env.s.path("existing-cli-cookie.bin");
+    write_file(&existing_cli_cookie, b"cli-cookie");
+    let cli_ok_opts = Options { cookie_path: Some(existing_cli_cookie), ..base_opts };
+    let launcher = env.open_with(cli_ok_opts);
+    let cli_ok = launcher.status(false).unwrap().sign_in.unwrap();
+    assert_eq!(cli_ok.verdict, SignInVerdict::Valid);
+    assert_eq!(cli_ok.message, "Ready (Battle.net cookie configured)");
+}
+
+#[test]
+fn status_sign_in_populates_without_detected_d2r_folder() {
+    let env = Env::new("status-sign-in-no-d2r");
+    let not_d2r = env.s.path("not-d2r");
+    fs::create_dir_all(&not_d2r).unwrap();
+
+    let selected_prefix = env.s.path("selected-prefix");
+    let pfx_cookie = selected_prefix
+        .join("drive_c/users/player/AppData/Local/Blizzard Entertainment/ClientSdk/cookie.bin");
+    write_file(&pfx_cookie, b"pfx-cookie");
+    write_file(
+        &selected_prefix.join("system.reg"),
+        b"WINE REGISTRY Version 2\n[Software\\\\Microsoft\\\\Cryptography]\n\"MachineGuid\"=\"11111111-1111-1111-1111-111111111111\"\n",
+    );
+    write_file(&selected_prefix.join("drive_c/.windows-serial"), b"12345678\n");
+
+    let opts = Options {
+        game_dir: Some(not_d2r),
+        prefix: Some(selected_prefix),
+        ..env.options()
+    };
+    let mut launcher = env.open_with(opts);
+    let status = launcher.status(false).unwrap();
+    assert!(status.d2r.is_none());
+    let sign_in = status.sign_in.expect("sign_in populated even when d2r is None");
+    assert_eq!(sign_in.verdict, SignInVerdict::Valid);
+    assert_eq!(
+        launcher.detect().linux_auth,
+        Some(LinuxAuthSummary {
+            cookie_path: AuthValueSource::Prefix,
+            machine_guid: AuthValueSource::Prefix,
+            volume_serial: AuthValueSource::Prefix,
+        })
+    );
+
+    let missing_cookie = env.s.path("missing-saved-cookie.bin");
+    let mut settings = launcher.settings();
+    settings.cookie_path = Some(missing_cookie);
+    launcher.set_settings(settings).unwrap();
+    let status = launcher.status(false).unwrap();
+    assert!(status.d2r.is_none());
+    assert_eq!(status.sign_in.unwrap().verdict, SignInVerdict::Missing);
+    assert_eq!(launcher.detect().linux_auth.unwrap().cookie_path, AuthValueSource::Missing);
 }

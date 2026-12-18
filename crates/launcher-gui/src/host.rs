@@ -166,10 +166,15 @@ impl Host {
 
     fn create_gfx(&mut self, event_loop: &ActiveEventLoop) -> std::result::Result<(), String> {
         let (width, height) = self.app.initial_size();
-        let attributes = Window::default_attributes()
+        let mut attributes = Window::default_attributes()
             .with_title(self.title.clone())
             .with_inner_size(LogicalSize::new(width, height))
+            .with_min_inner_size(LogicalSize::new(960, 640))
             .with_resizable(true);
+        if let Some((rgba, w, h)) = self.app.window_icon() {
+            attributes =
+                attributes.with_window_icon(winit::window::Icon::from_rgba(rgba, w, h).ok());
+        }
         let window = Arc::new(
             event_loop
                 .create_window(attributes)
@@ -191,6 +196,9 @@ impl Host {
         let size = gfx.window.inner_size();
         if size.width == 0 || size.height == 0 {
             return;
+        }
+        if gfx.config.width != size.width || gfx.config.height != size.height {
+            gfx.resize(size);
         }
         let raw = self.input.take_raw_input();
         let app = &mut self.app;

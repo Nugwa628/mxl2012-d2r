@@ -106,6 +106,8 @@ pub enum Action {
     ConfirmCleanup,
     KeepLauncherFiles,
     CancelDialog,
+    ToggleLog,
+    SetLogOpen(bool),
     OpenLink(String),
 }
 
@@ -149,6 +151,8 @@ impl std::fmt::Debug for Action {
             Self::ConfirmCleanup => f.write_str("ConfirmCleanup"),
             Self::KeepLauncherFiles => f.write_str("KeepLauncherFiles"),
             Self::CancelDialog => f.write_str("CancelDialog"),
+            Self::ToggleLog => f.write_str("ToggleLog"),
+            Self::SetLogOpen(v) => f.debug_tuple("SetLogOpen").field(v).finish(),
             Self::OpenLink(v) => f.debug_tuple("OpenLink").field(v).finish(),
         }
     }
@@ -160,6 +164,7 @@ pub struct Model {
     pub tab: Tab,
     pub status: Option<Status>,
     pub status_error: Option<String>,
+    pub last_action_error: Option<String>,
     pub detection: Detection,
     pub settings: Settings,
     pub save_copies: Vec<SaveCopy>,
@@ -168,6 +173,7 @@ pub struct Model {
     pub stage: String,
     pub progress: Option<Progress>,
     pub log: VecDeque<LogLine>,
+    pub log_open: bool,
     pub dialog: Option<Dialog>,
     /// Text field buffers, synced from the backend and committed on focus loss.
     pub install_dir_edit: String,
@@ -189,6 +195,7 @@ impl Model {
             tab: Tab::Main,
             status: None,
             status_error: None,
+            last_action_error: None,
             detection: Detection::default(),
             settings: Settings::default(),
             save_copies: Vec::new(),
@@ -197,6 +204,7 @@ impl Model {
             stage: String::new(),
             progress: None,
             log: VecDeque::new(),
+            log_open: false,
             dialog: None,
             install_dir_edit: String::new(),
             site_edit: String::new(),
@@ -584,5 +592,70 @@ mod tests {
         let serial_dbg = format!("{:?}", Action::SetVolumeSerial("DEADBEEF".into()));
         assert!(serial_dbg.contains("<redacted>"), "{serial_dbg}");
         assert!(!serial_dbg.contains("DEADBEEF"), "{serial_dbg}");
+    }
+
+    #[test]
+    fn sign_in_line_maps_every_verdict_and_missing_status() {
+        use launcher_core::types::{SignInInfo, SignInVerdict, Status};
+
+        let brand = Brand::from_str(
+            r#"{
+                "schemaVersion": 1, "productId": "example-mod", "displayName": "Example Mod",
+                "launcherName": "Example Mod Launcher", "exeBaseName": "Example-Mod-Launcher",
+                "userAgent": "Example-Mod-Launcher", "site": "https://example.invalid/example-mod/",
+                "defaultChannel": "stable", "channels": ["stable"], "dataFolder": "example-mod-launcher",
+                "installFolder": "Example Mod", "archiveBase": "example-mod", "requiredMods": ["example-mod"],
+                "links": { "homepage": "https://example.invalid/", "issues": "", "source": "" }
+            }"#,
+        )
+        .unwrap();
+        let mut model = Model::new(brand, PathBuf::from("/data"), Instant::now());
+        assert!(!model.log_open);
+
+        assert_eq!(
+            model.sign_in_line(),
+            ("Battle.net sign-in: not checked".into(), Tone::Muted)
+        );
+
+        let base_status = Status {
+            launcher_version: "0.1.0".into(),
+            product_id: "example-mod".into(),
+            display_name: "Example Mod".into(),
+            site: "https://example.invalid/example-mod/".into(),
+            channel: "stable".into(),
+            install_dir: PathBuf::from("/install"),
+            installed_version: None,
+            foreign_install: false,
+            available: None,
+            offline_reason: None,
+            launcher_update: None,
+            d2r: None,
+            sign_in: None,
+            game_running: false,
+        };
+        model.status = Some(base_status);
+        assert_eq!(
+            model.sign_in_line(),
+            ("Battle.net sign-in: not checked".into(), Tone::Muted)
+        );
+
+        let cases = [
+            (SignInVerdict::Valid, "signed in (2 days old)", Tone::Ok),
+            (SignInVerdict::Missing, "no cookie found", Tone::Warn),
+            (SignInVerdict::Expired, "sign-in expired", Tone::Warn),
+            (SignInVerdict::ClockSkew, "system clock mismatch", Tone::Warn),
+            (SignInVerdict::Unknown, "could not read cookie", Tone::Muted),
+        ];
+        for (verdict, message, expected_tone) in cases {
+            model.status.as_mut().unwrap().sign_in = Some(SignInInfo {
+                verdict,
+                account_ts: None,
+                age_days: None,
+                message: message.into(),
+            });
+            let (line, tone) = model.sign_in_line();
+            assert_eq!(line, format!("Battle.net sign-in: {message}"));
+            assert_eq!(tone, expected_tone, "{verdict:?}");
+        }
     }
 }

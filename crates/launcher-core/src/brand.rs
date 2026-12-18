@@ -40,6 +40,8 @@ pub struct Brand {
     pub protected_paths: Vec<String>,
     #[serde(default)]
     pub links: BrandLinks,
+    #[serde(default)]
+    pub assets: BrandAssets,
 }
 
 /// A retired site host, stored as the sha256 of its name, and its replacement host.
@@ -66,6 +68,21 @@ pub struct BrandLinks {
     pub issues: String,
     #[serde(default)]
     pub source: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BrandAssets {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_png: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panel_png: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_font: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body_font: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_ico: Option<String>,
 }
 
 impl Brand {
@@ -182,6 +199,19 @@ impl Brand {
         if self.protected_paths.iter().any(|p| p.trim().is_empty()) {
             return bad("protectedPaths entries must not be empty".to_string());
         }
+        for (name, path) in [
+            ("assets.backgroundPng", &self.assets.background_png),
+            ("assets.panelPng", &self.assets.panel_png),
+            ("assets.titleFont", &self.assets.title_font),
+            ("assets.bodyFont", &self.assets.body_font),
+            ("assets.iconIco", &self.assets.icon_ico),
+        ] {
+            if let Some(p) = path {
+                if !is_safe_rel_path(p) {
+                    return bad(format!("{name} '{p}' must be a safe relative path"));
+                }
+            }
+        }
         Ok(())
     }
 }
@@ -228,4 +258,8 @@ fn is_client_path(s: &str) -> bool {
         let rest: Vec<&str> = parts.collect();
         !rest.is_empty() && rest.iter().all(|p| is_safe_segment(p))
     }
+}
+
+fn is_safe_rel_path(s: &str) -> bool {
+    !s.is_empty() && !s.starts_with('/') && !s.contains('\\') && s.split('/').all(is_safe_segment)
 }

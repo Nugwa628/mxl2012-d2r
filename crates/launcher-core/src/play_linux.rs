@@ -11,7 +11,7 @@ use crate::platform::Platform;
 use crate::prefixes;
 use crate::types::{
     D2rInstall, LaunchCommand, PlayRequest, PreflightWarning, Runner, RunnerChoice, SignInInfo,
-    VerifyDataRequest,
+    SignInVerdict, VerifyDataRequest,
 };
 use crate::wine::{self, HostEnv};
 
@@ -90,12 +90,10 @@ impl Platform for LinuxPlatform {
     }
 
     fn sign_in_info(&self, req: &PlayRequest) -> Option<SignInInfo> {
-        let prefix = req.prefix.clone().or_else(|| prefixes::infer_prefix(&req.d2r_dir))?;
-        let account_ts = detect::read_wine_user_reg_account_ts(&prefix.join("user.reg"));
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
-        Some(detect::sign_in_info(account_ts, now))
+        sign_in_info_in(&HostEnv::from_process(), req, now)
     }
 
     fn open_url(&self, url: &str) -> Result<()> {
@@ -127,6 +125,20 @@ pub fn is_native_linux_server(install_dir: &Path) -> bool {
     install_dir.join("client").join("d2-server").is_file()
 }
 
+fn is_wine_install(install_dir: &Path) -> bool {
+    !is_native_linux_install(install_dir) && install_dir.join("client").join("d2r-client.exe").is_file()
+}
+
+fn is_valid_cookie_file(path: &Path) -> bool {
+    auth::validate_cookie_path(path).is_ok_and(|valid| valid.is_file())
+}
+
+fn find_valid_prefix_cookie(prefix: &Path) -> Option<PathBuf> {
+    auth::find_prefix_cookie_bin(prefix)
+        .and_then(|p| auth::validate_cookie_path(&p).ok())
+        .filter(|valid| valid.is_file())
+}
+
 pub fn resolve_auth_prefix_in(
     env: &HostEnv,
     data_dir: Option<&Path>,
@@ -147,6 +159,144 @@ pub fn resolve_auth_prefix_in(
         .find(|p| p.has_d2r)
         .or_else(|| discovered.first())
         .map(|p| p.path.clone())
+}
+
+pub fn sign_in_info_in(env: &HostEnv, req: &PlayRequest, now: i64) -> Option<SignInInfo> {
+    let data_dir = (!req.data_dir.as_os_str().is_empty()).then_some(req.data_dir.as_path());
+    let resolved_prefix = resolve_auth_prefix_in(env, data_dir, &req.d2r_dir, req.prefix.as_deref());
+    let account_ts = resolved_prefix
+        .as_deref()
+        .and_then(|prefix| detect::read_wine_user_reg_account_ts(&prefix.join("user.reg")));
+
+    enum CookieStatus {
+        OverrideValid,
+        OverrideInvalid,
+        PrefixFound,
+        None,
+    }
+
+    let cookie = match req.cookie_path.as_deref() {
+        Some(raw) => {
+            if is_valid_cookie_file(raw) {
+                CookieStatus::OverrideValid
+            } else {
+                CookieStatus::OverrideInvalid
+            }
+        }
+        None => match resolved_prefix.as_deref().and_then(find_valid_prefix_cookie) {
+            Some(_) => CookieStatus::PrefixFound,
+            None => CookieStatus::None,
+        },
+    };
+
+    let native_install = is_native_linux_install(&req.install_dir);
+    let wine_install = is_wine_install(&req.install_dir);
+
+    if wine_install {
+        resolved_prefix.as_ref()?;
+        if account_ts.is_some() {
+            return Some(detect::sign_in_info(account_ts, now));
+        }
+        return match cookie {
+            CookieStatus::OverrideValid => Some(SignInInfo {
+                verdict: SignInVerdict::Valid,
+                account_ts: None,
+                age_days: None,
+                message: "Ready (Battle.net cookie configured)".to_string(),
+            }),
+            CookieStatus::PrefixFound => Some(SignInInfo {
+                verdict: SignInVerdict::Valid,
+                account_ts: None,
+                age_days: None,
+                message: "Ready (Battle.net sign-in detected from Wine prefix)".to_string(),
+            }),
+            CookieStatus::OverrideInvalid | CookieStatus::None => Some(detect::sign_in_info(None, now)),
+        };
+    }
+
+    if matches!(cookie, CookieStatus::OverrideInvalid) {
+        return Some(SignInInfo {
+            verdict: SignInVerdict::Missing,
+            account_ts,
+            age_days: None,
+            message: "Configured Battle.net cookie file was not found.".to_string(),
+        });
+    }
+
+    let has_machine_guid = match req.machine_guid.as_deref() {
+        Some(guid) => auth::normalize_machine_guid(guid).is_ok(),
+        None => resolved_prefix.as_deref().and_then(auth::read_prefix_machine_guid).is_some(),
+    };
+    let has_volume_serial = match req.volume_serial.as_deref() {
+        Some(serial) => auth::normalize_volume_serial(serial).is_ok(),
+        None => resolved_prefix.as_deref().and_then(auth::read_prefix_volume_serial).is_some(),
+    };
+
+    match cookie {
+        CookieStatus::OverrideValid | CookieStatus::PrefixFound => {
+            if has_machine_guid && has_volume_serial {
+                let message = if matches!(cookie, CookieStatus::OverrideValid) {
+                    "Ready (Battle.net cookie configured)"
+                } else {
+                    "Ready (Battle.net sign-in detected from Wine prefix)"
+                };
+                return Some(SignInInfo {
+                    verdict: SignInVerdict::Valid,
+                    account_ts,
+                    age_days: None,
+                    message: message.to_string(),
+                });
+            }
+            let message = match (has_machine_guid, has_volume_serial) {
+                (false, false) => "Battle.net cookie found, but MachineGuid and volume serial are missing.",
+                (false, true) => "Battle.net cookie found, but MachineGuid is missing.",
+                (true, false) => "Battle.net cookie found, but volume serial is missing.",
+                (true, true) => unreachable!(),
+            };
+            Some(SignInInfo {
+                verdict: SignInVerdict::Missing,
+                account_ts,
+                age_days: None,
+                message: message.to_string(),
+            })
+        }
+        CookieStatus::None => {
+            if native_install {
+                if resolved_prefix.is_some() {
+                    Some(SignInInfo {
+                        verdict: SignInVerdict::Missing,
+                        account_ts,
+                        age_days: None,
+                        message: "No Battle.net cookie.bin found in the selected Wine prefix. Start Diablo II: Resurrected once through Battle.net or set Cookie file in Settings."
+                            .to_string(),
+                    })
+                } else if req.machine_guid.is_some() || req.volume_serial.is_some() {
+                    Some(SignInInfo {
+                        verdict: SignInVerdict::Missing,
+                        account_ts: None,
+                        age_days: None,
+                        message: "No Battle.net cookie file found. Configure a cookie path or Wine prefix in Settings."
+                            .to_string(),
+                    })
+                } else {
+                    None
+                }
+            } else if resolved_prefix.is_some() {
+                Some(detect::sign_in_info(account_ts, now))
+            } else if req.machine_guid.is_some() || req.volume_serial.is_some() {
+                Some(SignInInfo {
+                    verdict: SignInVerdict::Missing,
+                    account_ts: None,
+                    age_days: None,
+                    message: "No Battle.net cookie file found. Configure a cookie path or Wine prefix in Settings."
+                        .to_string(),
+                })
+            } else {
+                None
+            }
+        }
+        CookieStatus::OverrideInvalid => unreachable!(),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -173,15 +323,13 @@ pub fn resolve_linux_auth_in(
 
     let (cookie_path, cookie_src) = if let Some(path) = override_cookie {
         let valid = auth::validate_cookie_path(path)?;
-        (Some(valid.to_string_lossy().into_owned()), AuthValueSource::Override)
+        let src = if valid.is_file() { AuthValueSource::Override } else { AuthValueSource::Missing };
+        (Some(valid.to_string_lossy().into_owned()), src)
     } else if let Some(path) = saved_cookie {
         let valid = auth::validate_cookie_path(path)?;
-        (Some(valid.to_string_lossy().into_owned()), AuthValueSource::Saved)
-    } else if let Some(valid) = prefix
-        .as_deref()
-        .and_then(auth::find_prefix_cookie_bin)
-        .and_then(|p| auth::validate_cookie_path(&p).ok())
-    {
+        let src = if valid.is_file() { AuthValueSource::Saved } else { AuthValueSource::Missing };
+        (Some(valid.to_string_lossy().into_owned()), src)
+    } else if let Some(valid) = prefix.as_deref().and_then(find_valid_prefix_cookie) {
         (Some(valid.to_string_lossy().into_owned()), AuthValueSource::Prefix)
     } else {
         (None, AuthValueSource::Missing)
@@ -237,7 +385,7 @@ pub fn summarize_linux_auth_in(
 
     let cookie_path = match override_cookie {
         Some(path) => {
-            if auth::validate_cookie_path(path).is_ok() {
+            if is_valid_cookie_file(path) {
                 AuthValueSource::Override
             } else {
                 AuthValueSource::Missing
@@ -245,17 +393,13 @@ pub fn summarize_linux_auth_in(
         }
         None => match saved_cookie {
             Some(path) => {
-                if auth::validate_cookie_path(path).is_ok() {
+                if is_valid_cookie_file(path) {
                     AuthValueSource::Saved
                 } else {
                     AuthValueSource::Missing
                 }
             }
-            None => match prefix
-                .as_deref()
-                .and_then(auth::find_prefix_cookie_bin)
-                .and_then(|p| auth::validate_cookie_path(&p).ok())
-            {
+            None => match prefix.as_deref().and_then(find_valid_prefix_cookie) {
                 Some(_) => AuthValueSource::Prefix,
                 None => AuthValueSource::Missing,
             },

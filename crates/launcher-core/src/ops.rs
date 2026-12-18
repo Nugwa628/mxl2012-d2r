@@ -288,8 +288,9 @@ impl Launcher {
         let d2r_dir = d2r.as_deref().unwrap_or(Path::new(""));
         let prefix = self
             .prefix_setting()
+            .filter(|p| !p.as_os_str().is_empty())
             .or_else(|| d2r.as_deref().and_then(prefixes::infer_prefix))
-            .or_else(|| prefixes.iter().find(|p| p.has_d2r).map(|p| p.path.clone()));
+            .or_else(|| prefixes.iter().find(|p| p.has_d2r).or_else(|| prefixes.first()).map(|p| p.path.clone()));
         let linux_auth = play_linux::summarize_linux_auth_in(
             &env,
             Some(&self.data_dir),
@@ -386,9 +387,9 @@ impl Launcher {
             launch: LaunchConfig::default(),
             prefix: self.prefix_setting(),
             runner: None,
-            cookie_path: None,
-            machine_guid: None,
-            volume_serial: None,
+            cookie_path: self.effective_cookie_path(),
+            machine_guid: self.effective_machine_guid(),
+            volume_serial: self.effective_volume_serial(),
             dry_run: true,
         };
         Status {
@@ -403,7 +404,7 @@ impl Launcher {
             available: None,
             offline_reason: None,
             launcher_update: None,
-            sign_in: d2r.as_ref().and_then(|_| platform.sign_in_info(&sign_in_request)),
+            sign_in: platform.sign_in_info(&sign_in_request),
             d2r,
             game_running: platform.game_running(install_dir),
         }

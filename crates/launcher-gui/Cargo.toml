@@ -28,6 +28,9 @@ png.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
+[build-dependencies]
+serde_json.workspace = true
+
 [target.'cfg(windows)'.dependencies]
 wgpu = { workspace = true, features = ["dx12"] }
 

@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use launcher_core::brand::Brand;
+use launcher_core::brand::{Brand, BrandAssets};
 use launcher_core::error::Error;
 use launcher_core::events::{Cancel, Event, FnSink, NullSink, Sink};
 use launcher_core::launch::{self, ClientPaths, LaunchOptions};
@@ -40,6 +40,7 @@ fn embedded_brand_is_the_example_brand_by_default() {
     assert_eq!(embedded.channels, ["stable", "test"]);
     assert_eq!(embedded.site_moves.len(), 1);
     assert_eq!(embedded.allowed_dlls[0].path, "client/dxcompiler.dll");
+    assert_eq!(embedded.assets, BrandAssets::default());
 }
 
 #[test]
@@ -48,6 +49,7 @@ fn minimal_brand_gets_defaults() {
     assert!(b.backup_sites.is_empty() && b.site_moves.is_empty() && b.player_data.is_empty());
     assert!(b.allowed_dlls.is_empty() && b.protected_paths.is_empty() && b.required_mods.is_empty());
     assert_eq!(b.links, Default::default());
+    assert_eq!(b.assets, BrandAssets::default());
 }
 
 #[test]
@@ -146,6 +148,62 @@ fn brand_validation_checks_allowed_dlls() {
             "allowedDlls",
         );
     }
+}
+
+#[test]
+fn brand_assets_defaults_parses_valid_paths_and_rejects_unsafe_values() {
+    let omitted = brand_with(|v| {
+        v.as_object_mut().unwrap().remove("assets");
+    })
+    .unwrap();
+    assert_eq!(omitted.assets, BrandAssets::default());
+
+    let parsed = brand_with(|v| {
+        v["assets"] = json!({
+            "backgroundPng": "res/background.png",
+            "panelPng": "res/ui/panel.png",
+            "titleFont": "fonts/title.ttf",
+            "bodyFont": "body.otf",
+            "iconIco": "res/app.ico"
+        });
+    })
+    .unwrap();
+    assert_eq!(
+        parsed.assets,
+        BrandAssets {
+            background_png: Some("res/background.png".into()),
+            panel_png: Some("res/ui/panel.png".into()),
+            title_font: Some("fonts/title.ttf".into()),
+            body_font: Some("body.otf".into()),
+            icon_ico: Some("res/app.ico".into()),
+        }
+    );
+
+    let bad_paths = [
+        "",
+        "../x.png",
+        "res/../x.png",
+        "./x.png",
+        "res/./x.png",
+        "/x.png",
+        "a\\b.png",
+        "res//bg.png",
+        "res/bg.png/",
+        "res/nul.png",
+    ];
+    for key in ["backgroundPng", "panelPng", "titleFont", "bodyFont", "iconIco"] {
+        for bad in bad_paths {
+            assert_brand_err(
+                brand_with(|v| v["assets"] = json!({ key: bad })),
+                &format!("assets.{key}"),
+            );
+        }
+    }
+
+    assert_brand_err(
+        brand_with(|v| v["assets"] = json!({ "unknownSlot": "res/x.png" })),
+        "unknownSlot",
+    );
 }
 
 // ---------------------------------------------------------------- launch

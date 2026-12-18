@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use egui::{Id, LayerId, Panel, UiBuilder};
+use egui::{Frame, Id, LayerId, Margin, Panel, UiBuilder};
 use launcher_core::brand::Brand;
 use launcher_core::datadir;
 use launcher_core::error::Result;
@@ -13,7 +13,8 @@ use launcher_core::types::{
     InstallMode, InstallRequest, Options, PrefixSetupRequest, RunnerChoice, Settings,
 };
 
-use crate::screens::{self, Action, Dialog, Model, Progress};
+use crate::assets::{self, BrandTextures, EmbeddedBrandAssets};
+use crate::screens::{self, Action, Dialog, Model, Progress, Tab};
 use crate::theme::{self, Tone};
 use crate::worker::{self, Backend, Command, Done, Msg, Op, Outcome, RealBackend, Worker};
 use crate::UiApp;
@@ -29,6 +30,8 @@ pub struct LauncherApp {
     worker: Worker,
     picker: FolderPicker,
     file_picker: FilePicker,
+    brand_assets: EmbeddedBrandAssets,
+    textures: BrandTextures,
     themed: bool,
 }
 
@@ -53,12 +56,15 @@ fn native_file_picker(title: &str) -> Option<PathBuf> {
 impl LauncherApp {
     /// An app over any backend; the unit tests use a fake one.
     pub fn with_backend(brand: Brand, backend: Box<dyn Backend>) -> LauncherApp {
+        let brand_assets = assets::active_embedded_assets(&brand.product_id);
         let model = Model::new(brand, backend.data_dir(), Instant::now());
         let mut app = LauncherApp {
             model,
             worker: Worker::spawn(backend),
             picker: Box::new(native_folder_picker),
             file_picker: Box::new(native_file_picker),
+            brand_assets,
+            textures: BrandTextures::new(),
             themed: false,
         };
         app.start(Command::Refresh);
@@ -94,6 +100,7 @@ impl LauncherApp {
             self.model.busy = Some(op);
             self.model.stage.clear();
             self.model.progress = None;
+            self.model.last_action_error = None;
         }
         self.worker.submit(cmd);
         true
@@ -322,6 +329,18 @@ impl LauncherApp {
                 }
             }
             Action::KeepLauncherFiles | Action::CancelDialog => self.model.dialog = None,
+            Action::ToggleLog => {
+                self.model.log_open = !self.model.log_open;
+                if self.model.log_open {
+                    self.model.last_action_error = None;
+                }
+            }
+            Action::SetLogOpen(open) => {
+                self.model.log_open = open;
+                if open {
+                    self.model.last_action_error = None;
+                }
+            }
             Action::OpenLink(url) => {
                 self.start(Command::OpenUrl(url));
             }
@@ -374,7 +393,10 @@ impl LauncherApp {
                     }
                 }
             }
-            Msg::Notice(text) => m.push_log(Tone::Error, text),
+            Msg::Notice(text) => {
+                m.push_log(Tone::Error, text.clone());
+                m.last_action_error = Some(text);
+            }
             Msg::Finished { op, outcome } => self.finished(op, outcome),
             Msg::Idle => {}
         }
@@ -390,7 +412,9 @@ impl LauncherApp {
         match outcome {
             Outcome::Cancelled => m.push_log(Tone::Warn, format!("{} was cancelled.", op.label())),
             Outcome::Failed(error) => {
-                m.push_log(Tone::Error, format!("{} failed: {error}", op.label()))
+                let message = format!("{} failed: {error}", op.label());
+                m.push_log(Tone::Error, message.clone());
+                m.last_action_error = Some(message);
             }
             Outcome::Done(done) => self.done(*done),
         }
@@ -495,12 +519,13 @@ impl UiApp for LauncherApp {
 
     fn update(&mut self, ctx: &egui::Context) {
         if !self.themed {
-            theme::apply(ctx);
+            theme::apply_with_assets(ctx, &self.brand_assets);
             let wake_ctx = ctx.clone();
             self.worker
                 .set_repaint(Arc::new(move || wake_ctx.request_repaint()));
             self.themed = true;
         }
+        self.textures.ensure_loaded(ctx, &self.brand_assets);
         self.drain();
         self.tick(Instant::now());
 
@@ -512,11 +537,37 @@ impl UiApp for LauncherApp {
                 .layer_id(LayerId::background())
                 .max_rect(ctx.content_rect()),
         );
-        Panel::top("header").show(&mut root, |ui| screens::header(ui, &self.model, &mut out));
-        Panel::bottom("footer").show(&mut root, |ui| screens::footer(ui, &self.model, &mut out));
-        egui::CentralPanel::default_margins().show(&mut root, |ui| {
-            screens::show_tab(ui, &mut self.model, &mut out)
-        });
+        if self.model.tab == Tab::Main {
+            egui::CentralPanel::default()
+                .frame(Frame::NONE.fill(theme::BG))
+                .show(&mut root, |ui| {
+                    screens::show_tab(ui, &mut self.model, &self.textures, &mut out)
+                });
+        } else {
+            Panel::top("header")
+                .frame(
+                    Frame::NONE
+                        .fill(theme::CARD)
+                        .inner_margin(Margin::symmetric(16, 8)),
+                )
+                .show(&mut root, |ui| screens::header(ui, &self.model, &mut out));
+            Panel::bottom("footer")
+                .frame(
+                    Frame::NONE
+                        .fill(theme::BG)
+                        .inner_margin(Margin::symmetric(16, 6)),
+                )
+                .show(&mut root, |ui| screens::footer(ui, &self.model, &mut out));
+            egui::CentralPanel::default()
+                .frame(
+                    Frame::NONE
+                        .fill(theme::BG)
+                        .inner_margin(Margin::symmetric(18, 12)),
+                )
+                .show(&mut root, |ui| {
+                    screens::show_tab(ui, &mut self.model, &self.textures, &mut out)
+                });
+        }
         screens::show_dialog(ctx, &self.model, &mut out);
         for action in out {
             self.apply(action);
@@ -538,7 +589,11 @@ impl UiApp for LauncherApp {
     }
 
     fn initial_size(&self) -> (u32, u32) {
-        (960, 700)
+        (960, 640)
+    }
+
+    fn window_icon(&self) -> Option<(Vec<u8>, u32, u32)> {
+        self.brand_assets.icon_ico.and_then(assets::decode_ico_rgba)
     }
 }
 
@@ -552,7 +607,7 @@ mod tests {
     use launcher_core::types::*;
 
     use super::*;
-    use crate::screens::{Tab, LOG_CAPACITY};
+    use crate::screens::LOG_CAPACITY;
     use crate::worker::fake::{self, FakeState};
 
     const BRAND: &str = r#"{
@@ -1137,9 +1192,48 @@ mod tests {
         }
         h.app.model.dialog = None;
         h.app.model.restart_to_version = Some("2.0.0".into());
+        h.app.model.last_action_error = Some("Saving settings failed: bad value".into());
+        h.app.apply(Action::SelectTab(Tab::Settings));
+        frame(&mut h);
         h.app.apply(Action::SelectTab(Tab::Main));
         frame(&mut h);
+        h.app.apply(Action::SetLogOpen(true));
+        frame(&mut h);
         assert!(h.app.model.show_linux_section());
+    }
+
+    #[test]
+    fn initial_size_is_960_by_640() {
+        let h = Harness::new();
+        assert_eq!(h.app.initial_size(), (960, 640));
+    }
+
+    #[test]
+    fn log_modal_actions_toggle_without_disturbing_dialogs() {
+        let mut h = Harness::new();
+        assert!(!h.m().log_open);
+
+        h.act(Action::AskUninstall);
+        assert_eq!(h.m().dialog, Some(Dialog::UninstallStep1));
+
+        h.act(Action::ToggleLog);
+        assert!(h.m().log_open);
+        assert_eq!(h.m().dialog, Some(Dialog::UninstallStep1));
+
+        h.act(Action::ToggleLog);
+        assert!(!h.m().log_open);
+        assert_eq!(h.m().dialog, Some(Dialog::UninstallStep1));
+
+        h.act(Action::SetLogOpen(true));
+        assert!(h.m().log_open);
+        assert_eq!(h.m().dialog, Some(Dialog::UninstallStep1));
+
+        h.act(Action::SetLogOpen(true));
+        assert!(h.m().log_open);
+
+        h.act(Action::SetLogOpen(false));
+        assert!(!h.m().log_open);
+        assert_eq!(h.m().dialog, Some(Dialog::UninstallStep1));
     }
 
     #[test]
@@ -1280,6 +1374,49 @@ mod tests {
         assert!(!h.log_has(bad_guid));
         assert!(!h.log_has(bad_serial));
         assert!(!h.log_has(bad_cookie));
+    }
+
+    #[test]
+    fn failed_action_and_notice_populate_last_action_error_and_clear_on_log_or_new_op() {
+        let mut h = Harness::new();
+        assert_eq!(h.m().last_action_error, None);
+
+        h.state.lock().unwrap().fail = Some("play");
+        h.act(Action::Play);
+        assert!(h
+            .m()
+            .last_action_error
+            .as_deref()
+            .is_some_and(|e| e.contains("Starting the game failed:")));
+        assert!(h.log_has("Starting the game failed:"));
+
+        h.act(Action::SetLogOpen(true));
+        assert!(h.m().log_open);
+        assert_eq!(h.m().last_action_error, None);
+
+        h.act(Action::SetLogOpen(false));
+        h.state.lock().unwrap().fail = Some("open_url");
+        h.act(Action::OpenLink("https://example.invalid/".into()));
+        assert!(h
+            .m()
+            .last_action_error
+            .as_deref()
+            .is_some_and(|e| e.contains("Cannot open")));
+        assert!(h.log_has("Cannot open"));
+
+        h.state.lock().unwrap().fail = None;
+        h.act(Action::Refresh);
+        assert_eq!(h.m().last_action_error, None);
+
+        h.act(Action::SetMachineGuid("not-a-valid-guid".into()));
+        assert!(h
+            .m()
+            .last_action_error
+            .as_deref()
+            .is_some_and(|e| e.contains("Saving settings failed:")));
+        h.act(Action::ToggleLog);
+        assert!(h.m().log_open);
+        assert_eq!(h.m().last_action_error, None);
     }
 
     #[test]

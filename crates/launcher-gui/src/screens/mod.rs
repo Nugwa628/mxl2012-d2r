@@ -16,12 +16,13 @@ pub use model::{
 
 use egui::{Frame, RichText, Ui};
 
+use crate::assets::BrandTextures;
 use crate::theme;
 
 /// Draw the screen of the selected tab.
-pub fn show_tab(ui: &mut Ui, model: &mut Model, out: &mut Vec<Action>) {
+pub fn show_tab(ui: &mut Ui, model: &mut Model, textures: &BrandTextures, out: &mut Vec<Action>) {
     match model.tab {
-        Tab::Main => main_screen::show(ui, model, out),
+        Tab::Main => main_screen::show(ui, model, textures, out),
         Tab::Saves => saves::show(ui, model, out),
         Tab::Settings => settings::show(ui, model, out),
     }
@@ -30,14 +31,14 @@ pub fn show_tab(ui: &mut Ui, model: &mut Model, out: &mut Vec<Action>) {
 /// A bordered section with a small title.
 pub(crate) fn card<R>(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
     Frame::new()
-        .fill(theme::SURFACE)
+        .fill(theme::CARD)
         .stroke(egui::Stroke::new(1.0, theme::BORDER))
-        .corner_radius(egui::CornerRadius::same(8))
-        .inner_margin(egui::Margin::same(12))
+        .corner_radius(egui::CornerRadius::same(6))
+        .inner_margin(egui::Margin::symmetric(16, 12))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new(title).color(theme::ACCENT).strong());
-            ui.add_space(2.0);
+            ui.label(RichText::new(title).color(theme::GOLD).strong());
+            ui.add_space(4.0);
             add(ui)
         })
         .inner

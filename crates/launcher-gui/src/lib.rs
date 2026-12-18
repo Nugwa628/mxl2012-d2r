@@ -1,6 +1,7 @@
 //! Windowed frontend: hand-written egui host (`host`, `painter`, `input`, `snapshot`) and the launcher screens (`app`, `screens`).
 
 pub mod app;
+pub mod assets;
 pub mod host;
 pub mod input;
 pub mod painter;
@@ -24,5 +25,9 @@ pub trait UiApp {
 
     fn initial_size(&self) -> (u32, u32) {
         (960, 640)
+    }
+
+    fn window_icon(&self) -> Option<(Vec<u8>, u32, u32)> {
+        None
     }
 }

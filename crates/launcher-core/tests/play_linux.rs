@@ -14,7 +14,8 @@ use launcher_core::platform::Platform;
 use launcher_core::play_linux::{
     cmdline_matches_install, detect_installs_in, is_native_linux_install, is_native_linux_server,
     native_auth_warnings, plan_play_in, plan_verify_data_in, resolve_auth_prefix_in,
-    resolve_linux_auth_in, summarize_linux_auth_in, LinuxPlatform, DEFAULT_DLL_OVERRIDES,
+    resolve_linux_auth_in, sign_in_info_in, summarize_linux_auth_in, LinuxPlatform,
+    DEFAULT_DLL_OVERRIDES,
 };
 use launcher_core::prefixes::{self, discover_prefixes_in};
 use launcher_core::types::{
@@ -920,6 +921,8 @@ fn resolve_linux_auth_precedence_is_per_field_independent() {
     );
     let override_cookie = tmp.path().join("override-cookie.bin");
     let saved_cookie = tmp.path().join("saved-cookie.bin");
+    fs::write(&override_cookie, b"cookie").unwrap();
+    fs::write(&saved_cookie, b"cookie").unwrap();
     let env = host(tmp.path());
 
     let (auth, summary) = resolve_linux_auth_in(
@@ -1056,7 +1059,360 @@ fn sign_in_info_reads_the_prefix_user_reg() {
     inferred.prefix = None;
     assert_eq!(LinuxPlatform.sign_in_info(&inferred).unwrap().account_ts, Some(1_700_000_000));
     inferred.d2r_dir = PathBuf::from("/opt/example/d2r");
-    assert!(LinuxPlatform.sign_in_info(&inferred).is_none());
+    assert!(sign_in_info_in(&HostEnv::default(), &inferred, 1_800_000_000).is_none());
+}
+
+#[test]
+fn sign_in_info_in_detects_cookie_and_credentials_from_selected_prefix_without_user_reg() {
+    let tmp = tempfile::tempdir().unwrap();
+    let prefix = tmp.path().join("pfx");
+    make_prefix(&prefix);
+    let d2r = tmp.path().join("d2r-standalone");
+    make_d2r(&d2r);
+    write_prefix_auth(
+        &prefix,
+        "player",
+        Some("11111111-2222-3333-4444-555555555555"),
+        Some("AABB-CCDD"),
+        true,
+    );
+
+    let req = PlayRequest {
+        install_dir: tmp.path().join("install"),
+        d2r_dir: d2r,
+        data_dir: tmp.path().join("data"),
+        launch: LaunchConfig::default(),
+        prefix: Some(prefix),
+        runner: None,
+        cookie_path: None,
+        machine_guid: None,
+        volume_serial: None,
+        dry_run: true,
+    };
+    let info = sign_in_info_in(&HostEnv::default(), &req, 1_800_000_000).unwrap();
+    assert_eq!(info.verdict, SignInVerdict::Valid);
+    assert_eq!(info.account_ts, None);
+    assert_eq!(info.message, "Ready (Battle.net sign-in detected from Wine prefix)");
+}
+
+#[test]
+fn sign_in_info_in_discovers_prefix_from_wineprefix_env_when_d2r_is_standalone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let prefix = tmp.path().join("env-pfx");
+    make_prefix(&prefix);
+    let d2r = tmp.path().join("d2r-standalone");
+    make_d2r(&d2r);
+    write_prefix_auth(
+        &prefix,
+        "player",
+        Some("11111111-2222-3333-4444-555555555555"),
+        Some("12345678"),
+        true,
+    );
+
+    let mut env = HostEnv::default();
+    env.vars.insert("WINEPREFIX".to_string(), prefix.to_string_lossy().into_owned());
+    let req = PlayRequest {
+        install_dir: tmp.path().join("install"),
+        d2r_dir: d2r,
+        data_dir: PathBuf::new(),
+        launch: LaunchConfig::default(),
+        prefix: None,
+        runner: None,
+        cookie_path: None,
+        machine_guid: None,
+        volume_serial: None,
+        dry_run: true,
+    };
+    let info = sign_in_info_in(&env, &req, 1_800_000_000).unwrap();
+    assert_eq!(info.verdict, SignInVerdict::Valid);
+    assert_eq!(info.message, "Ready (Battle.net sign-in detected from Wine prefix)");
+}
+
+#[test]
+fn sign_in_info_in_handles_explicit_cookie_override_existing_missing_and_invalid() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cookie = tmp.path().join("override-cookie.bin");
+    fs::write(&cookie, b"synthetic").unwrap();
+    let guid = "a1B2c3D4-e5F6-7890-aBcD-Ef0123456789";
+    let serial = "DEADBEEF";
+
+    let req = PlayRequest {
+        install_dir: tmp.path().join("install"),
+        d2r_dir: PathBuf::from("/opt/example/d2r"),
+        data_dir: PathBuf::new(),
+        launch: LaunchConfig::default(),
+        prefix: None,
+        runner: None,
+        cookie_path: Some(cookie),
+        machine_guid: Some(guid.into()),
+        volume_serial: Some(serial.into()),
+        dry_run: true,
+    };
+    let ok = sign_in_info_in(&HostEnv::default(), &req, 1_800_000_000).unwrap();
+    assert_eq!(ok.verdict, SignInVerdict::Valid);
+    assert_eq!(ok.message, "Ready (Battle.net cookie configured)");
+
+    let missing_path = tmp.path().join("does-not-exist-cookie.bin");
+    let mut missing_req = req.clone();
+    missing_req.cookie_path = Some(missing_path.clone());
+    let missing = sign_in_info_in(&HostEnv::default(), &missing_req, 1_800_000_000).unwrap();
+    assert_eq!(missing.verdict, SignInVerdict::Missing);
+    assert_eq!(missing.message, "Configured Battle.net cookie file was not found.");
+    assert!(!missing.message.contains("does-not-exist-cookie.bin"));
+
+    let mut invalid_req = req;
+    invalid_req.cookie_path = Some(PathBuf::from("--secret-cookie-token"));
+    let invalid = sign_in_info_in(&HostEnv::default(), &invalid_req, 1_800_000_000).unwrap();
+    assert_eq!(invalid.verdict, SignInVerdict::Missing);
+    assert_eq!(invalid.message, "Configured Battle.net cookie file was not found.");
+    assert!(!invalid.message.contains("--secret-cookie-token"));
+}
+
+#[test]
+fn sign_in_info_in_reports_missing_cookie_or_missing_credentials_without_leaking_secrets() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d2r = tmp.path().join("d2r-standalone");
+    make_d2r(&d2r);
+    let fixture_guid = "a1B2c3D4-e5F6-7890-aBcD-Ef0123456789";
+    let fixture_serial = "CAFEBABE";
+
+    let no_cookie_pfx = tmp.path().join("no-cookie-pfx");
+    make_prefix(&no_cookie_pfx);
+    write_prefix_auth(&no_cookie_pfx, "player", Some(fixture_guid), Some(fixture_serial), false);
+    let make_req = |prefix: &Path| PlayRequest {
+        install_dir: tmp.path().join("install"),
+        d2r_dir: d2r.clone(),
+        data_dir: PathBuf::new(),
+        launch: LaunchConfig::default(),
+        prefix: Some(prefix.to_path_buf()),
+        runner: None,
+        cookie_path: None,
+        machine_guid: None,
+        volume_serial: None,
+        dry_run: true,
+    };
+    let no_cookie = sign_in_info_in(&HostEnv::default(), &make_req(&no_cookie_pfx), 1_800_000_000).unwrap();
+    assert_eq!(no_cookie.verdict, SignInVerdict::Missing);
+
+    let no_guid_pfx = tmp.path().join("no-guid-pfx");
+    make_prefix(&no_guid_pfx);
+    write_prefix_auth(&no_guid_pfx, "player", None, Some(fixture_serial), true);
+    let no_guid = sign_in_info_in(&HostEnv::default(), &make_req(&no_guid_pfx), 1_800_000_000).unwrap();
+    assert_eq!(no_guid.verdict, SignInVerdict::Missing);
+    assert!(no_guid.message.contains("MachineGuid"), "{}", no_guid.message);
+    assert!(!no_guid.message.contains(fixture_serial));
+
+    let no_serial_pfx = tmp.path().join("no-serial-pfx");
+    make_prefix(&no_serial_pfx);
+    write_prefix_auth(&no_serial_pfx, "player", Some(fixture_guid), None, true);
+    let no_serial = sign_in_info_in(&HostEnv::default(), &make_req(&no_serial_pfx), 1_800_000_000).unwrap();
+    assert_eq!(no_serial.verdict, SignInVerdict::Missing);
+    assert!(no_serial.message.contains("volume serial"), "{}", no_serial.message);
+    assert!(!no_serial.message.contains(fixture_guid));
+
+    let neither_pfx = tmp.path().join("neither-pfx");
+    make_prefix(&neither_pfx);
+    write_prefix_auth(&neither_pfx, "player", None, None, true);
+    let neither = sign_in_info_in(&HostEnv::default(), &make_req(&neither_pfx), 1_800_000_000).unwrap();
+    assert_eq!(neither.verdict, SignInVerdict::Missing);
+    assert!(neither.message.contains("MachineGuid") && neither.message.contains("volume serial"), "{}", neither.message);
+}
+
+#[test]
+fn sign_in_info_in_preserves_user_reg_verdicts_when_cookie_is_absent() {
+    let tmp = tempfile::tempdir().unwrap();
+    let prefix = tmp.path().join("wine-pfx");
+    make_prefix(&prefix);
+    fs::write(prefix.join("user.reg"), USER_REG).unwrap();
+    let req = PlayRequest {
+        install_dir: tmp.path().join("install"),
+        d2r_dir: tmp.path().join("d2r"),
+        data_dir: PathBuf::new(),
+        launch: LaunchConfig::default(),
+        prefix: Some(prefix),
+        runner: None,
+        cookie_path: None,
+        machine_guid: None,
+        volume_serial: None,
+        dry_run: true,
+    };
+    let ts = 1_700_000_000;
+    let day = 86_400;
+    let valid = sign_in_info_in(&HostEnv::default(), &req, ts + 3 * day).unwrap();
+    assert_eq!((valid.verdict, valid.account_ts), (SignInVerdict::Valid, Some(ts)));
+    let expired = sign_in_info_in(&HostEnv::default(), &req, ts + 45 * day).unwrap();
+    assert_eq!((expired.verdict, expired.account_ts), (SignInVerdict::Expired, Some(ts)));
+    let skew = sign_in_info_in(&HostEnv::default(), &req, ts - 3 * day).unwrap();
+    assert_eq!((skew.verdict, skew.account_ts), (SignInVerdict::ClockSkew, Some(ts)));
+}
+
+#[test]
+fn sign_in_info_in_native_install_requires_cookie_even_with_fresh_user_reg() {
+    let tmp = tempfile::tempdir().unwrap();
+    let install = tmp.path().join("install");
+    make_executable(&install.join("client/d2r-client"));
+    let prefix = tmp.path().join("native-pfx");
+    make_prefix(&prefix);
+    fs::write(prefix.join("user.reg"), USER_REG).unwrap();
+    write_prefix_auth(
+        &prefix,
+        "player",
+        Some("11111111-2222-3333-4444-555555555555"),
+        Some("12345678"),
+        false,
+    );
+
+    let req = PlayRequest {
+        install_dir: install,
+        d2r_dir: tmp.path().join("d2r"),
+        data_dir: PathBuf::new(),
+        launch: LaunchConfig::default(),
+        prefix: Some(prefix.clone()),
+        runner: None,
+        cookie_path: None,
+        machine_guid: None,
+        volume_serial: None,
+        dry_run: true,
+    };
+    let ts = 1_700_000_000;
+    let day = 86_400;
+    let missing = sign_in_info_in(&HostEnv::default(), &req, ts + 3 * day).unwrap();
+    assert_eq!(missing.verdict, SignInVerdict::Missing);
+    assert_eq!(missing.account_ts, Some(ts));
+    assert!(missing.message.contains("cookie.bin"), "{}", missing.message);
+
+    write_prefix_auth(&prefix, "player", None, None, true);
+    let valid = sign_in_info_in(&HostEnv::default(), &req, ts + 3 * day).unwrap();
+    assert_eq!(valid.verdict, SignInVerdict::Valid);
+
+    let no_prefix_req = PlayRequest { prefix: None, ..req };
+    assert!(sign_in_info_in(&HostEnv::default(), &no_prefix_req, ts + 3 * day).is_none());
+}
+
+#[test]
+fn sign_in_info_in_wine_install_uses_user_reg_and_does_not_require_windows_serial() {
+    let tmp = tempfile::tempdir().unwrap();
+    let install = tmp.path().join("install");
+    touch(&install.join("client/d2r-client.exe"));
+    let prefix = tmp.path().join("wine-pfx");
+    make_prefix(&prefix);
+    fs::write(prefix.join("user.reg"), USER_REG).unwrap();
+    write_prefix_auth(&prefix, "player", Some("11111111-2222-3333-4444-555555555555"), None, true);
+
+    let req = PlayRequest {
+        install_dir: install,
+        d2r_dir: tmp.path().join("d2r"),
+        data_dir: PathBuf::new(),
+        launch: LaunchConfig::default(),
+        prefix: Some(prefix.clone()),
+        runner: None,
+        cookie_path: None,
+        machine_guid: None,
+        volume_serial: None,
+        dry_run: true,
+    };
+    let ts = 1_700_000_000;
+    let day = 86_400;
+    let valid = sign_in_info_in(&HostEnv::default(), &req, ts + 3 * day).unwrap();
+    assert_eq!((valid.verdict, valid.account_ts), (SignInVerdict::Valid, Some(ts)));
+    let expired = sign_in_info_in(&HostEnv::default(), &req, ts + 45 * day).unwrap();
+    assert_eq!((expired.verdict, expired.account_ts), (SignInVerdict::Expired, Some(ts)));
+
+    fs::remove_file(prefix.join("user.reg")).unwrap();
+    let cookie_only = sign_in_info_in(&HostEnv::default(), &req, ts + 3 * day).unwrap();
+    assert_eq!(cookie_only.verdict, SignInVerdict::Valid);
+    assert_eq!(cookie_only.account_ts, None);
+
+    let no_prefix_req = PlayRequest { prefix: None, ..req };
+    assert!(sign_in_info_in(&HostEnv::default(), &no_prefix_req, ts + 3 * day).is_none());
+}
+
+#[test]
+fn missing_configured_cookie_path_reports_missing_in_summary_and_sign_in() {
+    let tmp = tempfile::tempdir().unwrap();
+    let prefix = tmp.path().join("pfx");
+    make_prefix(&prefix);
+    write_prefix_auth(
+        &prefix,
+        "player",
+        Some("11111111-2222-3333-4444-555555555555"),
+        Some("12345678"),
+        true,
+    );
+    let missing_cookie = tmp.path().join("absent-cookie.bin");
+    let env = host(tmp.path());
+
+    let override_summary = summarize_linux_auth_in(
+        &env,
+        None,
+        Path::new(""),
+        Some(&prefix),
+        Some(&missing_cookie),
+        None,
+        None,
+        None,
+        None,
+        None,
+    );
+    assert_eq!(
+        override_summary,
+        LinuxAuthSummary {
+            cookie_path: AuthValueSource::Missing,
+            machine_guid: AuthValueSource::Prefix,
+            volume_serial: AuthValueSource::Prefix,
+        }
+    );
+    assert_eq!(
+        native_auth_warnings(&override_summary).iter().map(|w| w.code.as_str()).collect::<Vec<_>>(),
+        ["cookie-path-missing"]
+    );
+
+    let saved_summary = summarize_linux_auth_in(
+        &env,
+        None,
+        Path::new(""),
+        Some(&prefix),
+        None,
+        None,
+        None,
+        Some(&missing_cookie),
+        None,
+        None,
+    );
+    assert_eq!(saved_summary.cookie_path, AuthValueSource::Missing);
+
+    let (_, resolved_summary) = resolve_linux_auth_in(
+        &env,
+        None,
+        Path::new(""),
+        Some(&prefix),
+        Some(&missing_cookie),
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(resolved_summary.cookie_path, AuthValueSource::Missing);
+
+    let req = PlayRequest {
+        install_dir: tmp.path().join("install"),
+        d2r_dir: PathBuf::new(),
+        data_dir: PathBuf::new(),
+        launch: LaunchConfig::default(),
+        prefix: Some(prefix),
+        runner: None,
+        cookie_path: Some(missing_cookie),
+        machine_guid: None,
+        volume_serial: None,
+        dry_run: true,
+    };
+    let sign_in = sign_in_info_in(&env, &req, 1_800_000_000).unwrap();
+    assert_eq!(sign_in.verdict, SignInVerdict::Missing);
+    assert_eq!(sign_in.message, "Configured Battle.net cookie file was not found.");
+    assert!(!sign_in.message.contains("absent-cookie.bin"));
 }
 
 #[test]
