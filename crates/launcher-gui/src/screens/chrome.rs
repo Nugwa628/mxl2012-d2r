@@ -1,4 +1,4 @@
-//! Navigation chrome: Main top-right overlay, Saves/Settings obsidian header, self-update notices and footers.
+//! Navigation chrome: Main top-left status overlay, Saves/Settings obsidian header, self-update notices and footers.
 
 use egui::{
     Align, Align2, Color32, CornerRadius, CursorIcon, Layout, Rect, RichText, Sense, Stroke,
@@ -46,22 +46,7 @@ pub fn header(ui: &mut Ui, m: &Model, actions: &mut Vec<Action>) {
     banner(ui, m, actions);
 }
 
-pub fn main_nav_overlay(ui: &mut Ui, canvas: Rect, m: &Model, actions: &mut Vec<Action>) {
-    let nav_rect = Rect::from_min_max(
-        egui::pos2(canvas.right() - 250.0, canvas.top() + 10.0),
-        egui::pos2(canvas.right() - 12.0, canvas.top() + 38.0),
-    );
-    ui.scope_builder(UiBuilder::new().max_rect(nav_rect), |ui| {
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            for tab in Tab::ALL.into_iter().rev() {
-                if theme::gothic_nav_pill(ui, tab.label(), m.tab == tab).clicked() {
-                    actions.push(Action::SelectTab(tab));
-                }
-            }
-        });
-    });
-
+pub fn main_status_overlay(ui: &mut Ui, canvas: Rect, m: &Model, actions: &mut Vec<Action>) {
     let channel = non_default_channel(m);
     let restart = m.restart_to_version.as_deref();
     let update = m.status.as_ref().and_then(|s| s.launcher_update.as_ref());

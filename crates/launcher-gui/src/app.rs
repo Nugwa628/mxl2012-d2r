@@ -1517,4 +1517,83 @@ mod tests {
             theme::CARD
         );
     }
+
+    fn collect_text_shapes(shape: &egui::Shape, out: &mut Vec<(String, egui::Pos2)>) {
+        match shape {
+            egui::Shape::Text(t) => out.push((t.galley.text().to_owned(), t.pos)),
+            egui::Shape::Vec(shapes) => {
+                for child in shapes {
+                    collect_text_shapes(child, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn rendered_texts(app: &mut LauncherApp) -> Vec<(String, egui::Pos2)> {
+        let ctx = egui::Context::default();
+        let raw_input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(960.0, 640.0),
+            )),
+            ..Default::default()
+        };
+        let output = ctx.run_ui(raw_input, |_ui| app.update(&ctx));
+        let mut texts = Vec::new();
+        for clipped in &output.shapes {
+            collect_text_shapes(&clipped.shape, &mut texts);
+        }
+        output.drop_without_applying_deltas();
+        texts
+    }
+
+    #[test]
+    fn main_screen_omits_top_tab_bar_while_saves_and_settings_keep_it() {
+        let mut h = Harness::with(|s| s.status.channel = "test".into());
+
+        h.app.apply(Action::SelectTab(Tab::Main));
+        let main_texts = rendered_texts(&mut h.app);
+        assert!(main_texts
+            .iter()
+            .any(|(text, pos)| text == "Channel: test" && pos.x < 220.0 && pos.y < 80.0));
+        for tab in Tab::ALL {
+            let top_hit = main_texts
+                .iter()
+                .any(|(text, pos)| text == tab.label() && pos.y < 100.0);
+            assert!(
+                !top_hit,
+                "Main screen must not render top nav tab {:?}",
+                tab.label()
+            );
+        }
+        assert!(
+            !main_texts.iter().any(|(text, _)| text == "Main"),
+            "Main screen must not render a redundant Main tab label"
+        );
+        for label in ["Saves", "Settings"] {
+            let bottom_hit = main_texts
+                .iter()
+                .any(|(text, pos)| text == label && pos.y > 500.0);
+            assert!(
+                bottom_hit,
+                "Main screen must keep {label} in the bottom action row"
+            );
+        }
+
+        for tab in [Tab::Saves, Tab::Settings] {
+            h.app.apply(Action::SelectTab(tab));
+            let texts = rendered_texts(&mut h.app);
+            for nav in Tab::ALL {
+                let header_hit = texts
+                    .iter()
+                    .any(|(text, pos)| text == nav.label() && pos.y < 60.0);
+                assert!(
+                    header_hit,
+                    "{tab:?} screen must keep {:?} in the top navigation bar",
+                    nav.label()
+                );
+            }
+        }
+    }
 }

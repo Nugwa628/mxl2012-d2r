@@ -34,7 +34,7 @@ pub fn show(ui: &mut Ui, m: &mut Model, textures: &BrandTextures, actions: &mut 
         theme::paint_fallback_backdrop(ui.painter(), canvas, &m.brand.display_name);
     }
 
-    super::chrome::main_nav_overlay(ui, canvas, m, actions);
+    super::chrome::main_status_overlay(ui, canvas, m, actions);
 
     let panel_rect = rel_rect(canvas, 230.0, 262.0, 500.0, 170.0);
     if let Some(panel) = &textures.panel {
