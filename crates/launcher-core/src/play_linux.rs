@@ -125,7 +125,7 @@ pub fn is_native_linux_server(install_dir: &Path) -> bool {
     install_dir.join("client").join("d2-server").is_file()
 }
 
-fn is_wine_install(install_dir: &Path) -> bool {
+pub fn is_wine_install(install_dir: &Path) -> bool {
     !is_native_linux_install(install_dir) && install_dir.join("client").join("d2r-client.exe").is_file()
 }
 
@@ -198,17 +198,11 @@ pub fn sign_in_info_in(env: &HostEnv, req: &PlayRequest, now: i64) -> Option<Sig
             return Some(detect::sign_in_info(account_ts, now));
         }
         return match cookie {
-            CookieStatus::OverrideValid => Some(SignInInfo {
+            CookieStatus::OverrideValid | CookieStatus::PrefixFound => Some(SignInInfo {
                 verdict: SignInVerdict::Valid,
                 account_ts: None,
                 age_days: None,
-                message: "Ready (Battle.net cookie configured)".to_string(),
-            }),
-            CookieStatus::PrefixFound => Some(SignInInfo {
-                verdict: SignInVerdict::Valid,
-                account_ts: None,
-                age_days: None,
-                message: "Ready (Battle.net sign-in detected from Wine prefix)".to_string(),
+                message: "Ready".to_string(),
             }),
             CookieStatus::OverrideInvalid | CookieStatus::None => Some(detect::sign_in_info(None, now)),
         };
@@ -235,16 +229,11 @@ pub fn sign_in_info_in(env: &HostEnv, req: &PlayRequest, now: i64) -> Option<Sig
     match cookie {
         CookieStatus::OverrideValid | CookieStatus::PrefixFound => {
             if has_machine_guid && has_volume_serial {
-                let message = if matches!(cookie, CookieStatus::OverrideValid) {
-                    "Ready (Battle.net cookie configured)"
-                } else {
-                    "Ready (Battle.net sign-in detected from Wine prefix)"
-                };
                 return Some(SignInInfo {
                     verdict: SignInVerdict::Valid,
                     account_ts,
                     age_days: None,
-                    message: message.to_string(),
+                    message: "Ready".to_string(),
                 });
             }
             let message = match (has_machine_guid, has_volume_serial) {
@@ -267,7 +256,7 @@ pub fn sign_in_info_in(env: &HostEnv, req: &PlayRequest, now: i64) -> Option<Sig
                         verdict: SignInVerdict::Missing,
                         account_ts,
                         age_days: None,
-                        message: "No Battle.net cookie.bin found in the selected Wine prefix. Start Diablo II: Resurrected once through Battle.net or set Cookie file in Settings."
+                        message: "No Battle.net cookie.bin found in the selected prefix. Start Diablo II: Resurrected once through Battle.net or set Cookie file in Settings."
                             .to_string(),
                     })
                 } else if req.machine_guid.is_some() || req.volume_serial.is_some() {
@@ -275,7 +264,7 @@ pub fn sign_in_info_in(env: &HostEnv, req: &PlayRequest, now: i64) -> Option<Sig
                         verdict: SignInVerdict::Missing,
                         account_ts: None,
                         age_days: None,
-                        message: "No Battle.net cookie file found. Configure a cookie path or Wine prefix in Settings."
+                        message: "No Battle.net cookie file found. Configure Cookie file or Battle.net prefix in Settings."
                             .to_string(),
                     })
                 } else {
@@ -288,7 +277,7 @@ pub fn sign_in_info_in(env: &HostEnv, req: &PlayRequest, now: i64) -> Option<Sig
                     verdict: SignInVerdict::Missing,
                     account_ts: None,
                     age_days: None,
-                    message: "No Battle.net cookie file found. Configure a cookie path or Wine prefix in Settings."
+                    message: "No Battle.net cookie file found. Configure Cookie file or Battle.net prefix in Settings."
                         .to_string(),
                 })
             } else {

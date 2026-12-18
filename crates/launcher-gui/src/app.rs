@@ -1,6 +1,7 @@
 //! Launcher application state: the worker, the model and the action handling behind the screens.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -25,6 +26,8 @@ pub const GAME_POLL_INTERVAL: Duration = Duration::from_secs(3);
 type FolderPicker = Box<dyn FnMut(&str) -> Option<PathBuf>>;
 type FilePicker = Box<dyn FnMut(&str) -> Option<PathBuf>>;
 
+static NEXT_CTX_TOKEN: AtomicU64 = AtomicU64::new(1);
+
 pub struct LauncherApp {
     model: Model,
     worker: Worker,
@@ -32,7 +35,8 @@ pub struct LauncherApp {
     file_picker: FilePicker,
     brand_assets: EmbeddedBrandAssets,
     textures: BrandTextures,
-    themed: bool,
+    ctx_token: u64,
+    active_ctx_id: Option<u64>,
 }
 
 /// Open the real launcher; the host drives the returned app.
@@ -65,7 +69,8 @@ impl LauncherApp {
             file_picker: Box::new(native_file_picker),
             brand_assets,
             textures: BrandTextures::new(),
-            themed: false,
+            ctx_token: NEXT_CTX_TOKEN.fetch_add(1, Ordering::Relaxed),
+            active_ctx_id: None,
         };
         app.start(Command::Refresh);
         app
@@ -73,6 +78,10 @@ impl LauncherApp {
 
     pub fn model(&self) -> &Model {
         &self.model
+    }
+
+    pub fn model_mut(&mut self) -> &mut Model {
+        &mut self.model
     }
 
     pub fn set_folder_picker(&mut self, picker: impl FnMut(&str) -> Option<PathBuf> + 'static) {
@@ -518,12 +527,25 @@ impl UiApp for LauncherApp {
     }
 
     fn update(&mut self, ctx: &egui::Context) {
-        if !self.themed {
+        let init_id = Id::new(("launcher_app_ctx_init", self.ctx_token));
+        let (ctx_id, newly_themed) = ctx.data_mut(|d| {
+            if let Some(existing) = d.get_temp::<u64>(init_id) {
+                (existing, false)
+            } else {
+                let fresh = NEXT_CTX_TOKEN.fetch_add(1, Ordering::Relaxed);
+                d.insert_temp(init_id, fresh);
+                (fresh, true)
+            }
+        });
+        if newly_themed {
             theme::apply_with_assets(ctx, &self.brand_assets);
+        }
+        if self.active_ctx_id != Some(ctx_id) {
+            self.active_ctx_id = Some(ctx_id);
             let wake_ctx = ctx.clone();
             self.worker
                 .set_repaint(Arc::new(move || wake_ctx.request_repaint()));
-            self.themed = true;
+            self.textures = BrandTextures::new();
         }
         self.textures.ensure_loaded(ctx, &self.brand_assets);
         self.drain();
@@ -1464,5 +1486,35 @@ mod tests {
             assert!(h.m().show_linux_section());
             frame(&mut h);
         }
+    }
+
+    #[test]
+    fn windows_mode_hides_linux_section_and_renders_main_and_settings() {
+        let mut h = Harness::new();
+        assert!(h.m().detection.prefixes.is_empty());
+        assert!(h.m().detection.runners.is_empty());
+        h.app.model_mut().platform_is_windows = true;
+        assert!(!h.m().show_linux_section());
+        assert!(!h.m().show_legacy_wine_controls());
+
+        let ctx = egui::Context::default();
+        for tab in [Tab::Main, Tab::Settings] {
+            h.app.apply(Action::SelectTab(tab));
+            ctx.run_ui(egui::RawInput::default(), |_ui| h.app.update(&ctx))
+                .drop_without_applying_deltas();
+        }
+        assert_eq!(
+            ctx.style_of(egui::Theme::Dark).visuals.panel_fill,
+            theme::CARD
+        );
+
+        let second_ctx = egui::Context::default();
+        second_ctx
+            .run_ui(egui::RawInput::default(), |_ui| h.app.update(&second_ctx))
+            .drop_without_applying_deltas();
+        assert_eq!(
+            second_ctx.style_of(egui::Theme::Dark).visuals.panel_fill,
+            theme::CARD
+        );
     }
 }

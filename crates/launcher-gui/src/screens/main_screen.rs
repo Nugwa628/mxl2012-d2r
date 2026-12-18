@@ -71,40 +71,8 @@ fn active_error(m: &Model) -> Option<&str> {
         .or(m.last_action_error.as_deref())
 }
 
-fn active_prefix(m: &Model) -> Option<std::path::PathBuf> {
-    if let Some(prefix) = m
-        .settings
-        .prefix
-        .as_deref()
-        .filter(|p| !p.as_os_str().is_empty())
-    {
-        return Some(prefix.to_path_buf());
-    }
-    if let Some(d2r) = m
-        .status
-        .as_ref()
-        .and_then(|s| s.d2r.as_ref())
-        .filter(|d| !d.path.as_os_str().is_empty())
-    {
-        if let Some(inferred) = launcher_core::prefixes::infer_prefix(&d2r.path) {
-            return Some(inferred);
-        }
-    }
-    m.detection
-        .prefixes
-        .iter()
-        .find(|p| p.has_d2r)
-        .or_else(|| m.detection.prefixes.first())
-        .map(|p| p.path.clone())
-}
-
-fn paint_status_lines(ui: &Ui, canvas: Rect, m: &Model) {
-    let status_rect = rel_rect(canvas, 270.0, 282.0, 420.0, 78.0);
-    let painter = ui.painter().with_clip_rect(status_rect);
-    let font = theme::body_font(14.0);
-    let max_w = status_rect.width();
-
-    let (d2r_text, d2r_color) = match &m.status {
+fn status_rows(m: &Model) -> Vec<(String, Color32)> {
+    let d2r = match &m.status {
         None => ("Checking installation\u{2026}".to_owned(), theme::DIM_GOLD),
         Some(s) => {
             let color = if s.d2r.is_some() {
@@ -112,24 +80,28 @@ fn paint_status_lines(ui: &Ui, canvas: Rect, m: &Model) {
             } else {
                 theme::WARN
             };
-            (ellipsize_end(&painter, &m.d2r_info(), &font, max_w), color)
+            (m.d2r_summary(), color)
         }
     };
 
-    let (raw_sign_in, sign_in_tone) = m.sign_in_line();
+    let (sign_in_text, sign_in_tone) = m.main_sign_in_line();
     let sign_in_color = match sign_in_tone {
         Tone::Ok => theme::OK,
         Tone::Warn => theme::WARN,
         Tone::Error => theme::ERR,
         Tone::Muted | Tone::Info => theme::DIM_GOLD,
     };
-    let sign_in_text = ellipsize_end(&painter, &raw_sign_in, &font, max_w);
 
-    let (raw_mod, mod_color) = match &m.status {
+    let native_linux = m.show_linux_section() && !m.show_legacy_wine_controls();
+    let mod_row = match &m.status {
         None => ("Mod status: loading\u{2026}".to_owned(), theme::DIM_GOLD),
         Some(s) => match (&s.installed_version, &s.available) {
             (Some(inst), Some(avail)) if *inst == avail.version => {
-                let mut text = format!("Installed: {inst}  \u{00b7}  Up to date");
+                let mut text = if native_linux {
+                    format!("Installed: {inst}  \u{00b7}  Native Linux")
+                } else {
+                    format!("Installed: {inst}  \u{00b7}  Up to date")
+                };
                 if !avail.complete {
                     text.push_str("  \u{00b7}  Test package");
                 }
@@ -149,76 +121,57 @@ fn paint_status_lines(ui: &Ui, canvas: Rect, m: &Model) {
                 }
                 (text, theme::PARCHMENT)
             }
-            (Some(inst), None) => (
-                format!("Installed: {inst}  \u{00b7}  Offline"),
-                theme::PARCHMENT,
-            ),
+            (Some(inst), None) => {
+                let text = if native_linux {
+                    format!("Installed: {inst}  \u{00b7}  Native Linux")
+                } else {
+                    format!("Installed: {inst}")
+                };
+                (text, theme::PARCHMENT)
+            }
             (None, None) => ("Not installed  \u{00b7}  Offline".to_owned(), theme::WARN),
         },
     };
-    let mod_text = ellipsize_end(&painter, &raw_mod, &font, max_w);
 
-    let (fourth_text, fourth_color) = if let Some(err) = active_error(m) {
-        (ellipsize_end(&painter, err, &font, max_w), theme::ERR)
+    let mut rows = Vec::with_capacity(4);
+    rows.push(d2r);
+    rows.push((sign_in_text, sign_in_color));
+    rows.push(mod_row);
+
+    if let Some(err) = active_error(m) {
+        rows.push((err.to_owned(), theme::ERR));
     } else if m.status.as_ref().is_some_and(|s| s.game_running) {
-        ("Game is currently running".to_owned(), theme::GOLD)
+        rows.push(("Game is currently running".to_owned(), theme::GOLD));
     } else if m.status.as_ref().is_some_and(|s| s.foreign_install) {
-        (
-            ellipsize_end(
-                &painter,
-                "Folder belongs to another product (open Settings)",
-                &font,
-                max_w,
-            ),
+        rows.push((
+            "Folder belongs to another product (open Settings)".to_owned(),
             theme::WARN,
-        )
+        ));
     } else if let Some(warn) = m.detection.warnings.first() {
-        (
-            ellipsize_end(&painter, &warn.message, &font, max_w),
-            theme::WARN,
-        )
-    } else if m.show_linux_section() {
-        match active_prefix(m) {
-            Some(path) => (
-                ellipsize_middle(
-                    &painter,
-                    "Prefix: ",
-                    &path.display().to_string(),
-                    &font,
-                    max_w,
-                ),
-                theme::PARCHMENT,
-            ),
-            None => (
-                "Prefix: Not configured (open Settings)".to_owned(),
-                theme::DIM_GOLD,
-            ),
-        }
+        rows.push((warn.message.clone(), theme::WARN));
+    }
+
+    rows
+}
+
+fn paint_status_lines(ui: &Ui, canvas: Rect, m: &Model) {
+    let status_rect = rel_rect(canvas, 270.0, 282.0, 420.0, 78.0);
+    let painter = ui.painter().with_clip_rect(status_rect);
+    let font = theme::body_font(14.0);
+    let max_w = status_rect.width();
+
+    let rows = status_rows(m);
+    let (row_h, start_y) = if rows.len() <= 3 {
+        let row_h = 24.0;
+        let start_y = status_rect.top() + (status_rect.height() - rows.len() as f32 * row_h) * 0.5;
+        (row_h, start_y)
     } else {
-        match &m.status {
-            Some(s) => (
-                ellipsize_middle(
-                    &painter,
-                    "Folder: ",
-                    &s.install_dir.display().to_string(),
-                    &font,
-                    max_w,
-                ),
-                theme::PARCHMENT,
-            ),
-            None => ("Folder: loading\u{2026}".to_owned(), theme::DIM_GOLD),
-        }
+        (19.5, status_rect.top())
     };
 
-    let rows = [
-        (d2r_text, d2r_color),
-        (sign_in_text, sign_in_color),
-        (mod_text, mod_color),
-        (fourth_text, fourth_color),
-    ];
-    let row_h = 19.5;
-    for (idx, (text, color)) in rows.into_iter().enumerate() {
-        let y = status_rect.top() + (idx as f32 + 0.5) * row_h;
+    for (idx, (raw_text, color)) in rows.into_iter().enumerate() {
+        let text = ellipsize_end(&painter, &raw_text, &font, max_w);
+        let y = start_y + (idx as f32 + 0.5) * row_h;
         theme::paint_shadowed_text(
             &painter,
             egui::pos2(status_rect.left(), y),
@@ -454,54 +407,16 @@ fn ellipsize_end(painter: &egui::Painter, text: &str, font: &FontId, max_w: f32)
     }
 }
 
-fn ellipsize_middle(
-    painter: &egui::Painter,
-    label_prefix: &str,
-    value: &str,
-    font: &FontId,
-    max_w: f32,
-) -> String {
-    let full = format!("{label_prefix}{value}");
-    if text_width(painter, &full, font) <= max_w {
-        return full;
-    }
-    const ELLIPSIS: &str = "\u{2026}";
-    let chars: Vec<char> = value.chars().collect();
-    if chars.len() <= 3 {
-        return ellipsize_end(painter, &full, font, max_w);
-    }
-    let mut lo = 0usize;
-    let mut hi = chars.len() - 1;
-    while lo < hi {
-        let mid = lo + (hi - lo).div_ceil(2);
-        let head_len = mid / 2;
-        let tail_len = mid - head_len;
-        let head: String = chars[..head_len].iter().collect();
-        let tail: String = chars[chars.len() - tail_len..].iter().collect();
-        let candidate = format!("{label_prefix}{head}{ELLIPSIS}{tail}");
-        if text_width(painter, &candidate, font) <= max_w {
-            lo = mid;
-        } else {
-            hi = mid - 1;
-        }
-    }
-    if lo == 0 {
-        return ellipsize_end(painter, &full, font, max_w);
-    }
-    let head_len = lo / 2;
-    let tail_len = lo - head_len;
-    let head: String = chars[..head_len].iter().collect();
-    let tail: String = chars[chars.len() - tail_len..].iter().collect();
-    format!("{label_prefix}{head}{ELLIPSIS}{tail}")
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
     use std::time::Instant;
 
     use launcher_core::brand::Brand;
-    use launcher_core::types::{D2rInstall, Status, WinePrefix};
+    use launcher_core::types::{
+        AvailableRelease, D2rBuildInfo, D2rInstall, LaunchConfig, PreflightWarning, SignInInfo,
+        SignInVerdict, Status, WinePrefix,
+    };
 
     use super::*;
 
@@ -537,39 +452,185 @@ mod tests {
         model
     }
 
-    #[test]
-    fn active_prefix_follows_settings_then_inferred_d2r_then_detected() {
+    fn healthy_model(platform_is_windows: bool, online: bool) -> Model {
         let mut m = test_model();
-        m.detection.prefixes = vec![
-            WinePrefix {
-                path: PathBuf::from("/pfx/first"),
-                source: "lutris".into(),
-                has_d2r: false,
-            },
-            WinePrefix {
-                path: PathBuf::from("/pfx/detected-d2r"),
-                source: "steam".into(),
-                has_d2r: true,
-            },
-        ];
-        assert_eq!(active_prefix(&m), Some(PathBuf::from("/pfx/detected-d2r")));
-
-        m.status.as_mut().unwrap().d2r = Some(D2rInstall {
-            path: PathBuf::from("/pfx/inferred/drive_c/Program Files (x86)/Diablo II Resurrected"),
-            source: "manual".into(),
-            build_info: None,
+        m.platform_is_windows = platform_is_windows;
+        let status = m.status.as_mut().unwrap();
+        status.d2r = Some(D2rInstall {
+            path: PathBuf::from("/d2r"),
+            source: "settings".into(),
+            build_info: Some(D2rBuildInfo {
+                version: "3.4.95032".into(),
+                build: "95032".into(),
+                branch: "osi".into(),
+                raw: String::new(),
+            }),
         });
-        assert_eq!(active_prefix(&m), Some(PathBuf::from("/pfx/inferred")));
+        status.sign_in = Some(SignInInfo {
+            verdict: SignInVerdict::Valid,
+            account_ts: Some(1_700_000_000),
+            age_days: Some(2),
+            message: "signed in (2 days old)".into(),
+        });
+        status.installed_version = Some("1.2.0".into());
+        status.available = online.then(|| AvailableRelease {
+            version: "1.2.0".into(),
+            name: "Example Mod 1.2.0".into(),
+            complete: true,
+            d2r: None,
+            launch: LaunchConfig::default(),
+            total_size: 1024,
+        });
+        m
+    }
 
-        m.settings.prefix = Some(PathBuf::from(""));
-        assert_eq!(active_prefix(&m), Some(PathBuf::from("/pfx/inferred")));
+    #[test]
+    fn native_linux_healthy_status_rows_are_clean_online_and_offline() {
+        for online in [true, false] {
+            let mut m = healthy_model(false, online);
+            m.detection.prefixes.push(WinePrefix {
+                path: PathBuf::from("/opt/pfx"),
+                source: "lutris".into(),
+                has_d2r: true,
+            });
+            m.settings.prefix = Some(PathBuf::from("/opt/pfx"));
 
-        m.settings.prefix = Some(PathBuf::from("/pfx/explicit"));
-        assert_eq!(active_prefix(&m), Some(PathBuf::from("/pfx/explicit")));
+            let rows = status_rows(&m);
+            assert_eq!(
+                rows,
+                vec![
+                    ("Diablo II: Resurrected 3.4.95032".into(), theme::PARCHMENT),
+                    ("Battle.net sign-in: Ready".into(), theme::OK),
+                    (
+                        "Installed: 1.2.0  \u{00b7}  Native Linux".into(),
+                        theme::PARCHMENT
+                    ),
+                ]
+            );
+            for (text, _) in &rows {
+                assert!(!text.contains("Wine prefix"), "{text}");
+                assert!(!text.contains("Prefix:"), "{text}");
+                assert!(!text.contains("Folder:"), "{text}");
+                assert!(!text.contains(", settings"), "{text}");
+            }
+        }
+    }
 
-        m.settings.prefix = None;
-        m.status.as_mut().unwrap().d2r = None;
-        m.detection.prefixes[1].has_d2r = false;
-        assert_eq!(active_prefix(&m), Some(PathBuf::from("/pfx/first")));
+    #[test]
+    fn windows_healthy_status_rows_are_clean_online_and_offline() {
+        let online_rows = status_rows(&healthy_model(true, true));
+        assert_eq!(
+            online_rows,
+            vec![
+                ("Diablo II: Resurrected 3.4.95032".into(), theme::PARCHMENT),
+                ("Battle.net sign-in: Ready".into(), theme::OK),
+                (
+                    "Installed: 1.2.0  \u{00b7}  Up to date".into(),
+                    theme::PARCHMENT
+                ),
+            ]
+        );
+
+        let offline_rows = status_rows(&healthy_model(true, false));
+        assert_eq!(
+            offline_rows,
+            vec![
+                ("Diablo II: Resurrected 3.4.95032".into(), theme::PARCHMENT),
+                ("Battle.net sign-in: Ready".into(), theme::OK),
+                ("Installed: 1.2.0".into(), theme::PARCHMENT),
+            ]
+        );
+
+        for (text, _) in online_rows.iter().chain(offline_rows.iter()) {
+            assert!(!text.contains("Native Linux"), "{text}");
+            assert!(!text.contains("Prefix:"), "{text}");
+            assert!(!text.contains("Wine"), "{text}");
+            assert!(!text.contains("Folder:"), "{text}");
+        }
+    }
+
+    #[test]
+    fn update_available_missing_sign_in_and_alerts_render_expected_rows() {
+        let mut m = healthy_model(false, true);
+        let status = m.status.as_mut().unwrap();
+        status.available.as_mut().unwrap().version = "1.3.0".into();
+        status.available.as_mut().unwrap().complete = false;
+        status.sign_in = Some(SignInInfo {
+            verdict: SignInVerdict::Missing,
+            account_ts: None,
+            age_days: None,
+            message: "no cookie found (open Settings)".into(),
+        });
+        m.last_action_error = Some("Install failed: network reset".into());
+
+        let rows = status_rows(&m);
+        assert_eq!(
+            rows,
+            vec![
+                ("Diablo II: Resurrected 3.4.95032".into(), theme::PARCHMENT),
+                (
+                    "Battle.net sign-in: no cookie found (open Settings)".into(),
+                    theme::WARN
+                ),
+                (
+                    "Installed: 1.2.0  \u{00b7}  Update: 1.3.0  \u{00b7}  Test package".into(),
+                    theme::GOLD
+                ),
+                ("Install failed: network reset".into(), theme::ERR),
+            ]
+        );
+
+        m.last_action_error = None;
+        m.status.as_mut().unwrap().game_running = true;
+        assert_eq!(
+            status_rows(&m).last(),
+            Some(&("Game is currently running".into(), theme::GOLD))
+        );
+
+        m.status.as_mut().unwrap().game_running = false;
+        m.status.as_mut().unwrap().foreign_install = true;
+        assert_eq!(
+            status_rows(&m).last(),
+            Some(&(
+                "Folder belongs to another product (open Settings)".into(),
+                theme::WARN
+            ))
+        );
+
+        m.status.as_mut().unwrap().foreign_install = false;
+        m.detection.warnings.push(PreflightWarning {
+            code: "warn".into(),
+            message: "Check graphics driver".into(),
+        });
+        assert_eq!(
+            status_rows(&m).last(),
+            Some(&("Check graphics driver".into(), theme::WARN))
+        );
+    }
+
+    #[test]
+    fn main_screen_renders_cleanly_for_native_linux_and_windows() {
+        for (platform_is_windows, with_error) in [(false, false), (true, false), (false, true)] {
+            let mut m = healthy_model(platform_is_windows, true);
+            if with_error {
+                m.last_action_error = Some("Refresh failed: connection timed out".into());
+            }
+            let textures = BrandTextures::new();
+            let mut actions = Vec::new();
+            let ctx = egui::Context::default();
+            let raw_input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(
+                    Pos2::ZERO,
+                    egui::vec2(CANVAS_W, CANVAS_H),
+                )),
+                ..Default::default()
+            };
+            let output = ctx.run_ui(raw_input, |ui| {
+                show(ui, &mut m, &textures, &mut actions);
+            });
+            assert!(!output.shapes.is_empty());
+            assert!(actions.is_empty());
+            output.drop_without_applying_deltas();
+        }
     }
 }

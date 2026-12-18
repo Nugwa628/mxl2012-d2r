@@ -1071,7 +1071,7 @@ fn status_sign_in_uses_selected_prefix_cookie_and_auth_overrides() {
     let sign_in = status.sign_in.expect("sign_in populated for selected prefix");
     assert_eq!(sign_in.verdict, SignInVerdict::Valid);
     assert_eq!(sign_in.account_ts, None);
-    assert_eq!(sign_in.message, "Ready (Battle.net sign-in detected from Wine prefix)");
+    assert_eq!(sign_in.message, "Ready");
 
     let missing_cookie = env.s.path("missing-saved-cookie.bin");
     let mut settings = launcher.settings();
@@ -1088,7 +1088,7 @@ fn status_sign_in_uses_selected_prefix_cookie_and_auth_overrides() {
     launcher.set_settings(settings).unwrap();
     let saved_status = launcher.status(false).unwrap().sign_in.unwrap();
     assert_eq!(saved_status.verdict, SignInVerdict::Valid);
-    assert_eq!(saved_status.message, "Ready (Battle.net cookie configured)");
+    assert_eq!(saved_status.message, "Ready");
     drop(launcher);
 
     let missing_cli_cookie = env.s.path("missing-cli-cookie.bin");
@@ -1105,7 +1105,7 @@ fn status_sign_in_uses_selected_prefix_cookie_and_auth_overrides() {
     let launcher = env.open_with(cli_ok_opts);
     let cli_ok = launcher.status(false).unwrap().sign_in.unwrap();
     assert_eq!(cli_ok.verdict, SignInVerdict::Valid);
-    assert_eq!(cli_ok.message, "Ready (Battle.net cookie configured)");
+    assert_eq!(cli_ok.message, "Ready");
 }
 
 #[test]
@@ -1151,4 +1151,25 @@ fn status_sign_in_populates_without_detected_d2r_folder() {
     assert!(status.d2r.is_none());
     assert_eq!(status.sign_in.unwrap().verdict, SignInVerdict::Missing);
     assert_eq!(launcher.detect().linux_auth.unwrap().cookie_path, AuthValueSource::Missing);
+}
+
+#[test]
+fn detect_uses_native_auth_warnings_pre_install_and_wine_warnings_only_for_exe_install() {
+    let env = Env::new("detect-pre-install-native-warnings");
+    let launcher = env.open();
+
+    let pre_install = launcher.detect();
+    let pre_codes: Vec<&str> = pre_install.warnings.iter().map(|w| w.code.as_str()).collect();
+    assert_eq!(pre_codes, ["cookie-path-missing", "machine-guid-missing", "volume-serial-missing"]);
+    assert!(!pre_codes.iter().any(|c| *c == "runner-missing" || *c == "d3d12core-missing"));
+
+    write_file(&env.client_file("client/d2r-client.exe"), b"MZ");
+    let wine_only = launcher.detect();
+    let wine_codes: Vec<&str> = wine_only.warnings.iter().map(|w| w.code.as_str()).collect();
+    assert_eq!(wine_codes, ["d3d12core-missing"]);
+
+    write_file(&env.client_file("client/d2r-client"), b"#!/bin/sh\nexit 0\n");
+    let native = launcher.detect();
+    let native_codes: Vec<&str> = native.warnings.iter().map(|w| w.code.as_str()).collect();
+    assert_eq!(native_codes, ["cookie-path-missing", "machine-guid-missing", "volume-serial-missing"]);
 }

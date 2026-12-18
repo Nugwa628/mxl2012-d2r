@@ -161,6 +161,7 @@ impl std::fmt::Debug for Action {
 pub struct Model {
     pub brand: Brand,
     pub data_dir: PathBuf,
+    pub platform_is_windows: bool,
     pub tab: Tab,
     pub status: Option<Status>,
     pub status_error: Option<String>,
@@ -192,6 +193,7 @@ impl Model {
         Self {
             brand,
             data_dir,
+            platform_is_windows: cfg!(windows),
             tab: Tab::Main,
             status: None,
             status_error: None,
@@ -352,9 +354,31 @@ impl Model {
         self.busy.is_some_and(Op::cancellable)
     }
 
-    /// Linux section: always off Windows, and on Windows only when prefixes or runners were found.
+    /// Linux section: hidden on Windows unless Wine prefixes or runners were explicitly supplied.
     pub fn show_linux_section(&self) -> bool {
-        !cfg!(windows) || !self.detection.prefixes.is_empty() || !self.detection.runners.is_empty()
+        !self.platform_is_windows
+            || !self.detection.prefixes.is_empty()
+            || !self.detection.runners.is_empty()
+    }
+
+    /// Legacy Wine controls: only on Linux when the install folder has a Windows-only `.exe` client without the native binary.
+    pub fn show_legacy_wine_controls(&self) -> bool {
+        self.show_linux_section()
+            && self
+                .status
+                .as_ref()
+                .is_some_and(|s| launcher_core::play_linux::is_wine_install(&s.install_dir))
+    }
+
+    /// Compact D2R line for the Main screen; never blocking.
+    pub fn d2r_summary(&self) -> String {
+        let Some(d2r) = self.status.as_ref().and_then(|s| s.d2r.as_ref()) else {
+            return "No Diablo II: Resurrected folder found yet. Pick one with Browse.".into();
+        };
+        match &d2r.build_info {
+            Some(b) => format!("Diablo II: Resurrected {}", b.version),
+            None => "Diablo II: Resurrected found (version unknown)".into(),
+        }
     }
 
     /// Info line about the selected D2R folder; never blocking.
@@ -363,14 +387,22 @@ impl Model {
             return "No Diablo II: Resurrected folder found yet. Pick one with Browse.".into();
         };
         match &d2r.build_info {
-            Some(b) => format!(
-                "Diablo II: Resurrected {} (build {}, {})",
-                b.version, b.build, d2r.source
-            ),
-            None => format!(
-                "Diablo II: Resurrected found via {} (version unknown)",
-                d2r.source
-            ),
+            Some(b) => format!("Diablo II: Resurrected {} (build {})", b.version, b.build),
+            None => "Diablo II: Resurrected found (version unknown)".into(),
+        }
+    }
+
+    pub fn main_sign_in_line(&self) -> (String, Tone) {
+        use launcher_core::types::SignInVerdict::*;
+        let Some(info) = self.status.as_ref().and_then(|s| s.sign_in.as_ref()) else {
+            return ("Battle.net sign-in: not checked".into(), Tone::Muted);
+        };
+        match info.verdict {
+            Valid => ("Battle.net sign-in: Ready".into(), Tone::Ok),
+            Expired | ClockSkew | Missing => {
+                (format!("Battle.net sign-in: {}", info.message), Tone::Warn)
+            }
+            Unknown => (format!("Battle.net sign-in: {}", info.message), Tone::Muted),
         }
     }
 
@@ -656,6 +688,211 @@ mod tests {
             let (line, tone) = model.sign_in_line();
             assert_eq!(line, format!("Battle.net sign-in: {message}"));
             assert_eq!(tone, expected_tone, "{verdict:?}");
+        }
+    }
+
+    fn test_brand() -> Brand {
+        Brand::from_str(
+            r#"{
+                "schemaVersion": 1, "productId": "example-mod", "displayName": "Example Mod",
+                "launcherName": "Example Mod Launcher", "exeBaseName": "Example-Mod-Launcher",
+                "userAgent": "Example-Mod-Launcher", "site": "https://example.invalid/example-mod/",
+                "defaultChannel": "stable", "channels": ["stable"], "dataFolder": "example-mod-launcher",
+                "installFolder": "Example Mod", "archiveBase": "example-mod", "requiredMods": ["example-mod"],
+                "links": { "homepage": "https://example.invalid/", "issues": "", "source": "" }
+            }"#,
+        )
+        .unwrap()
+    }
+
+    fn test_status(install_dir: PathBuf) -> Status {
+        Status {
+            launcher_version: "0.1.0".into(),
+            product_id: "example-mod".into(),
+            display_name: "Example Mod".into(),
+            site: "https://example.invalid/example-mod/".into(),
+            channel: "stable".into(),
+            install_dir,
+            installed_version: None,
+            foreign_install: false,
+            available: None,
+            offline_reason: None,
+            launcher_update: None,
+            d2r: None,
+            sign_in: None,
+            game_running: false,
+        }
+    }
+
+    struct TempDirGuard(PathBuf);
+
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn platform_is_windows_controls_show_linux_section() {
+        use launcher_core::types::{Runner, RunnerKind, WinePrefix};
+
+        let mut model = Model::new(test_brand(), PathBuf::from("/data"), Instant::now());
+        assert_eq!(model.platform_is_windows, cfg!(windows));
+
+        model.platform_is_windows = true;
+        assert!(!model.show_linux_section());
+
+        model.platform_is_windows = false;
+        assert!(model.show_linux_section());
+
+        model.platform_is_windows = true;
+        model.detection.prefixes.push(WinePrefix {
+            path: PathBuf::from("/opt/pfx"),
+            source: "lutris".into(),
+            has_d2r: false,
+        });
+        assert!(model.show_linux_section());
+
+        model.detection.prefixes.clear();
+        model.detection.runners.push(Runner {
+            kind: RunnerKind::Wine,
+            path: PathBuf::from("/usr/bin/wine"),
+            name: "wine".into(),
+            proton_path: None,
+        });
+        assert!(model.show_linux_section());
+    }
+
+    #[test]
+    fn show_legacy_wine_controls_only_for_linux_wine_only_install() {
+        let dir = std::env::temp_dir().join(format!(
+            "launcher-gui-model-wine-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let _guard = TempDirGuard(dir.clone());
+        let client_dir = dir.join("client");
+        std::fs::create_dir_all(&client_dir).unwrap();
+
+        let mut model = Model::new(test_brand(), PathBuf::from("/data"), Instant::now());
+        model.platform_is_windows = false;
+        assert!(!model.show_legacy_wine_controls());
+
+        model.status = Some(test_status(dir.clone()));
+        assert!(!model.show_legacy_wine_controls());
+
+        let native_bin = client_dir.join("d2r-client");
+        let wine_exe = client_dir.join("d2r-client.exe");
+
+        std::fs::write(&native_bin, b"").unwrap();
+        assert!(!model.show_legacy_wine_controls());
+
+        std::fs::write(&wine_exe, b"").unwrap();
+        assert!(!model.show_legacy_wine_controls());
+
+        std::fs::remove_file(&native_bin).unwrap();
+        assert!(model.show_legacy_wine_controls());
+
+        model.platform_is_windows = true;
+        assert!(!model.show_legacy_wine_controls());
+    }
+
+    #[test]
+    fn d2r_summary_and_info_omit_source_suffix() {
+        use launcher_core::types::{D2rBuildInfo, D2rInstall};
+
+        let mut model = Model::new(test_brand(), PathBuf::from("/data"), Instant::now());
+        assert_eq!(
+            model.d2r_summary(),
+            "No Diablo II: Resurrected folder found yet. Pick one with Browse."
+        );
+        assert_eq!(
+            model.d2r_info(),
+            "No Diablo II: Resurrected folder found yet. Pick one with Browse."
+        );
+
+        let mut status = test_status(PathBuf::from("/install"));
+        status.d2r = Some(D2rInstall {
+            path: PathBuf::from("/games/d2r"),
+            source: "settings".into(),
+            build_info: None,
+        });
+        model.status = Some(status);
+        assert_eq!(
+            model.d2r_summary(),
+            "Diablo II: Resurrected found (version unknown)"
+        );
+        assert_eq!(
+            model.d2r_info(),
+            "Diablo II: Resurrected found (version unknown)"
+        );
+
+        model.status.as_mut().unwrap().d2r.as_mut().unwrap().build_info = Some(D2rBuildInfo {
+            version: "1.6.78901".into(),
+            build: "78901".into(),
+            branch: "osi".into(),
+            raw: String::new(),
+        });
+        assert_eq!(model.d2r_summary(), "Diablo II: Resurrected 1.6.78901");
+        assert_eq!(
+            model.d2r_info(),
+            "Diablo II: Resurrected 1.6.78901 (build 78901)"
+        );
+        assert!(!model.d2r_summary().contains("settings"));
+        assert!(!model.d2r_info().contains("settings"));
+    }
+
+    #[test]
+    fn main_sign_in_line_normalizes_valid_and_keeps_warnings() {
+        use launcher_core::types::{SignInInfo, SignInVerdict};
+
+        let mut model = Model::new(test_brand(), PathBuf::from("/data"), Instant::now());
+        assert_eq!(
+            model.main_sign_in_line(),
+            ("Battle.net sign-in: not checked".into(), Tone::Muted)
+        );
+
+        model.status = Some(test_status(PathBuf::from("/install")));
+        assert_eq!(
+            model.main_sign_in_line(),
+            ("Battle.net sign-in: not checked".into(), Tone::Muted)
+        );
+
+        for message in ["Signed in to Battle.net today.", "Ready", "signed in (2 days old)"] {
+            model.status.as_mut().unwrap().sign_in = Some(SignInInfo {
+                verdict: SignInVerdict::Valid,
+                account_ts: None,
+                age_days: None,
+                message: message.into(),
+            });
+            assert_eq!(
+                model.main_sign_in_line(),
+                ("Battle.net sign-in: Ready".into(), Tone::Ok),
+                "{message}"
+            );
+        }
+
+        let cases = [
+            (SignInVerdict::Missing, "no cookie found", Tone::Warn),
+            (SignInVerdict::Expired, "sign-in expired", Tone::Warn),
+            (SignInVerdict::ClockSkew, "system clock mismatch", Tone::Warn),
+            (SignInVerdict::Unknown, "could not read cookie", Tone::Muted),
+        ];
+        for (verdict, message, expected_tone) in cases {
+            model.status.as_mut().unwrap().sign_in = Some(SignInInfo {
+                verdict,
+                account_ts: None,
+                age_days: None,
+                message: message.into(),
+            });
+            assert_eq!(
+                model.main_sign_in_line(),
+                (format!("Battle.net sign-in: {message}"), expected_tone),
+                "{verdict:?}"
+            );
         }
     }
 }

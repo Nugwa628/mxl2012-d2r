@@ -303,11 +303,11 @@ impl Launcher {
             self.state.settings.machine_guid.as_deref(),
             self.state.settings.volume_serial.as_deref(),
         );
-        let warnings = if play_linux::is_native_linux_install(&self.install_dir()) {
-            play_linux::native_auth_warnings(&linux_auth)
-        } else {
+        let warnings = if play_linux::is_wine_install(&self.install_dir()) {
             let runner = self.selected_runner(Some(&runners)).ok().flatten();
             wine::preflight_warnings(prefix.as_deref().unwrap_or(Path::new("")), runner.as_ref())
+        } else {
+            play_linux::native_auth_warnings(&linux_auth)
         };
         Detection { installs, prefixes, runners, warnings, linux_auth: Some(linux_auth) }
     }

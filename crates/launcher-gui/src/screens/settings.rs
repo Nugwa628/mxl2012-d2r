@@ -38,6 +38,57 @@ fn linux_auth_card(ui: &mut Ui, m: &mut Model, busy: bool, out: &mut Vec<Action>
             .num_columns(2)
             .spacing([14.0, 10.0])
             .show(ui, |ui| {
+                let chosen_prefix = m.settings.prefix.clone();
+                let prefix_text = match &chosen_prefix {
+                    None => "Automatic".to_string(),
+                    Some(p) => m
+                        .detection
+                        .prefixes
+                        .iter()
+                        .find(|d| d.path == *p)
+                        .map(prefix_label)
+                        .unwrap_or_else(|| p.display().to_string()),
+                };
+                ui.label("Battle.net prefix");
+                ui.vertical(|ui| {
+                    ui.add_enabled_ui(!busy, |ui| {
+                        ComboBox::from_id_salt("settings_prefix")
+                            .width(440.0)
+                            .selected_text(prefix_text)
+                            .show_ui(ui, |ui| {
+                                if ui
+                                    .selectable_label(chosen_prefix.is_none(), "Automatic")
+                                    .clicked()
+                                    && chosen_prefix.is_some()
+                                {
+                                    out.push(Action::SelectPrefix(None));
+                                }
+                                for p in &m.detection.prefixes {
+                                    if ui
+                                        .selectable_label(
+                                            chosen_prefix.as_ref() == Some(&p.path),
+                                            prefix_label(p),
+                                        )
+                                        .clicked()
+                                        && chosen_prefix.as_ref() != Some(&p.path)
+                                    {
+                                        out.push(Action::SelectPrefix(Some(p.path.clone())));
+                                    }
+                                }
+                            });
+                    });
+                    let prefix_note = if m.show_legacy_wine_controls() {
+                        "Used to auto-detect Battle.net sign-in and run this legacy Windows install through Wine."
+                    } else {
+                        "Read-only — used to auto-detect cookie.bin and Machine GUID from your Battle.net install. The game runs natively on Linux."
+                    };
+                    ui.add(
+                        egui::Label::new(RichText::new(prefix_note).small().color(theme::MUTED))
+                            .wrap(),
+                    );
+                });
+                ui.end_row();
+
                 ui.label("Cookie file");
                 ui.vertical(|ui| {
                     theme::badge(
@@ -168,7 +219,7 @@ fn linux_auth_card(ui: &mut Ui, m: &mut Model, busy: bool, out: &mut Vec<Action>
 }
 
 fn game_and_install_card(ui: &mut Ui, m: &mut Model, busy: bool, out: &mut Vec<Action>) {
-    let show_linux = m.show_linux_section();
+    let show_legacy_wine = m.show_legacy_wine_controls();
     card(ui, "Game & Installation", |ui| {
         egui::Grid::new("game_install_grid")
             .num_columns(2)
@@ -231,47 +282,7 @@ fn game_and_install_card(ui: &mut Ui, m: &mut Model, busy: bool, out: &mut Vec<A
                 });
                 ui.end_row();
 
-                if show_linux {
-                    let chosen_prefix = m.settings.prefix.clone();
-                    let prefix_text = match &chosen_prefix {
-                        None => "Automatic".to_string(),
-                        Some(p) => m
-                            .detection
-                            .prefixes
-                            .iter()
-                            .find(|d| d.path == *p)
-                            .map(prefix_label)
-                            .unwrap_or_else(|| p.display().to_string()),
-                    };
-                    ui.label("Wine prefix");
-                    ui.add_enabled_ui(!busy, |ui| {
-                        ComboBox::from_id_salt("settings_prefix")
-                            .width(400.0)
-                            .selected_text(prefix_text)
-                            .show_ui(ui, |ui| {
-                                if ui
-                                    .selectable_label(chosen_prefix.is_none(), "Automatic")
-                                    .clicked()
-                                    && chosen_prefix.is_some()
-                                {
-                                    out.push(Action::SelectPrefix(None));
-                                }
-                                for p in &m.detection.prefixes {
-                                    if ui
-                                        .selectable_label(
-                                            chosen_prefix.as_ref() == Some(&p.path),
-                                            prefix_label(p),
-                                        )
-                                        .clicked()
-                                        && chosen_prefix.as_ref() != Some(&p.path)
-                                    {
-                                        out.push(Action::SelectPrefix(Some(p.path.clone())));
-                                    }
-                                }
-                            });
-                    });
-                    ui.end_row();
-
+                if show_legacy_wine {
                     let chosen_runner = m.selected_runner();
                     let runner_text = match &chosen_runner {
                         RunnerChoice::Auto => "Automatic".to_string(),
@@ -361,7 +372,7 @@ fn game_and_install_card(ui: &mut Ui, m: &mut Model, busy: bool, out: &mut Vec<A
                 ui.end_row();
             });
 
-        if show_linux && !m.detection.warnings.is_empty() {
+        if show_legacy_wine && !m.detection.warnings.is_empty() {
             ui.add_space(4.0);
             for warning in &m.detection.warnings {
                 theme::status_line(ui, &format!("Note: {}", warning.message), Tone::Warn);
@@ -542,4 +553,308 @@ pub fn show(ui: &mut Ui, m: &mut Model, out: &mut Vec<Action>) {
             ui.add_space(10.0);
             about_card(ui, m, out);
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+    use egui::{Frame, Margin, Pos2, Rect, Shape};
+    use launcher_core::brand::Brand;
+    use launcher_core::types::{PreflightWarning, Status};
+
+    use super::*;
+
+    struct TempDirGuard(PathBuf);
+
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn unique_temp_dir(label: &str) -> TempDirGuard {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "launcher-gui-settings-{label}-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        TempDirGuard(dir)
+    }
+
+    fn test_brand() -> Brand {
+        Brand::from_str(
+            r#"{
+                "schemaVersion": 1, "productId": "example-mod", "displayName": "Example Mod",
+                "launcherName": "Example Mod Launcher", "exeBaseName": "Example-Mod-Launcher",
+                "userAgent": "Example-Mod-Launcher", "site": "https://example.invalid/example-mod/",
+                "defaultChannel": "stable", "channels": ["stable"], "dataFolder": "example-mod-launcher",
+                "installFolder": "Example Mod", "archiveBase": "example-mod", "requiredMods": ["example-mod"],
+                "links": { "homepage": "https://example.invalid/", "issues": "", "source": "" }
+            }"#,
+        )
+        .unwrap()
+    }
+
+    fn test_status(install_dir: PathBuf) -> Status {
+        Status {
+            launcher_version: "0.1.0".into(),
+            product_id: "example-mod".into(),
+            display_name: "Example Mod".into(),
+            site: "https://example.invalid/example-mod/".into(),
+            channel: "stable".into(),
+            install_dir,
+            installed_version: None,
+            foreign_install: false,
+            available: None,
+            offline_reason: None,
+            launcher_update: None,
+            d2r: None,
+            sign_in: None,
+            game_running: false,
+        }
+    }
+
+    fn collect_shape_texts(shape: &Shape, texts: &mut Vec<String>, max_right: &mut f32) {
+        match shape {
+            Shape::Text(text) => {
+                texts.push(text.galley.job.text.clone());
+                *max_right = max_right.max(text.pos.x + text.galley.rect.right());
+            }
+            Shape::Vec(shapes) => {
+                for child in shapes {
+                    collect_shape_texts(child, texts, max_right);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn render_settings(model: &mut Model) -> (Vec<String>, f32) {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(960.0, 640.0))),
+            ..Default::default()
+        };
+        let mut actions = Vec::new();
+        let mut last_shapes = Vec::new();
+        for _ in 0..2 {
+            let mut output = ctx.run_ui(raw.clone(), |ui| {
+                egui::CentralPanel::default()
+                    .frame(
+                        Frame::NONE
+                            .fill(theme::BG)
+                            .inner_margin(Margin::symmetric(18, 12)),
+                    )
+                    .show(ui, |ui| {
+                        show(ui, model, &mut actions);
+                    });
+            });
+            output.textures_delta.clear();
+            last_shapes = output.shapes;
+        }
+        let mut texts = Vec::new();
+        let mut max_right = 0.0_f32;
+        for clipped in &last_shapes {
+            collect_shape_texts(&clipped.shape, &mut texts, &mut max_right);
+        }
+        (texts, max_right)
+    }
+
+    fn text_index(texts: &[String], needle: &str) -> Option<usize> {
+        texts.iter().position(|t| t.contains(needle))
+    }
+
+    fn has_text(texts: &[String], needle: &str) -> bool {
+        texts.iter().any(|t| t.contains(needle))
+    }
+
+    #[test]
+    fn native_linux_settings_shows_battle_net_prefix_and_hides_wine_controls() {
+        let temp = unique_temp_dir("native-linux");
+        let client_dir = temp.0.join("client");
+        std::fs::create_dir_all(&client_dir).unwrap();
+        std::fs::write(client_dir.join("d2r-client"), b"").unwrap();
+
+        let mut model = Model::new(test_brand(), PathBuf::from("/data"), Instant::now());
+        model.platform_is_windows = false;
+        model.status = Some(test_status(temp.0.clone()));
+        model.detection.warnings.push(PreflightWarning {
+            code: "wine-preflight".into(),
+            message: "Legacy Wine runner warning".into(),
+        });
+        model.sync_edits();
+
+        let (texts, max_right) = render_settings(&mut model);
+
+        for expected in [
+            "Linux Battle.net login",
+            "Battle.net prefix",
+            "Read-only — used to auto-detect cookie.bin",
+            "Cookie file",
+            "Machine GUID",
+            "Volume serial",
+            "Game & Installation",
+            "D2R folder",
+            "Install folder",
+        ] {
+            assert!(
+                has_text(&texts, expected),
+                "expected {expected:?} in rendered texts: {texts:?}"
+            );
+        }
+        for forbidden in [
+            "Wine prefix",
+            "Wine runner",
+            "Set up prefix",
+            "Legacy Wine runner warning",
+        ] {
+            assert!(
+                !has_text(&texts, forbidden),
+                "did not expect {forbidden:?} in rendered texts: {texts:?}"
+            );
+        }
+        assert!(
+            text_index(&texts, "Battle.net prefix") < text_index(&texts, "Cookie file"),
+            "Battle.net prefix should appear above Cookie file: {texts:?}"
+        );
+        assert!(
+            max_right <= 926.0,
+            "settings text overflowed card inner width (926px): max_right={max_right}"
+        );
+    }
+
+    #[test]
+    fn pre_install_linux_settings_hides_wine_controls() {
+        let temp = unique_temp_dir("pre-install-linux");
+        let mut model = Model::new(test_brand(), PathBuf::from("/data"), Instant::now());
+        model.platform_is_windows = false;
+        model.status = Some(test_status(temp.0.clone()));
+        model.sync_edits();
+
+        let (texts, max_right) = render_settings(&mut model);
+
+        for expected in [
+            "Linux Battle.net login",
+            "Battle.net prefix",
+            "Read-only — used to auto-detect cookie.bin",
+            "Cookie file",
+            "Machine GUID",
+            "Volume serial",
+            "Game & Installation",
+            "D2R folder",
+            "Install folder",
+        ] {
+            assert!(
+                has_text(&texts, expected),
+                "expected {expected:?} in rendered texts: {texts:?}"
+            );
+        }
+        for forbidden in ["Wine prefix", "Wine runner", "Set up prefix"] {
+            assert!(
+                !has_text(&texts, forbidden),
+                "did not expect {forbidden:?} in rendered texts: {texts:?}"
+            );
+        }
+        assert!(
+            text_index(&texts, "Battle.net prefix") < text_index(&texts, "Cookie file"),
+            "Battle.net prefix should appear above Cookie file: {texts:?}"
+        );
+        assert!(
+            max_right <= 926.0,
+            "settings text overflowed card inner width (926px): max_right={max_right}"
+        );
+    }
+
+    #[test]
+    fn legacy_wine_only_linux_settings_shows_wine_runner_and_setup_prefix() {
+        let temp = unique_temp_dir("legacy-wine");
+        let client_dir = temp.0.join("client");
+        std::fs::create_dir_all(&client_dir).unwrap();
+        std::fs::write(client_dir.join("d2r-client.exe"), b"").unwrap();
+
+        let mut model = Model::new(test_brand(), PathBuf::from("/data"), Instant::now());
+        model.platform_is_windows = false;
+        model.status = Some(test_status(temp.0.clone()));
+        model.detection.warnings.push(PreflightWarning {
+            code: "wine-preflight".into(),
+            message: "Legacy Wine runner warning".into(),
+        });
+        model.sync_edits();
+
+        let (texts, max_right) = render_settings(&mut model);
+
+        for expected in [
+            "Linux Battle.net login",
+            "Battle.net prefix",
+            "Wine runner",
+            "Set up prefix",
+            "Legacy Wine runner warning",
+        ] {
+            assert!(
+                has_text(&texts, expected),
+                "expected {expected:?} in rendered texts: {texts:?}"
+            );
+        }
+        assert!(
+            !has_text(&texts, "Wine prefix"),
+            "did not expect \"Wine prefix\" in rendered texts: {texts:?}"
+        );
+        assert!(
+            text_index(&texts, "Battle.net prefix") < text_index(&texts, "Cookie file"),
+            "Battle.net prefix should appear above Cookie file: {texts:?}"
+        );
+        assert!(
+            max_right <= 926.0,
+            "settings text overflowed card inner width (926px): max_right={max_right}"
+        );
+    }
+
+    #[test]
+    fn windows_settings_shows_core_cards_and_hides_linux_and_wine_controls() {
+        let mut model = Model::new(test_brand(), PathBuf::from("/data"), Instant::now());
+        model.platform_is_windows = true;
+        model.status = Some(test_status(PathBuf::from("/install")));
+        model.sync_edits();
+
+        let (texts, max_right) = render_settings(&mut model);
+
+        for expected in [
+            "Game & Installation",
+            "D2R folder",
+            "Install folder",
+            "Download",
+            "Maintenance",
+            "About",
+        ] {
+            assert!(
+                has_text(&texts, expected),
+                "expected {expected:?} in rendered texts: {texts:?}"
+            );
+        }
+        for forbidden in [
+            "Linux Battle.net login",
+            "Battle.net prefix",
+            "Wine prefix",
+            "Wine runner",
+            "Set up prefix",
+            "Cookie file",
+            "Machine GUID",
+            "Volume serial",
+        ] {
+            assert!(
+                !has_text(&texts, forbidden),
+                "did not expect {forbidden:?} in rendered texts: {texts:?}"
+            );
+        }
+        assert!(
+            max_right <= 926.0,
+            "settings text overflowed card inner width (926px): max_right={max_right}"
+        );
+    }
 }

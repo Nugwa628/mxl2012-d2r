@@ -13,9 +13,9 @@ use launcher_core::launch::SCRUB_ENV;
 use launcher_core::platform::Platform;
 use launcher_core::play_linux::{
     cmdline_matches_install, detect_installs_in, is_native_linux_install, is_native_linux_server,
-    native_auth_warnings, plan_play_in, plan_verify_data_in, resolve_auth_prefix_in,
-    resolve_linux_auth_in, sign_in_info_in, summarize_linux_auth_in, LinuxPlatform,
-    DEFAULT_DLL_OVERRIDES,
+    is_wine_install, native_auth_warnings, plan_play_in, plan_verify_data_in,
+    resolve_auth_prefix_in, resolve_linux_auth_in, sign_in_info_in, summarize_linux_auth_in,
+    LinuxPlatform, DEFAULT_DLL_OVERRIDES,
 };
 use launcher_core::prefixes::{self, discover_prefixes_in};
 use launcher_core::types::{
@@ -1092,7 +1092,7 @@ fn sign_in_info_in_detects_cookie_and_credentials_from_selected_prefix_without_u
     let info = sign_in_info_in(&HostEnv::default(), &req, 1_800_000_000).unwrap();
     assert_eq!(info.verdict, SignInVerdict::Valid);
     assert_eq!(info.account_ts, None);
-    assert_eq!(info.message, "Ready (Battle.net sign-in detected from Wine prefix)");
+    assert_eq!(info.message, "Ready");
 }
 
 #[test]
@@ -1126,7 +1126,7 @@ fn sign_in_info_in_discovers_prefix_from_wineprefix_env_when_d2r_is_standalone()
     };
     let info = sign_in_info_in(&env, &req, 1_800_000_000).unwrap();
     assert_eq!(info.verdict, SignInVerdict::Valid);
-    assert_eq!(info.message, "Ready (Battle.net sign-in detected from Wine prefix)");
+    assert_eq!(info.message, "Ready");
 }
 
 #[test]
@@ -1151,7 +1151,7 @@ fn sign_in_info_in_handles_explicit_cookie_override_existing_missing_and_invalid
     };
     let ok = sign_in_info_in(&HostEnv::default(), &req, 1_800_000_000).unwrap();
     assert_eq!(ok.verdict, SignInVerdict::Valid);
-    assert_eq!(ok.message, "Ready (Battle.net cookie configured)");
+    assert_eq!(ok.message, "Ready");
 
     let missing_path = tmp.path().join("does-not-exist-cookie.bin");
     let mut missing_req = req.clone();
@@ -1280,11 +1280,16 @@ fn sign_in_info_in_native_install_requires_cookie_even_with_fresh_user_reg() {
     let missing = sign_in_info_in(&HostEnv::default(), &req, ts + 3 * day).unwrap();
     assert_eq!(missing.verdict, SignInVerdict::Missing);
     assert_eq!(missing.account_ts, Some(ts));
-    assert!(missing.message.contains("cookie.bin"), "{}", missing.message);
+    assert_eq!(
+        missing.message,
+        "No Battle.net cookie.bin found in the selected prefix. Start Diablo II: Resurrected once through Battle.net or set Cookie file in Settings."
+    );
+    assert!(!missing.message.contains("Wine prefix"), "{}", missing.message);
 
     write_prefix_auth(&prefix, "player", None, None, true);
     let valid = sign_in_info_in(&HostEnv::default(), &req, ts + 3 * day).unwrap();
     assert_eq!(valid.verdict, SignInVerdict::Valid);
+    assert_eq!(valid.message, "Ready");
 
     let no_prefix_req = PlayRequest { prefix: None, ..req };
     assert!(sign_in_info_in(&HostEnv::default(), &no_prefix_req, ts + 3 * day).is_none());
@@ -1323,9 +1328,127 @@ fn sign_in_info_in_wine_install_uses_user_reg_and_does_not_require_windows_seria
     let cookie_only = sign_in_info_in(&HostEnv::default(), &req, ts + 3 * day).unwrap();
     assert_eq!(cookie_only.verdict, SignInVerdict::Valid);
     assert_eq!(cookie_only.account_ts, None);
+    assert_eq!(cookie_only.message, "Ready");
+
+    let cookie_override = tmp.path().join("override-cookie.bin");
+    fs::write(&cookie_override, b"synthetic").unwrap();
+    let override_req = PlayRequest { cookie_path: Some(cookie_override), ..req.clone() };
+    let override_info = sign_in_info_in(&HostEnv::default(), &override_req, ts + 3 * day).unwrap();
+    assert_eq!(override_info.verdict, SignInVerdict::Valid);
+    assert_eq!(override_info.message, "Ready");
 
     let no_prefix_req = PlayRequest { prefix: None, ..req };
     assert!(sign_in_info_in(&HostEnv::default(), &no_prefix_req, ts + 3 * day).is_none());
+}
+
+#[test]
+fn is_wine_install_is_true_only_for_exe_without_native_binary() {
+    let tmp = tempfile::tempdir().unwrap();
+    let empty = tmp.path().join("empty");
+    assert!(!is_wine_install(&empty));
+    fs::create_dir_all(empty.join("client")).unwrap();
+    assert!(!is_wine_install(&empty));
+
+    let native_only = tmp.path().join("native-only");
+    make_executable(&native_only.join("client/d2r-client"));
+    assert!(is_native_linux_install(&native_only));
+    assert!(!is_wine_install(&native_only));
+
+    let exe_only = tmp.path().join("exe-only");
+    touch(&exe_only.join("client/d2r-client.exe"));
+    assert!(!is_native_linux_install(&exe_only));
+    assert!(is_wine_install(&exe_only));
+
+    let both = tmp.path().join("both");
+    make_executable(&both.join("client/d2r-client"));
+    touch(&both.join("client/d2r-client.exe"));
+    assert!(is_native_linux_install(&both));
+    assert!(!is_wine_install(&both));
+}
+
+#[test]
+fn sign_in_info_in_never_mentions_wine_prefix() {
+    let tmp = tempfile::tempdir().unwrap();
+    let env = HostEnv::default();
+    let now = 1_800_000_000;
+
+    let native_install = tmp.path().join("native");
+    make_executable(&native_install.join("client/d2r-client"));
+    let pre_install = tmp.path().join("pre-install");
+    let wine_install = tmp.path().join("wine");
+    touch(&wine_install.join("client/d2r-client.exe"));
+
+    let empty_pfx = tmp.path().join("empty-pfx");
+    make_prefix(&empty_pfx);
+    let full_pfx = tmp.path().join("full-pfx");
+    make_prefix(&full_pfx);
+    write_prefix_auth(
+        &full_pfx,
+        "player",
+        Some("11111111-2222-3333-4444-555555555555"),
+        Some("12345678"),
+        true,
+    );
+    let cookie = tmp.path().join("cookie.bin");
+    fs::write(&cookie, b"synthetic").unwrap();
+
+    let base = PlayRequest {
+        install_dir: pre_install.clone(),
+        d2r_dir: PathBuf::new(),
+        data_dir: PathBuf::new(),
+        launch: LaunchConfig::default(),
+        prefix: None,
+        runner: None,
+        cookie_path: None,
+        machine_guid: None,
+        volume_serial: None,
+        dry_run: true,
+    };
+
+    let cases = [
+        PlayRequest { install_dir: native_install.clone(), prefix: Some(empty_pfx.clone()), ..base.clone() },
+        PlayRequest {
+            install_dir: native_install.clone(),
+            machine_guid: Some("11111111-2222-3333-4444-555555555555".into()),
+            ..base.clone()
+        },
+        PlayRequest {
+            install_dir: pre_install.clone(),
+            volume_serial: Some("12345678".into()),
+            ..base.clone()
+        },
+        PlayRequest { install_dir: native_install.clone(), prefix: Some(full_pfx.clone()), ..base.clone() },
+        PlayRequest {
+            install_dir: native_install,
+            cookie_path: Some(cookie.clone()),
+            machine_guid: Some("11111111-2222-3333-4444-555555555555".into()),
+            volume_serial: Some("12345678".into()),
+            ..base.clone()
+        },
+        PlayRequest { install_dir: wine_install.clone(), prefix: Some(full_pfx), ..base.clone() },
+        PlayRequest {
+            install_dir: wine_install,
+            prefix: Some(empty_pfx),
+            cookie_path: Some(cookie),
+            ..base
+        },
+    ];
+
+    let native_no_pfx = sign_in_info_in(&env, &cases[1], now).unwrap();
+    assert_eq!(
+        native_no_pfx.message,
+        "No Battle.net cookie file found. Configure Cookie file or Battle.net prefix in Settings."
+    );
+    let pre_no_pfx = sign_in_info_in(&env, &cases[2], now).unwrap();
+    assert_eq!(
+        pre_no_pfx.message,
+        "No Battle.net cookie file found. Configure Cookie file or Battle.net prefix in Settings."
+    );
+
+    for req in &cases {
+        let info = sign_in_info_in(&env, req, now).expect("case should produce sign-in info");
+        assert!(!info.message.contains("Wine prefix"), "{}", info.message);
+    }
 }
 
 #[test]
