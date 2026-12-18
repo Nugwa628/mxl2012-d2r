@@ -99,10 +99,10 @@ def relative_dir_path(path):
 _BRAND_KEYS = {
     "schemaVersion", "productId", "displayName", "launcherName", "exeBaseName", "userAgent", "site", "backupSites",
     "siteMoves", "defaultChannel", "channels", "dataFolder", "installFolder", "archiveBase", "requiredMods",
-    "playerData", "allowedDlls", "protectedPaths", "links", "assets",
+    "playerData", "allowedDlls", "protectedPaths", "links", "footerCredit", "assets",
 }
 _BRAND_REQUIRED = _BRAND_KEYS - {"backupSites", "siteMoves", "requiredMods", "playerData", "allowedDlls",
-                                 "protectedPaths", "links", "assets"}
+                                 "protectedPaths", "links", "footerCredit", "assets"}
 _BRAND_ASSET_KEYS = {"backgroundPng", "panelPng", "titleFont", "bodyFont", "iconIco"}
 
 
@@ -195,6 +195,9 @@ def brand_problems(brand):
     if not isinstance(links, dict) or set(links) - {"homepage", "issues", "source"} \
             or not all(isinstance(v, str) for v in links.values()):
         problems.append("links must hold only the text fields homepage, issues and source")
+    footer_credit = brand.get("footerCredit", "")
+    if not isinstance(footer_credit, str) or any(is_control(c) for c in footer_credit):
+        problems.append("footerCredit must be text without control characters")
     if "assets" in brand:
         assets = brand["assets"]
         if not isinstance(assets, dict):

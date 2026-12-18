@@ -445,6 +445,10 @@ class BrandFile(unittest.TestCase):
         self.assertEqual((brand["dataFolder"], brand["installFolder"]), ("median-xl-2012-launcher", "Median XL 2012"))
         self.assertEqual(brand["playerData"], [])
         self.assertEqual(brand["links"], {"homepage": "", "issues": "", "source": ""})
+        self.assertEqual(
+            brand["footerCredit"],
+            "Median XL 2012 by Brother Laz. Diablo II by Blizzard Entertainment. Not affiliated with Blizzard.",
+        )
         self.assertEqual(brand["assets"], {
             "backgroundPng": "res/background.png",
             "panelPng": "res/popup-window.png",
@@ -482,7 +486,7 @@ class BrandFile(unittest.TestCase):
             "dataFolder": "Median XL 2012", "site": "ftp://x", "siteMoves": [{"hostSha256": "00", "to": "a/b"}],
             "defaultChannel": "beta", "requiredMods": ["a/b"], "playerData": ["x/y"],
             "allowedDlls": [{"path": "client/a.dll", "sha256": "A" * 64}], "protectedPaths": [""],
-            "links": {"extra": ""},
+            "links": {"extra": ""}, "footerCredit": "line1\nline2",
         }
         for key, value in bad.items():
             with self.subTest(key=key):
@@ -492,6 +496,15 @@ class BrandFile(unittest.TestCase):
         self.assertTrue(common.brand_problems({**self.brand, "extra": 1}))
         self.assertTrue(common.brand_problems({k: v for k, v in self.brand.items() if k != "site"}))
         self.assertTrue(common.brand_problems([]))
+
+    def test_footer_credit_validation(self):
+        without_footer = {k: v for k, v in self.brand.items() if k != "footerCredit"}
+        self.assertEqual(common.brand_problems(without_footer), [])
+        self.assertEqual(common.brand_problems({**without_footer, "footerCredit": ""}), [])
+        self.assertEqual(common.brand_problems({**without_footer, "footerCredit": "Original mod by Test Author."}), [])
+        for bad_value in (None, 123, [], {}, "bad\nline", "bad\x07bell"):
+            with self.subTest(bad_value=bad_value):
+                self.assertTrue(common.brand_problems({**without_footer, "footerCredit": bad_value}))
 
     def test_assets_validation(self):
         without_assets = {k: v for k, v in self.brand.items() if k != "assets"}
