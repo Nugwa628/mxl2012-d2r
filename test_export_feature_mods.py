@@ -327,7 +327,12 @@ class FeatureContentTests(Base):
         self.assertEqual(ex.CATALOG_REL, "data/devmenu/catalog.tsv")
         self.assertTrue(ex.parse_catalog(data.decode())["ok"])
         meta = self.manifest("dev-menu")
-        self.assertEqual(meta["keybinds"][0]["default"], "F12")
+        self.assertEqual(meta["keybinds"], [{"id": "dev-menu", "label": "Developer Menu", "default": "Ctrl+F12", "secondary_default": "F12"}])
+        self.assertEqual(meta["config"]["dev-menu"]["uber_levels"], [
+            {"name": "Hidden Grove", "level_id": 59, "entry_level_id": 55, "portal": False, "map_only": False},
+            {"name": "Sunless Isle", "level_id": 116, "entry_level_id": 115, "portal": False, "map_only": False},
+            {"name": "Sunless Isle", "level_id": 125, "entry_level_id": 111, "portal": True, "map_only": True},
+        ])
         self.assertIn("MIT", meta["license"])
 
     def test_only_the_dev_menu_ships_data_files(self):
@@ -465,6 +470,11 @@ class SourceDriftTests(Base):
         (self.src / "work/mod/data/sample-devmenu/catalog.tsv").unlink()
         self.assert_refused_without_output("catalog")
 
+    def test_catalog_without_ubers_refuses_export(self):
+        no_ubers = "\n".join(line for line in CATALOG_SAMPLE.splitlines() if not line.startswith("U\t")) + "\n"
+        (self.src / "work/mod/data/sample-devmenu/catalog.tsv").write_text(no_ubers, encoding="utf-8")
+        self.assert_refused_without_output("uber levels")
+
     def test_type_filter_drift_is_detected(self):
         misc = self.src / "work/mod/data/global/excel/misc.txt"
         misc.write_text(misc.read_text().replace("\t&01\tasaa", "\t&01\tother"))
@@ -589,6 +599,12 @@ class VerifyTests(Base):
         self.export()
         self.rewrite("belt-refill", lambda m: m["keybinds"][0].pop("label"))
         self.assertTrue(any("keybinds[0].label" in e for e in self.errors("belt-refill")))
+        self.export()
+        self.rewrite("dev-menu", lambda m: m["keybinds"][0].__setitem__("secondary_default", 12))
+        self.assertTrue(any("keybinds[0].secondary_default" in e for e in self.errors("dev-menu")))
+        self.export()
+        self.rewrite("belt-refill", lambda m: m["keybinds"][0].__setitem__("secondary_default", "Alt+F9"))
+        self.assertEqual(self.errors("belt-refill"), [])
 
     def test_verify_fails_when_the_builtin_is_not_enabled(self):
         self.rewrite("combat-telemetry", lambda m: m["config"]["combat-telemetry"].__setitem__("enabled", False))
@@ -689,6 +705,29 @@ class VerifyTests(Base):
         self.assertEqual(errors_for("250"), [])
         self.assertEqual(errors_for("2147483647"), [])
 
+    def test_verify_fails_for_bad_dev_menu_uber_levels(self):
+        def bad(mutate):
+            self.export()
+            self.rewrite("dev-menu", lambda m: mutate(m["config"]["dev-menu"]))
+            return self.errors("dev-menu")
+        self.assertTrue(any("uber_levels" in e for e in bad(lambda c: c.pop("uber_levels"))))
+        self.assertTrue(any("uber_levels" in e for e in bad(lambda c: c.__setitem__("uber_levels", []))))
+        self.assertTrue(any("uber_levels[0]" in e for e in bad(lambda c: c.__setitem__("uber_levels", ["bad"]))))
+        self.assertTrue(any("unknown keys ['extra']" in e for e in bad(lambda c: c["uber_levels"][0].__setitem__("extra", 1))))
+        self.assertTrue(any("uber_levels[0].name" in e for e in bad(lambda c: c["uber_levels"][0].__setitem__("name", ""))))
+        self.assertTrue(any("uber_levels[0].name" in e for e in bad(lambda c: c["uber_levels"][0].__setitem__("name", "   "))))
+        self.assertTrue(any("uber_levels[0].name" in e for e in bad(lambda c: c["uber_levels"][0].__setitem__("name", 123))))
+        for invalid_id in (0, 65536, True, "59"):
+            self.assertTrue(any("uber_levels[0].level_id" in e for e in bad(lambda c, v=invalid_id: c["uber_levels"][0].__setitem__("level_id", v))), invalid_id)
+            self.assertTrue(any("uber_levels[0].entry_level_id" in e for e in bad(lambda c, v=invalid_id: c["uber_levels"][0].__setitem__("entry_level_id", v))), invalid_id)
+        self.assertTrue(any("duplicate level_id" in e for e in bad(lambda c: c["uber_levels"].append(dict(c["uber_levels"][0])))))
+        for invalid_bool in (0, 1, "true"):
+            self.assertTrue(any("uber_levels[0].portal" in e for e in bad(lambda c, v=invalid_bool: c["uber_levels"][0].__setitem__("portal", v))), invalid_bool)
+            self.assertTrue(any("uber_levels[0].map_only" in e for e in bad(lambda c, v=invalid_bool: c["uber_levels"][0].__setitem__("map_only", v))), invalid_bool)
+        self.assertTrue(any("does not match" in e for e in bad(lambda c: c["uber_levels"].pop())))
+        self.assertTrue(any("does not match" in e for e in bad(lambda c: c["uber_levels"][0].__setitem__("portal", True))))
+        self.assertTrue(any("does not match" in e for e in bad(lambda c: c["uber_levels"][0].__setitem__("name", "Wrong Name"))))
+
     def test_verify_fails_for_stray_and_missing_files(self):
         (self.pkg("player-pages") / "extra.txt").write_text("x")
         self.assertTrue(any("unexpected package files" in e and "extra.txt" in e for e in self.errors("player-pages")))
@@ -728,7 +767,8 @@ class ConfigRuleUnitTests(unittest.TestCase):
         for field in ("id", "name", "version", "side", "builtin_plugin", "config", "license", "credits", "keybinds", "authors", "description"):
             self.assertIn(field, ex.MANIFEST_FIELDS)
         self.assertEqual(ex.CREDIT_FIELDS, {"name", "role", "license", "url"})
-        self.assertEqual(ex.KEYBIND_FIELDS, {"id", "label", "default"})
+        self.assertEqual(ex.KEYBIND_FIELDS, {"id", "label", "default", "secondary_default"})
+        self.assertEqual(ex.UBER_LEVEL_FIELDS, {"name", "level_id", "entry_level_id", "portal", "map_only"})
 
     def test_u8_helper_rejects_bools_and_floats(self):
         self.assertTrue(ex._is_u8(0) and ex._is_u8(255))
@@ -809,6 +849,30 @@ class RealSourceTests(unittest.TestCase):
         self.assertTrue(all(len(row) == 120 for row in cat["thresholds"].values()))
         self.assertGreater(len(cat["items"]), 1000)
         self.assertGreater(len(cat["kits"]), 100)
+
+    def test_real_dev_menu_keybinds_and_all_16_uber_levels(self):
+        meta = tomllib.loads((self.out / "median-xl-2012-dev-menu" / ex.MARKER).read_text())
+        self.assertEqual(meta["keybinds"], [{"id": "dev-menu", "label": "Developer Menu", "default": "Ctrl+F12", "secondary_default": "F12"}])
+        cfg = meta["config"]["dev-menu"]
+        self.assertIs(cfg["enabled"], True)
+        self.assertEqual(cfg["uber_levels"], [
+            {"name": "Duncraig", "level_id": 13, "entry_level_id": 9, "portal": False, "map_only": False},
+            {"name": "Cathedral of Vanity", "level_id": 14, "entry_level_id": 10, "portal": False, "map_only": False},
+            {"name": "Infernal Cave", "level_id": 16, "entry_level_id": 12, "portal": False, "map_only": False},
+            {"name": "Ureh", "level_id": 18, "entry_level_id": 17, "portal": False, "map_only": False},
+            {"name": "Fauztinville", "level_id": 59, "entry_level_id": 55, "portal": False, "map_only": False},
+            {"name": "Tran Athulua", "level_id": 60, "entry_level_id": 57, "portal": False, "map_only": False},
+            {"name": "Dimensional Sanctum", "level_id": 65, "entry_level_id": 44, "portal": False, "map_only": False},
+            {"name": "Kurast 3000 BA", "level_id": 84, "entry_level_id": 76, "portal": False, "map_only": False},
+            {"name": "The Proving Grounds", "level_id": 90, "entry_level_id": 87, "portal": False, "map_only": False},
+            {"name": "Vizjun", "level_id": 95, "entry_level_id": 80, "portal": False, "map_only": False},
+            {"name": "Azmodan's Reliquary", "level_id": 96, "entry_level_id": 81, "portal": False, "map_only": False},
+            {"name": "Rathma Square", "level_id": 98, "entry_level_id": 82, "portal": False, "map_only": False},
+            {"name": "Island of the Sunless Sea", "level_id": 116, "entry_level_id": 115, "portal": False, "map_only": False},
+            {"name": "Welcome to Toraja", "level_id": 125, "entry_level_id": 111, "portal": True, "map_only": True},
+            {"name": "Welcome to Old Bremmtown", "level_id": 126, "entry_level_id": 112, "portal": True, "map_only": True},
+            {"name": "Welcome to Khalimgrad", "level_id": 127, "entry_level_id": 117, "portal": True, "map_only": True},
+        ])
 
     def test_pack_matches_the_source_modules_pack(self):
         tools = str(REAL_SOURCE / "tools")

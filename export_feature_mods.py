@@ -31,7 +31,8 @@ MANIFEST_FIELDS = frozenset({
     "capabilities",
 })
 CREDIT_FIELDS = frozenset({"name", "role", "license", "url"})
-KEYBIND_FIELDS = frozenset({"id", "label", "default"})
+KEYBIND_FIELDS = frozenset({"id", "label", "default", "secondary_default"})
+UBER_LEVEL_FIELDS = frozenset({"name", "level_id", "entry_level_id", "portal", "map_only"})
 
 
 class ExportError(Exception):
@@ -235,18 +236,39 @@ def combat_telemetry_config(src: Path) -> dict:
     return {"enabled": True}
 
 
-def dev_menu_config(src: Path) -> dict:
-    return {"enabled": True}
+def uber_levels_from_catalog(cat: dict) -> list:
+    notes = {lvl["id"]: lvl["note"] for lvl in cat["levels"]}
+    return [
+        {
+            "name": u["name"],
+            "level_id": u["id"],
+            "entry_level_id": u["entry"],
+            "portal": u["how"] == 1,
+            "map_only": notes.get(u["id"], 0) == 1,
+        }
+        for u in cat["ubers"]
+    ]
 
 
-def devmenu_catalog(src: Path) -> bytes:
+def _load_devmenu_catalog(src: Path) -> tuple:
     path = _find_one(src, "work/mod/data/*-devmenu/catalog.tsv", "dev menu catalog")
     try:
         data = path.read_bytes()
     except OSError as e:
         raise ExportError(f"cannot read dev menu catalog {path} (tools/devmenu_catalog.py output): {e}") from e
-    check_catalog(data)
-    return data
+    return data, check_catalog(data)
+
+
+def dev_menu_config(src: Path) -> dict:
+    _, cat = _load_devmenu_catalog(src)
+    ubers = uber_levels_from_catalog(cat)
+    if not ubers:
+        raise ExportError("dev menu catalog has no uber levels (U lines)")
+    return {"enabled": True, "uber_levels": ubers}
+
+
+def devmenu_catalog(src: Path) -> bytes:
+    return _load_devmenu_catalog(src)[0]
 
 
 # ---- port of d2_mod::net::builtin_wire::dev_menu::parse_catalog ----
@@ -399,7 +421,7 @@ FEATURES = {
         "description": "Single-player developer menu: spawn items and runeword kits, travel, set level and stats.",
         "license": "MIT AND LicenseRef-Median-XL-2012-Content",
         "config": dev_menu_config,
-        "keybinds": lambda src: [{"id": "dev-menu", "label": "Developer Menu", "default": "F12"}],
+        "keybinds": lambda src: [{"id": "dev-menu", "label": "Developer Menu", "default": "Ctrl+F12", "secondary_default": "F12"}],
         "files": lambda src: {CATALOG_REL: devmenu_catalog(src)},
         "credits": [PROJECT_CREDIT | {"role": "developer menu and catalog tooling"}, {"name": "Brother Laz", "role": "Median XL 2012 item, level and runeword names in the catalog"}],
     },
@@ -591,6 +613,10 @@ def _is_u8(v) -> bool:
     return type(v) is int and 0 <= v <= 255
 
 
+def _is_u16_pos(v) -> bool:
+    return type(v) is int and 1 <= v <= 65535
+
+
 def _only_keys(table: dict, allowed, where: str, errors: list):
     extra = sorted(set(table) - set(allowed))
     if extra:
@@ -714,6 +740,36 @@ def check_enabled_only(cfg: dict, builtin: str) -> list:
     return errors
 
 
+def check_dev_menu(cfg: dict) -> list:
+    errors, ubers, seen = [], cfg.get("uber_levels"), set()
+    _only_keys(cfg, {"enabled", "uber_levels"}, "config.dev-menu", errors)
+    if not isinstance(ubers, list) or not ubers:
+        errors.append("config.dev-menu.uber_levels must be a non-empty array of tables")
+        return errors
+    for i, entry in enumerate(ubers):
+        where = f"uber_levels[{i}]"
+        if not isinstance(entry, dict):
+            errors.append(f"{where} must be a table")
+            continue
+        _only_keys(entry, UBER_LEVEL_FIELDS, where, errors)
+        name = entry.get("name")
+        if not isinstance(name, str) or not name.strip() or not all(0x20 <= ord(ch) < 0x7F for ch in name):
+            errors.append(f"{where}.name must be a non-empty printable ASCII string")
+        level_id, entry_id = entry.get("level_id"), entry.get("entry_level_id")
+        if not _is_u16_pos(level_id):
+            errors.append(f"{where}.level_id must be an integer in 1..=65535")
+        elif level_id in seen:
+            errors.append(f"{where}: duplicate level_id {level_id}")
+        else:
+            seen.add(level_id)
+        if not _is_u16_pos(entry_id):
+            errors.append(f"{where}.entry_level_id must be an integer in 1..=65535")
+        for key in ("portal", "map_only"):
+            if not isinstance(entry.get(key), bool):
+                errors.append(f"{where}.{key} must be a boolean")
+    return errors
+
+
 CONFIG_CHECKS = {
     "player-pages": check_player_pages,
     "stash-tabs": check_stash_tabs,
@@ -721,7 +777,7 @@ CONFIG_CHECKS = {
     "belt-refill": check_belt_refill,
     "vendor-refresh": check_vendor_refresh,
     "combat-telemetry": lambda cfg: check_enabled_only(cfg, "combat-telemetry"),
-    "dev-menu": lambda cfg: check_enabled_only(cfg, "dev-menu"),
+    "dev-menu": check_dev_menu,
 }
 
 
@@ -791,7 +847,7 @@ def verify_package(slug: str, out: Path) -> tuple:
         return errors + [f"{MARKER}: {e}"], summary
     errors += check_manifest(slug, meta)
     cfg = meta.get("config", {}).get(slug, {}) if isinstance(meta.get("config"), dict) else {}
-    for key in ("pages", "tabs", "stackable_pages", "stackable_codes", "never_refill"):
+    for key in ("pages", "tabs", "stackable_pages", "stackable_codes", "never_refill", "uber_levels"):
         if isinstance(cfg.get(key), list):
             summary[key] = len(cfg[key])
     if "gold_cost" in cfg:
@@ -805,6 +861,8 @@ def verify_package(slug: str, out: Path) -> tuple:
         try:
             cat = check_catalog((out / CATALOG_REL).read_bytes())
             summary.update(items=len(cat["items"]), kits=len(cat["kits"]), levels=len(cat["levels"]), ubers=len(cat["ubers"]), classes=len(cat["thresholds"]))
+            if cfg.get("uber_levels") != uber_levels_from_catalog(cat):
+                errors.append(f"{MARKER}: config.dev-menu.uber_levels does not match {CATALOG_REL} U lines")
         except (ExportError, OSError) as e:
             errors.append(f"{CATALOG_REL}: {e}")
     return errors, summary
