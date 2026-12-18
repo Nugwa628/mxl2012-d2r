@@ -6,13 +6,15 @@ use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use launcher_core::auth::{AuthValueSource, LinuxAuthSummary};
 use launcher_core::brand::Brand;
 use launcher_core::error::Error;
 use launcher_core::launch::SCRUB_ENV;
 use launcher_core::platform::Platform;
 use launcher_core::play_linux::{
-    cmdline_matches_install, detect_installs_in, plan_play_in, plan_verify_data_in, LinuxPlatform,
-    DEFAULT_DLL_OVERRIDES,
+    cmdline_matches_install, detect_installs_in, is_native_linux_install, is_native_linux_server,
+    native_auth_warnings, plan_play_in, plan_verify_data_in, resolve_auth_prefix_in,
+    resolve_linux_auth_in, summarize_linux_auth_in, LinuxPlatform, DEFAULT_DLL_OVERRIDES,
 };
 use launcher_core::prefixes::{self, discover_prefixes_in};
 use launcher_core::types::{
@@ -406,6 +408,9 @@ fn play_request(s: &Setup) -> PlayRequest {
         launch: LaunchConfig::default(),
         prefix: Some(s.prefix.clone()),
         runner: Some(s.runner.clone()),
+        cookie_path: None,
+        machine_guid: None,
+        volume_serial: None,
         dry_run: false,
     }
 }
@@ -709,6 +714,313 @@ fn cmdline_matching_rejects_other_installs_and_programs() {
     assert!(!cmdline_matches_install(b"", install));
     assert!(!cmdline_matches_install(&cmdline(&["d2r-client.exe"]), Path::new("")));
     assert!(!cmdline_matches_install(&cmdline(&["d2r-client.exe"]), Path::new("/")));
+}
+
+#[test]
+fn cmdline_matching_handles_native_binaries_with_token_boundaries() {
+    let install = Path::new("/opt/example/app");
+    assert!(cmdline_matches_install(&cmdline(&["/opt/example/app/client/d2r-client", "--d2r"]), install));
+    assert!(cmdline_matches_install(&cmdline(&["/opt/example/app/client/d2-server", "serve-control"]), install));
+    assert!(!cmdline_matches_install(&cmdline(&["/opt/example/app/d2r-mod-launcher", "play"]), install));
+    assert!(!cmdline_matches_install(&cmdline(&["/opt/example/app/client/d2r-client-foo", "--d2r"]), install));
+    assert!(!cmdline_matches_install(&cmdline(&["/opt/example/app/client/my-d2r-client"]), install));
+    assert!(!cmdline_matches_install(&cmdline(&["/opt/example/app/client/d2r-client.bak"]), install));
+    assert!(!cmdline_matches_install(&cmdline(&["/opt/example/app/client/d2-server.log"]), install));
+    assert!(!cmdline_matches_install(&cmdline(&["/usr/bin/cat", "/opt/d2r-client/app/notes.txt"]), Path::new("/opt/d2r-client/app")));
+}
+
+// ------------------------------------------------------------------ native Linux play & auth
+
+fn write_prefix_auth(prefix: &Path, user: &str, guid: Option<&str>, serial: Option<&str>, with_cookie: bool) -> PathBuf {
+    let cookie = prefix
+        .join("drive_c/users")
+        .join(user)
+        .join("AppData/Local/Blizzard Entertainment/ClientSdk/cookie.bin");
+    if with_cookie {
+        fs::create_dir_all(cookie.parent().unwrap()).unwrap();
+        fs::write(&cookie, b"synthetic-cookie").unwrap();
+    }
+    if let Some(g) = guid {
+        let reg = format!(
+            "WINE REGISTRY Version 2\n[Software\\\\Microsoft\\\\Cryptography] 1700000000\n\"MachineGuid\"=\"{g}\"\n"
+        );
+        fs::write(prefix.join("system.reg"), reg).unwrap();
+    }
+    if let Some(s) = serial {
+        fs::create_dir_all(prefix.join("drive_c")).unwrap();
+        fs::write(prefix.join("drive_c/.windows-serial"), format!("{s}\n")).unwrap();
+    }
+    cookie
+}
+
+#[test]
+fn native_linux_plan_play_uses_unix_paths_auth_flags_and_no_wine() {
+    let tmp = tempfile::tempdir().unwrap();
+    let prefix = tmp.path().join("pfx");
+    make_prefix(&prefix);
+    let d2r = tmp.path().join("d2r-standalone");
+    make_d2r(&d2r);
+    let install = tmp.path().join("install");
+    let client_dir = install.join("client");
+    make_executable(&client_dir.join("d2r-client"));
+    make_executable(&client_dir.join("d2-server"));
+    assert!(is_native_linux_install(&install));
+    assert!(is_native_linux_server(&install));
+
+    let cookie = write_prefix_auth(
+        &prefix,
+        "player",
+        Some("{a1B2c3D4-e5F6-7890-aBcD-Ef0123456789}"),
+        Some("1a2b-3c4d"),
+        true,
+    );
+    let env = host(tmp.path());
+    let req = PlayRequest {
+        install_dir: install.clone(),
+        d2r_dir: d2r.clone(),
+        data_dir: tmp.path().join("data"),
+        launch: LaunchConfig { shared_stash: true, ..LaunchConfig::default() },
+        prefix: Some(prefix),
+        runner: None,
+        cookie_path: None,
+        machine_guid: None,
+        volume_serial: None,
+        dry_run: true,
+    };
+    let cmd = plan_play_in(&env, &req).unwrap();
+    assert_eq!(cmd.program, client_dir.join("d2r-client"));
+    assert_eq!(cmd.cwd, client_dir);
+    let expected: Vec<String> = [
+        "--d2r",
+        "--shared-stash",
+        "--cookie-path",
+        cookie.to_str().unwrap(),
+        "--machine-guid",
+        "a1B2c3D4-e5F6-7890-aBcD-Ef0123456789",
+        "--volume-serial",
+        "1A2B3C4D",
+        "--mods-dir",
+        client_dir.join("mods").to_str().unwrap(),
+        "realm",
+        "--server-exe",
+        client_dir.join("d2-server").to_str().unwrap(),
+        "--server-data",
+        "d2r",
+        "--server-data-dir",
+        d2r.to_str().unwrap(),
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    assert_eq!(cmd.args, expected);
+    assert_eq!(cmd.env_set, vec![("D2R_GAME".to_string(), d2r.to_str().unwrap().to_string())]);
+    assert_eq!(cmd.env_remove, SCRUB_ENV);
+    assert_eq!(env_value(&cmd, "WINEPREFIX"), None);
+    assert_eq!(env_value(&cmd, "WINEDLLOVERRIDES"), None);
+    assert_eq!(env_value(&cmd, "D2R_STABLE_PATH"), None);
+}
+
+#[test]
+fn native_linux_plan_verify_data_runs_server_directly_without_wine() {
+    let tmp = tempfile::tempdir().unwrap();
+    let install = tmp.path().join("install");
+    let client_dir = install.join("client");
+    make_executable(&client_dir.join("d2-server"));
+    let d2r = tmp.path().join("d2r");
+    make_d2r(&d2r);
+    let req = VerifyDataRequest {
+        install_dir: install,
+        d2r_dir: d2r.clone(),
+        launch: LaunchConfig { shared_stash: true, ..LaunchConfig::default() },
+        prefix: None,
+        runner: None,
+    };
+    let cmd = plan_verify_data_in(&host(tmp.path()), &req).unwrap();
+    assert_eq!(cmd.program, client_dir.join("d2-server"));
+    assert_eq!(cmd.cwd, client_dir);
+    assert_eq!(
+        cmd.args,
+        [
+            "--mods-dir",
+            client_dir.join("mods").to_str().unwrap(),
+            "serve-control",
+            "--data-dir",
+            d2r.to_str().unwrap(),
+            "--data",
+            "d2r",
+            "--d2r",
+            "--shared-stash",
+        ]
+    );
+    assert_eq!(cmd.env_set, vec![("D2R_GAME".to_string(), d2r.to_str().unwrap().to_string())]);
+    assert_eq!(cmd.env_remove, SCRUB_ENV);
+}
+
+#[test]
+fn native_linux_missing_windows_serial_is_not_fabricated_and_warns() {
+    let tmp = tempfile::tempdir().unwrap();
+    let prefix = tmp.path().join("pfx");
+    make_prefix(&prefix);
+    let d2r = prefix.join("drive_c/Program Files (x86)/Diablo II Resurrected");
+    make_d2r(&d2r);
+    let install = tmp.path().join("install");
+    make_executable(&install.join("client/d2r-client"));
+    write_prefix_auth(&prefix, "player", Some("00112233-4455-6677-8899-aabbccddeeff"), None, true);
+
+    let env = host(tmp.path());
+    let (auth, summary) =
+        resolve_linux_auth_in(&env, None, &d2r, None, None, None, None, None, None, None).unwrap();
+    assert!(auth.cookie_path.is_some());
+    assert_eq!(auth.machine_guid.as_deref(), Some("00112233-4455-6677-8899-aabbccddeeff"));
+    assert_eq!(auth.volume_serial, None);
+    assert_eq!(
+        summary,
+        LinuxAuthSummary {
+            cookie_path: AuthValueSource::Prefix,
+            machine_guid: AuthValueSource::Prefix,
+            volume_serial: AuthValueSource::Missing,
+        }
+    );
+
+    let warnings = native_auth_warnings(&summary);
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].code, "volume-serial-missing");
+    assert!(warnings[0].message.contains(".windows-serial"));
+    assert!(warnings[0].message.contains("--volume-serial"));
+
+    let req = PlayRequest {
+        install_dir: install,
+        d2r_dir: d2r,
+        data_dir: PathBuf::new(),
+        launch: LaunchConfig::default(),
+        prefix: None,
+        runner: None,
+        cookie_path: None,
+        machine_guid: None,
+        volume_serial: None,
+        dry_run: true,
+    };
+    let cmd = plan_play_in(&env, &req).unwrap();
+    assert!(cmd.args.iter().any(|a| a == "--cookie-path"));
+    assert!(cmd.args.iter().any(|a| a == "--machine-guid"));
+    assert!(!cmd.args.iter().any(|a| a == "--volume-serial"));
+}
+
+#[test]
+fn resolve_linux_auth_precedence_is_per_field_independent() {
+    let tmp = tempfile::tempdir().unwrap();
+    let prefix = tmp.path().join("pfx");
+    make_prefix(&prefix);
+    let prefix_cookie = write_prefix_auth(
+        &prefix,
+        "player",
+        Some("11111111-1111-1111-1111-111111111111"),
+        Some("11112222"),
+        true,
+    );
+    let override_cookie = tmp.path().join("override-cookie.bin");
+    let saved_cookie = tmp.path().join("saved-cookie.bin");
+    let env = host(tmp.path());
+
+    let (auth, summary) = resolve_linux_auth_in(
+        &env,
+        None,
+        Path::new(""),
+        Some(&prefix),
+        Some(&override_cookie),
+        None,
+        None,
+        Some(&saved_cookie),
+        Some("22222222-2222-2222-2222-222222222222"),
+        None,
+    )
+    .unwrap();
+    assert_eq!(auth.cookie_path.as_deref(), override_cookie.to_str());
+    assert_eq!(auth.machine_guid.as_deref(), Some("22222222-2222-2222-2222-222222222222"));
+    assert_eq!(auth.volume_serial.as_deref(), Some("11112222"));
+    assert_eq!(
+        summary,
+        LinuxAuthSummary {
+            cookie_path: AuthValueSource::Override,
+            machine_guid: AuthValueSource::Saved,
+            volume_serial: AuthValueSource::Prefix,
+        }
+    );
+
+    let (auth2, summary2) = resolve_linux_auth_in(
+        &env,
+        None,
+        Path::new(""),
+        Some(&prefix),
+        None,
+        None,
+        Some("0xabcd-ef01"),
+        None,
+        None,
+        Some("99999999"),
+    )
+    .unwrap();
+    assert_eq!(auth2.cookie_path.as_deref(), prefix_cookie.to_str());
+    assert_eq!(auth2.machine_guid.as_deref(), Some("11111111-1111-1111-1111-111111111111"));
+    assert_eq!(auth2.volume_serial.as_deref(), Some("ABCDEF01"));
+    assert_eq!(
+        summary2,
+        LinuxAuthSummary {
+            cookie_path: AuthValueSource::Prefix,
+            machine_guid: AuthValueSource::Prefix,
+            volume_serial: AuthValueSource::Override,
+        }
+    );
+}
+
+#[test]
+fn resolve_auth_prefix_prefers_explicit_then_inferred_then_has_d2r_then_first() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let first = home.join("Games/a-first");
+    fs::create_dir_all(first.join("drive_c")).unwrap();
+    let with_d2r = home.join("Games/b-with-d2r");
+    fs::create_dir_all(with_d2r.join("drive_c")).unwrap();
+    let d2r = with_d2r.join("drive_c/Program Files (x86)/Diablo II Resurrected");
+    make_d2r(&d2r);
+    let explicit = tmp.path().join("explicit");
+    let env = host(&home);
+
+    assert_eq!(resolve_auth_prefix_in(&env, None, &d2r, Some(&explicit)), Some(explicit));
+    assert_eq!(resolve_auth_prefix_in(&env, None, &d2r, None), Some(with_d2r.clone()));
+    assert_eq!(resolve_auth_prefix_in(&env, None, Path::new("/opt/example/d2r"), None), Some(with_d2r));
+
+    fs::remove_dir_all(&d2r).unwrap();
+    assert_eq!(resolve_auth_prefix_in(&env, None, Path::new("/opt/example/d2r"), None), Some(first));
+}
+
+#[test]
+fn summarize_linux_auth_never_errors_on_invalid_saved_or_override_values() {
+    let tmp = tempfile::tempdir().unwrap();
+    let env = host(tmp.path());
+    let summary = summarize_linux_auth_in(
+        &env,
+        None,
+        Path::new(""),
+        None,
+        Some(Path::new("--bad-cookie")),
+        Some("not-a-guid"),
+        None,
+        None,
+        None,
+        Some("not-a-serial"),
+    );
+    assert_eq!(
+        summary,
+        LinuxAuthSummary {
+            cookie_path: AuthValueSource::Missing,
+            machine_guid: AuthValueSource::Missing,
+            volume_serial: AuthValueSource::Missing,
+        }
+    );
+    let warnings = native_auth_warnings(&summary);
+    let codes: Vec<&str> = warnings.iter().map(|w| w.code.as_str()).collect();
+    assert_eq!(codes, ["cookie-path-missing", "machine-guid-missing", "volume-serial-missing"]);
 }
 
 #[test]

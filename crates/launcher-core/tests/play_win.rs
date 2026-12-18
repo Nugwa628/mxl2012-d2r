@@ -21,6 +21,9 @@ fn play(install: &str, d2r: &str, shared_stash: bool) -> PlayRequest {
         launch: LaunchConfig { shared_stash, ..LaunchConfig::default() },
         prefix: None,
         runner: None,
+        cookie_path: None,
+        machine_guid: None,
+        volume_serial: None,
         dry_run: false,
     }
 }
@@ -120,6 +123,17 @@ fn plan_play_rejects_empty_nul_line_break_and_flag_like_paths() {
     for flag in ["--d2r", "-x", "realm", "serve-control", "--mods-dir"] {
         assert!(launch_err(WinPlatform.plan_play(&play(INSTALL, flag, false))).contains("command-line flag"), "{flag}");
     }
+}
+
+#[test]
+fn plan_play_ignores_optional_linux_auth_fields() {
+    let base = WinPlatform.plan_play(&play(INSTALL, D2R, false)).unwrap();
+    let mut with_auth = play(INSTALL, D2R, false);
+    with_auth.cookie_path = Some(PathBuf::from(r"C:\Users\User\AppData\Local\Blizzard Entertainment\ClientSdk\cookie.bin"));
+    with_auth.machine_guid = Some("00112233-4455-6677-8899-aabbccddeeff".to_string());
+    with_auth.volume_serial = Some("1234ABCD".to_string());
+    let planned = WinPlatform.plan_play(&with_auth).unwrap();
+    assert_eq!(planned, base);
 }
 
 #[test]

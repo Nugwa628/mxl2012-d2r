@@ -1,5 +1,6 @@
 //! The verified client and server command line (spec 6); identical tokens on both operating systems.
 
+use crate::auth::LoginAuthArgs;
 use crate::brand::Brand;
 use crate::error::{Error, Result};
 
@@ -29,6 +30,9 @@ pub const SCRUB_ENV: &[&str] = &[
 const RESERVED: &[&str] = &[
     "--d2r",
     "--shared-stash",
+    "--cookie-path",
+    "--machine-guid",
+    "--volume-serial",
     "--rust-gateway",
     "--realm-terror-zones",
     "--mods-dir",
@@ -45,9 +49,26 @@ const RESERVED: &[&str] = &[
 
 /// `d2r-client --d2r [--shared-stash] --mods-dir <mods> realm --server-exe <srv> --server-data d2r --server-data-dir <d2r>`.
 pub fn client_args(p: &ClientPaths, o: &LaunchOptions) -> Vec<String> {
+    client_args_with_auth(p, o, &LoginAuthArgs::default())
+}
+
+/// `d2r-client` argv with optional native-Linux login flags inserted before `--mods-dir`.
+pub fn client_args_with_auth(p: &ClientPaths, o: &LaunchOptions, auth: &LoginAuthArgs) -> Vec<String> {
     let mut args = vec!["--d2r".to_string()];
     if o.shared_stash {
         args.push("--shared-stash".to_string());
+    }
+    if let Some(path) = &auth.cookie_path {
+        args.push("--cookie-path".to_string());
+        args.push(path.clone());
+    }
+    if let Some(guid) = &auth.machine_guid {
+        args.push("--machine-guid".to_string());
+        args.push(guid.clone());
+    }
+    if let Some(serial) = &auth.volume_serial {
+        args.push("--volume-serial".to_string());
+        args.push(serial.clone());
     }
     args.extend([
         "--mods-dir".to_string(),
@@ -121,4 +142,60 @@ pub fn is_player_data_path(rel_path: &str, brand: &Brand) -> bool {
 
 fn normalize(path: &str) -> String {
     path.replace('\\', "/").trim_end_matches('/').to_ascii_lowercase()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_paths() -> ClientPaths {
+        ClientPaths {
+            client_exe: "/opt/example/client/d2r-client".into(),
+            server_exe: "/opt/example/client/d2-server".into(),
+            mods_dir: "/opt/example/client/mods".into(),
+            d2r_dir: "/opt/example/d2r".into(),
+        }
+    }
+
+    #[test]
+    fn client_args_with_auth_inserts_flags_before_mods_dir() {
+        let p = sample_paths();
+        let auth = LoginAuthArgs {
+            cookie_path: Some("/opt/example/cookie.bin".into()),
+            machine_guid: Some("00112233-4455-6677-8899-aabbccddeeff".into()),
+            volume_serial: Some("1234ABCD".into()),
+        };
+        let args = client_args_with_auth(&p, &LaunchOptions { shared_stash: true }, &auth);
+        assert_eq!(
+            args,
+            [
+                "--d2r",
+                "--shared-stash",
+                "--cookie-path",
+                "/opt/example/cookie.bin",
+                "--machine-guid",
+                "00112233-4455-6677-8899-aabbccddeeff",
+                "--volume-serial",
+                "1234ABCD",
+                "--mods-dir",
+                "/opt/example/client/mods",
+                "realm",
+                "--server-exe",
+                "/opt/example/client/d2-server",
+                "--server-data",
+                "d2r",
+                "--server-data-dir",
+                "/opt/example/d2r",
+            ]
+        );
+    }
+
+    #[test]
+    fn validate_rejects_auth_reserved_flags() {
+        for flag in ["--cookie-path", "--machine-guid", "--volume-serial"] {
+            let mut p = sample_paths();
+            p.mods_dir = flag.into();
+            assert!(matches!(validate(&p), Err(Error::Launch(_))), "accepted {flag}");
+        }
+    }
 }

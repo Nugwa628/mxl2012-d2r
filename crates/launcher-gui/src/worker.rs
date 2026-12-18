@@ -72,10 +72,7 @@ impl RealBackend {
     }
 
     fn play_request(&self, dry_run: bool) -> Result<PlayRequest> {
-        let status = self.launcher.status(false)?;
-        let detection = self.launcher.detect();
-        let settings = self.launcher.settings();
-        build_play_request(&status, &detection, &settings, &self.data_dir, dry_run)
+        self.launcher.play_request(dry_run)
     }
 }
 
@@ -230,6 +227,9 @@ pub fn build_play_request(
         launch,
         prefix: resolve_prefix(settings, detection, &d2r.path),
         runner: resolve_runner(settings.runner.as_ref(), &detection.runners),
+        cookie_path: settings.cookie_path.clone(),
+        machine_guid: settings.machine_guid.clone(),
+        volume_serial: settings.volume_serial.clone(),
         dry_run,
     })
 }
@@ -495,7 +495,7 @@ fn run_command(
 }
 
 enum Job {
-    Run(Command, Cancel),
+    Run(Box<Command>, Cancel),
     Shutdown,
 }
 
@@ -529,7 +529,7 @@ impl Worker {
                 while let Ok(Job::Run(cmd, cancel)) = job_rx.recv() {
                     let op = cmd.op();
                     let ran = catch_unwind(AssertUnwindSafe(|| {
-                        execute(backend.as_mut(), cmd, &cancel, &emit)
+                        execute(backend.as_mut(), *cmd, &cancel, &emit)
                     }));
                     if ran.is_err() {
                         if let Some(op) = op {
@@ -566,7 +566,7 @@ impl Worker {
         let cancel = Cancel::new();
         self.current = Some(cancel.clone());
         self.in_flight += 1;
-        if self.jobs.send(Job::Run(cmd, cancel)).is_err() {
+        if self.jobs.send(Job::Run(Box::new(cmd), cancel)).is_err() {
             self.in_flight -= 1;
         }
     }
@@ -623,6 +623,10 @@ pub(crate) mod fake {
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
+    use launcher_core::auth::{
+        normalize_machine_guid, normalize_volume_serial, validate_cookie_path, AuthValueSource,
+        LinuxAuthSummary,
+    };
     use launcher_core::types::*;
 
     use super::*;
@@ -631,6 +635,7 @@ pub(crate) mod fake {
     pub struct FakeState {
         pub status: Status,
         pub detection: Detection,
+        pub prefix_auth: LinuxAuthSummary,
         pub settings: Settings,
         pub copies: Vec<SaveCopy>,
         pub calls: Vec<String>,
@@ -696,6 +701,7 @@ pub(crate) mod fake {
         let state = Arc::new(Mutex::new(FakeState {
             status: status(),
             detection: Detection::default(),
+            prefix_auth: LinuxAuthSummary::default(),
             settings: Settings::default(),
             copies: vec![copy("20261217-133605 1.0.0 to 1.1.0")],
             calls: Vec::new(),
@@ -738,7 +744,36 @@ pub(crate) mod fake {
         }
 
         fn detect(&self) -> Detection {
-            self.state.lock().unwrap().detection.clone()
+            let s = self.state.lock().unwrap();
+            let mut detection = s.detection.clone();
+            if detection.linux_auth.is_none()
+                && (!cfg!(windows)
+                    || !detection.prefixes.is_empty()
+                    || !detection.runners.is_empty())
+            {
+                let resolve = |saved: bool, prefix: AuthValueSource| {
+                    if saved {
+                        AuthValueSource::Saved
+                    } else {
+                        prefix
+                    }
+                };
+                detection.linux_auth = Some(LinuxAuthSummary {
+                    cookie_path: resolve(
+                        s.settings.cookie_path.is_some(),
+                        s.prefix_auth.cookie_path,
+                    ),
+                    machine_guid: resolve(
+                        s.settings.machine_guid.is_some(),
+                        s.prefix_auth.machine_guid,
+                    ),
+                    volume_serial: resolve(
+                        s.settings.volume_serial.is_some(),
+                        s.prefix_auth.volume_serial,
+                    ),
+                });
+            }
+            detection
         }
 
         fn install(
@@ -862,8 +897,17 @@ pub(crate) mod fake {
             self.state.lock().unwrap().settings.clone()
         }
 
-        fn set_settings(&mut self, settings: Settings) -> Result<()> {
+        fn set_settings(&mut self, mut settings: Settings) -> Result<()> {
             self.note("set_settings")?;
+            if let Some(path) = settings.cookie_path.take() {
+                settings.cookie_path = Some(validate_cookie_path(&path)?);
+            }
+            if let Some(guid) = settings.machine_guid.take() {
+                settings.machine_guid = Some(normalize_machine_guid(&guid)?);
+            }
+            if let Some(serial) = settings.volume_serial.take() {
+                settings.volume_serial = Some(normalize_volume_serial(&serial)?);
+            }
             let mut s = self.state.lock().unwrap();
             s.saved_settings.push(settings.clone());
             s.settings = settings;
@@ -1103,14 +1147,26 @@ mod tests {
         assert_eq!(req.d2r_dir, PathBuf::from("/d2r"));
         assert_eq!(req.data_dir, PathBuf::from("/data"));
         assert_eq!(req.prefix, Some(PathBuf::from("/d2r")));
+        assert_eq!(req.cookie_path, None);
+        assert_eq!(req.machine_guid, None);
+        assert_eq!(req.volume_serial, None);
         assert!(req.dry_run);
         let settings = Settings {
             prefix: Some("/mine".into()),
+            cookie_path: Some("/opt/pfx/cookie.bin".into()),
+            machine_guid: Some("00112233-4455-6677-8899-aabbccddeeff".into()),
+            volume_serial: Some("1A2B3C4D".into()),
             ..Default::default()
         };
         let req =
             build_play_request(&status, &detection, &settings, Path::new("/data"), false).unwrap();
         assert_eq!(req.prefix, Some(PathBuf::from("/mine")));
+        assert_eq!(req.cookie_path, Some(PathBuf::from("/opt/pfx/cookie.bin")));
+        assert_eq!(
+            req.machine_guid.as_deref(),
+            Some("00112233-4455-6677-8899-aabbccddeeff")
+        );
+        assert_eq!(req.volume_serial.as_deref(), Some("1A2B3C4D"));
     }
 
     #[test]

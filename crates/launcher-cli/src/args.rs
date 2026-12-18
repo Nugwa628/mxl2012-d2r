@@ -1,11 +1,12 @@
 //! The clap definition of spec 11.1.
 
+use std::fmt;
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand};
 use launcher_core::types::{RunnerChoice, TransportVia};
 
-#[derive(Parser, Debug)]
+#[derive(Parser)]
 #[command(name = "d2r-mod-launcher-cli", about = "Install, update and start the mod from a terminal", disable_version_flag = true)]
 pub struct Cli {
     /// Brand file (default: LAUNCHER_BRAND_FILE, brand.json beside the program, then the built-in brand)
@@ -32,11 +33,40 @@ pub struct Cli {
     /// Runner: umu-run, proton or wine, optionally KIND=PATH (Linux)
     #[arg(long, global = true, value_name = "KIND[=PATH]", value_parser = parse_runner)]
     pub runner: Option<RunnerChoice>,
+    /// Battle.net ClientSdk cookie.bin path (Linux native override)
+    #[arg(long, global = true, value_name = "PATH")]
+    pub cookie_path: Option<PathBuf>,
+    /// Windows MachineGuid (36-char hyphenated hex GUID; Linux native override)
+    #[arg(long, global = true, value_name = "GUID")]
+    pub machine_guid: Option<String>,
+    /// Windows drive volume serial (8 hex digits: XXXXXXXX or XXXX-XXXX, optional 0x prefix; Linux native override)
+    #[arg(long, global = true, value_name = "HEX")]
+    pub volume_serial: Option<String>,
     /// Print machine-readable JSON on stdout
     #[arg(long, global = true)]
     pub json: bool,
     #[command(subcommand)]
     pub command: Command,
+}
+
+impl fmt::Debug for Cli {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Cli")
+            .field("brand", &self.brand)
+            .field("data_dir", &self.data_dir)
+            .field("install_dir", &self.install_dir)
+            .field("game_dir", &self.game_dir)
+            .field("site", &self.site)
+            .field("channel", &self.channel)
+            .field("prefix", &self.prefix)
+            .field("runner", &self.runner)
+            .field("cookie_path", &self.cookie_path)
+            .field("machine_guid", &self.machine_guid.as_ref().map(|_| "<redacted>"))
+            .field("volume_serial", &self.volume_serial.as_ref().map(|_| "<redacted>"))
+            .field("json", &self.json)
+            .field("command", &self.command)
+            .finish()
+    }
 }
 
 #[derive(Args, Debug)]
@@ -99,6 +129,9 @@ pub enum Command {
     /// Wine prefix setup (Linux)
     #[command(subcommand)]
     Prefix(PrefixCommand),
+    /// Show or update persisted launcher configuration
+    #[command(subcommand)]
+    Config(ConfigCommand),
     /// Write the desktop entry (Linux)
     DesktopEntry {
         /// Program to start (default: this program)
@@ -137,6 +170,24 @@ pub enum PrefixCommand {
     },
     /// Start the Battle.net installer inside the prefix
     BattlenetInstaller { file: PathBuf },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ConfigCommand {
+    /// Display persisted launcher configuration and redacted Linux auth status
+    Show,
+    /// Persist or clear Linux auth overrides in launcher settings
+    Set {
+        /// Clear the saved cookie.bin path
+        #[arg(long)]
+        clear_cookie_path: bool,
+        /// Clear the saved Windows MachineGuid
+        #[arg(long)]
+        clear_machine_guid: bool,
+        /// Clear the saved Windows drive volume serial
+        #[arg(long)]
+        clear_volume_serial: bool,
+    },
 }
 
 fn parse_runner(text: &str) -> Result<RunnerChoice, String> {

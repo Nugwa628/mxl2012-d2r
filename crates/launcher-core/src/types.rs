@@ -284,7 +284,7 @@ pub struct SaveCopy {
 }
 
 /// `launcher.json` settings; unknown keys are preserved.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -299,12 +299,37 @@ pub struct Settings {
     pub prefix: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runner: Option<RunnerChoice>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cookie_path: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine_guid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume_serial: Option<String>,
     #[serde(default)]
     pub close_after_play: bool,
     #[serde(default)]
     pub via: TransportVia,
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
+}
+
+impl fmt::Debug for Settings {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Settings")
+            .field("site", &self.site)
+            .field("channel", &self.channel)
+            .field("game_dir", &self.game_dir)
+            .field("install_dir", &self.install_dir)
+            .field("prefix", &self.prefix)
+            .field("runner", &self.runner)
+            .field("cookie_path", &self.cookie_path)
+            .field("machine_guid", &crate::auth::redacted_opt(&self.machine_guid))
+            .field("volume_serial", &crate::auth::redacted_opt(&self.volume_serial))
+            .field("close_after_play", &self.close_after_play)
+            .field("via", &self.via)
+            .field("extra", &self.extra)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -475,7 +500,7 @@ pub struct PreflightWarning {
 }
 
 /// A fully resolved process start: the planners are pure, `Platform::spawn` executes it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LaunchCommand {
     pub program: PathBuf,
     pub args: Vec<String>,
@@ -484,7 +509,19 @@ pub struct LaunchCommand {
     pub env_remove: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+impl fmt::Debug for LaunchCommand {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LaunchCommand")
+            .field("program", &self.program)
+            .field("args", &crate::auth::redact_launch_args(&self.args))
+            .field("cwd", &self.cwd)
+            .field("env_set", &self.env_set)
+            .field("env_remove", &self.env_remove)
+            .finish()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlayRequest {
     pub install_dir: PathBuf,
     pub d2r_dir: PathBuf,
@@ -493,7 +530,30 @@ pub struct PlayRequest {
     pub launch: LaunchConfig,
     pub prefix: Option<PathBuf>,
     pub runner: Option<Runner>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cookie_path: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine_guid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume_serial: Option<String>,
     pub dry_run: bool,
+}
+
+impl fmt::Debug for PlayRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PlayRequest")
+            .field("install_dir", &self.install_dir)
+            .field("d2r_dir", &self.d2r_dir)
+            .field("data_dir", &self.data_dir)
+            .field("launch", &self.launch)
+            .field("prefix", &self.prefix)
+            .field("runner", &self.runner)
+            .field("cookie_path", &self.cookie_path)
+            .field("machine_guid", &crate::auth::redacted_opt(&self.machine_guid))
+            .field("volume_serial", &crate::auth::redacted_opt(&self.volume_serial))
+            .field("dry_run", &self.dry_run)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -525,7 +585,7 @@ pub struct PrefixReport {
 // ---------------------------------------------------------------- ops facade (spec 10)
 
 /// Explicit overrides; precedence is CLI > env > state > brand.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Options {
     pub brand: Option<PathBuf>,
     pub data_dir: Option<PathBuf>,
@@ -535,6 +595,27 @@ pub struct Options {
     pub channel: Option<String>,
     pub prefix: Option<PathBuf>,
     pub runner: Option<RunnerChoice>,
+    pub cookie_path: Option<PathBuf>,
+    pub machine_guid: Option<String>,
+    pub volume_serial: Option<String>,
+}
+
+impl fmt::Debug for Options {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Options")
+            .field("brand", &self.brand)
+            .field("data_dir", &self.data_dir)
+            .field("install_dir", &self.install_dir)
+            .field("game_dir", &self.game_dir)
+            .field("site", &self.site)
+            .field("channel", &self.channel)
+            .field("prefix", &self.prefix)
+            .field("runner", &self.runner)
+            .field("cookie_path", &self.cookie_path)
+            .field("machine_guid", &crate::auth::redacted_opt(&self.machine_guid))
+            .field("volume_serial", &crate::auth::redacted_opt(&self.volume_serial))
+            .finish()
+    }
 }
 
 /// The release a channel currently offers.
@@ -574,6 +655,8 @@ pub struct Detection {
     pub prefixes: Vec<WinePrefix>,
     pub runners: Vec<Runner>,
     pub warnings: Vec<PreflightWarning>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linux_auth: Option<crate::auth::LinuxAuthSummary>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

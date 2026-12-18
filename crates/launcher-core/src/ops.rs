@@ -3,12 +3,14 @@
 mod install;
 mod verify;
 
+use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use sha2::{Digest, Sha256};
 
+use crate::auth;
 use crate::brand::{is_safe_segment, Brand, BRAND_FILE_ENV};
 use crate::channel;
 use crate::confine;
@@ -41,12 +43,15 @@ pub const INSTALL_DIR_ENV: &str = "LAUNCHER_INSTALL_DIR";
 pub const GAME_DIR_ENV: &str = "LAUNCHER_GAME_DIR";
 pub const PREFIX_ENV: &str = "LAUNCHER_PREFIX";
 pub const RUNNER_ENV: &str = "LAUNCHER_RUNNER";
+pub const COOKIE_PATH_ENV: &str = "LAUNCHER_COOKIE_PATH";
+pub const MACHINE_GUID_ENV: &str = "LAUNCHER_MACHINE_GUID";
+pub const VOLUME_SERIAL_ENV: &str = "LAUNCHER_VOLUME_SERIAL";
 
 const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 const WORK_DIR: &str = ".download";
 
 /// Explicit values (CLI options, then environment); they win over the saved settings and the brand.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 struct Overrides {
     site: Option<String>,
     channel: Option<String>,
@@ -54,6 +59,25 @@ struct Overrides {
     game_dir: Option<PathBuf>,
     prefix: Option<PathBuf>,
     runner: Option<RunnerChoice>,
+    cookie_path: Option<PathBuf>,
+    machine_guid: Option<String>,
+    volume_serial: Option<String>,
+}
+
+impl fmt::Debug for Overrides {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Overrides")
+            .field("site", &self.site)
+            .field("channel", &self.channel)
+            .field("install_dir", &self.install_dir)
+            .field("game_dir", &self.game_dir)
+            .field("prefix", &self.prefix)
+            .field("runner", &self.runner)
+            .field("cookie_path", &self.cookie_path)
+            .field("machine_guid", &auth::redacted_opt(&self.machine_guid))
+            .field("volume_serial", &auth::redacted_opt(&self.volume_serial))
+            .finish()
+    }
 }
 
 pub struct Launcher {
@@ -104,6 +128,21 @@ impl Launcher {
             Some(choice) => Some(choice),
             None => env(RUNNER_ENV).map(|text| text.parse::<RunnerChoice>()).transpose()?,
         };
+        let cookie_path = options
+            .cookie_path
+            .or_else(|| env(COOKIE_PATH_ENV).map(PathBuf::from))
+            .map(|p| auth::validate_cookie_path(&p))
+            .transpose()?;
+        let machine_guid = options
+            .machine_guid
+            .or_else(|| env(MACHINE_GUID_ENV))
+            .map(|g| auth::normalize_machine_guid(&g))
+            .transpose()?;
+        let volume_serial = options
+            .volume_serial
+            .or_else(|| env(VOLUME_SERIAL_ENV))
+            .map(|s| auth::normalize_volume_serial(&s))
+            .transpose()?;
         let overrides = Overrides {
             site: options.site.or_else(|| env(SITE_ENV)),
             channel: options.channel.or_else(|| env(CHANNEL_ENV)),
@@ -111,6 +150,9 @@ impl Launcher {
             game_dir: options.game_dir.or_else(|| env(GAME_DIR_ENV).map(PathBuf::from)),
             prefix: options.prefix.or_else(|| env(PREFIX_ENV).map(PathBuf::from)),
             runner,
+            cookie_path,
+            machine_guid,
+            volume_serial,
         };
         let launcher = Launcher {
             default_install_dir: datadir::default_install_dir(&brand)?,
@@ -159,6 +201,35 @@ impl Launcher {
             .clone()
             .or_else(|| self.state.settings.channel.clone())
             .unwrap_or_else(|| self.brand.default_channel.clone())
+    }
+
+    pub fn effective_cookie_path(&self) -> Option<PathBuf> {
+        self.overrides.cookie_path.clone().or_else(|| self.state.settings.cookie_path.clone())
+    }
+
+    pub fn effective_machine_guid(&self) -> Option<String> {
+        self.overrides.machine_guid.clone().or_else(|| self.state.settings.machine_guid.clone())
+    }
+
+    pub fn effective_volume_serial(&self) -> Option<String> {
+        self.overrides.volume_serial.clone().or_else(|| self.state.settings.volume_serial.clone())
+    }
+
+    pub fn linux_auth_summary(&self) -> crate::auth::LinuxAuthSummary {
+        let d2r_dir = self.effective_d2r().map(|i| i.path).unwrap_or_default();
+        let prefix = self.prefix_setting();
+        play_linux::summarize_linux_auth_in(
+            &HostEnv::from_process(),
+            Some(&self.data_dir),
+            &d2r_dir,
+            prefix.as_deref(),
+            self.overrides.cookie_path.as_deref(),
+            self.overrides.machine_guid.as_deref(),
+            self.overrides.volume_serial.as_deref(),
+            self.state.settings.cookie_path.as_deref(),
+            self.state.settings.machine_guid.as_deref(),
+            self.state.settings.volume_serial.as_deref(),
+        )
     }
 
     fn prefix_setting(&self) -> Option<PathBuf> {
@@ -210,16 +281,34 @@ impl Launcher {
         if cfg!(windows) {
             return Detection { installs, ..Detection::default() };
         }
-        let prefixes = prefixes::discover_prefixes_in(&HostEnv::from_process(), Some(&self.data_dir));
+        let env = HostEnv::from_process();
+        let prefixes = prefixes::discover_prefixes_in(&env, Some(&self.data_dir));
         let runners = wine::discover_runners();
         let d2r = self.effective_d2r().map(|i| i.path);
+        let d2r_dir = d2r.as_deref().unwrap_or(Path::new(""));
         let prefix = self
             .prefix_setting()
             .or_else(|| d2r.as_deref().and_then(prefixes::infer_prefix))
             .or_else(|| prefixes.iter().find(|p| p.has_d2r).map(|p| p.path.clone()));
-        let runner = self.selected_runner(Some(&runners)).ok().flatten();
-        let warnings = wine::preflight_warnings(prefix.as_deref().unwrap_or(Path::new("")), runner.as_ref());
-        Detection { installs, prefixes, runners, warnings }
+        let linux_auth = play_linux::summarize_linux_auth_in(
+            &env,
+            Some(&self.data_dir),
+            d2r_dir,
+            self.prefix_setting().as_deref(),
+            self.overrides.cookie_path.as_deref(),
+            self.overrides.machine_guid.as_deref(),
+            self.overrides.volume_serial.as_deref(),
+            self.state.settings.cookie_path.as_deref(),
+            self.state.settings.machine_guid.as_deref(),
+            self.state.settings.volume_serial.as_deref(),
+        );
+        let warnings = if play_linux::is_native_linux_install(&self.install_dir()) {
+            play_linux::native_auth_warnings(&linux_auth)
+        } else {
+            let runner = self.selected_runner(Some(&runners)).ok().flatten();
+            wine::preflight_warnings(prefix.as_deref().unwrap_or(Path::new("")), runner.as_ref())
+        };
+        Detection { installs, prefixes, runners, warnings, linux_auth: Some(linux_auth) }
     }
 
     /// The runner a saved or explicit choice names; `Auto` takes the first of `detected`, or of a fresh discovery.
@@ -233,12 +322,28 @@ impl Launcher {
         }
     }
 
-    fn preflight(&self, d2r_dir: &Path, prefix: Option<&Path>, runner: Option<&Runner>) -> Vec<PreflightWarning> {
+    fn preflight(&self, req: &PlayRequest) -> Vec<PreflightWarning> {
         if cfg!(windows) {
             return Vec::new();
         }
-        let inferred = prefix.map(Path::to_path_buf).or_else(|| prefixes::infer_prefix(d2r_dir));
-        wine::preflight_warnings(inferred.as_deref().unwrap_or(Path::new("")), runner)
+        if play_linux::is_native_linux_install(&req.install_dir) {
+            let data_dir = (!req.data_dir.as_os_str().is_empty()).then_some(req.data_dir.as_path());
+            let summary = play_linux::summarize_linux_auth_in(
+                &HostEnv::from_process(),
+                data_dir,
+                &req.d2r_dir,
+                req.prefix.as_deref(),
+                req.cookie_path.as_deref(),
+                req.machine_guid.as_deref(),
+                req.volume_serial.as_deref(),
+                None,
+                None,
+                None,
+            );
+            return play_linux::native_auth_warnings(&summary);
+        }
+        let inferred = req.prefix.clone().or_else(|| prefixes::infer_prefix(&req.d2r_dir));
+        wine::preflight_warnings(inferred.as_deref().unwrap_or(Path::new("")), req.runner.as_ref())
     }
 
     /// `net` asks the site for the channel; failures land in `Status::offline_reason`.
@@ -281,6 +386,9 @@ impl Launcher {
             launch: LaunchConfig::default(),
             prefix: self.prefix_setting(),
             runner: None,
+            cookie_path: None,
+            machine_guid: None,
+            volume_serial: None,
             dry_run: true,
         };
         Status {
@@ -325,6 +433,9 @@ impl Launcher {
             launch: LaunchConfig::default(),
             prefix: None,
             runner: None,
+            cookie_path: None,
+            machine_guid: None,
+            volume_serial: None,
             dry_run,
         };
         self.fill_play_request(blank)
@@ -352,7 +463,16 @@ impl Launcher {
         if req.prefix.is_none() {
             req.prefix = self.prefix_setting();
         }
-        if req.runner.is_none() && !cfg!(windows) {
+        if req.cookie_path.is_none() {
+            req.cookie_path = self.effective_cookie_path();
+        }
+        if req.machine_guid.is_none() {
+            req.machine_guid = self.effective_machine_guid();
+        }
+        if req.volume_serial.is_none() {
+            req.volume_serial = self.effective_volume_serial();
+        }
+        if req.runner.is_none() && !cfg!(windows) && !play_linux::is_native_linux_install(&req.install_dir) {
             req.runner = self.selected_runner(None)?;
         }
         Ok(req)
@@ -372,7 +492,7 @@ impl Launcher {
         }
         let platform = platform::current();
         let command = platform.plan_play(&req)?;
-        let warnings = self.preflight(&req.d2r_dir, req.prefix.as_deref(), req.runner.as_ref());
+        let warnings = self.preflight(&req);
         for warning in &warnings {
             sink.emit(Event::Warning(warning.message.clone()));
         }
@@ -403,12 +523,20 @@ impl Launcher {
         if status.installed_version.is_none() {
             return Err(Error::Refused("not installed yet".to_string()));
         }
+        let runner = if !cfg!(windows) && !play_linux::is_native_linux_server(&req.install_dir) {
+            match req.runner {
+                Some(runner) => Some(runner),
+                None => self.selected_runner(None)?,
+            }
+        } else {
+            None
+        };
         let command = platform::current().plan_verify_data(&VerifyDataRequest {
             install_dir: req.install_dir,
             d2r_dir: req.d2r_dir,
             launch: req.launch,
             prefix: req.prefix,
-            runner: req.runner,
+            runner,
         })?;
         verify_data_command(&command, verify::VERIFY_TIMEOUT, sink, cancel)
     }
@@ -537,6 +665,21 @@ impl Launcher {
                 return Err(Error::InvalidArgs(format!("'{channel}' is not a valid channel name")));
             }
         }
+        settings.cookie_path = match settings.cookie_path {
+            Some(path) if path.as_os_str().is_empty() || path.to_str().is_some_and(|s| s.trim().is_empty()) => None,
+            Some(path) => Some(auth::validate_cookie_path(&path)?),
+            None => None,
+        };
+        settings.machine_guid = match settings.machine_guid {
+            Some(guid) if guid.trim().is_empty() => None,
+            Some(guid) => Some(auth::normalize_machine_guid(&guid)?),
+            None => None,
+        };
+        settings.volume_serial = match settings.volume_serial {
+            Some(serial) if serial.trim().is_empty() => None,
+            Some(serial) => Some(auth::normalize_volume_serial(&serial)?),
+            None => None,
+        };
         self.state.settings = settings;
         state::save_state(&self.data_dir, &self.state)
     }

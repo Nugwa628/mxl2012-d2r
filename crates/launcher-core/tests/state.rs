@@ -90,6 +90,35 @@ fn corrupt_state_is_an_error_and_is_not_overwritten() {
     assert_eq!(fs::read_to_string(datadir::state_file(tmp.path())).unwrap(), "{ not json");
 }
 
+#[test]
+fn state_backward_compat_without_auth_fields_and_round_trip_with_them() {
+    let tmp = tempfile::tempdir().unwrap();
+    let legacy = json!({
+        "settings": {
+            "channel": "stable",
+            "closeAfterPlay": false,
+            "via": "auto"
+        }
+    });
+    fs::write(datadir::state_file(tmp.path()), legacy.to_string()).unwrap();
+
+    let mut loaded = state::load_state(tmp.path()).unwrap();
+    assert_eq!(loaded.settings.cookie_path, None);
+    assert_eq!(loaded.settings.machine_guid, None);
+    assert_eq!(loaded.settings.volume_serial, None);
+
+    loaded.settings.cookie_path = Some(PathBuf::from("/opt/example/pfx/cookie.bin"));
+    loaded.settings.machine_guid = Some("a1B2c3D4-e5F6-7890-aBcD-Ef0123456789".into());
+    loaded.settings.volume_serial = Some("DEADBEEF".into());
+    state::save_state(tmp.path(), &loaded).unwrap();
+
+    let raw: Value = serde_json::from_str(&fs::read_to_string(datadir::state_file(tmp.path())).unwrap()).unwrap();
+    assert_eq!(raw["settings"]["cookiePath"], "/opt/example/pfx/cookie.bin");
+    assert_eq!(raw["settings"]["machineGuid"], "a1B2c3D4-e5F6-7890-aBcD-Ef0123456789");
+    assert_eq!(raw["settings"]["volumeSerial"], "DEADBEEF");
+    assert_eq!(state::load_state(tmp.path()).unwrap(), loaded);
+}
+
 // ---------------------------------------------------------------- site moves
 
 #[test]

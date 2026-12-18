@@ -1,5 +1,6 @@
 //! Mod-agnostic launcher core: brand, manifest, install, update, detection and play planning.
 
+pub mod auth;
 pub mod brand;
 pub mod error;
 pub mod events;

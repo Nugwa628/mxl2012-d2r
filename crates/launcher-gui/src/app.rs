@@ -22,11 +22,13 @@ use crate::UiApp;
 pub const GAME_POLL_INTERVAL: Duration = Duration::from_secs(3);
 
 type FolderPicker = Box<dyn FnMut(&str) -> Option<PathBuf>>;
+type FilePicker = Box<dyn FnMut(&str) -> Option<PathBuf>>;
 
 pub struct LauncherApp {
     model: Model,
     worker: Worker,
     picker: FolderPicker,
+    file_picker: FilePicker,
     themed: bool,
 }
 
@@ -44,6 +46,10 @@ fn native_folder_picker(title: &str) -> Option<PathBuf> {
     rfd::FileDialog::new().set_title(title).pick_folder()
 }
 
+fn native_file_picker(title: &str) -> Option<PathBuf> {
+    rfd::FileDialog::new().set_title(title).pick_file()
+}
+
 impl LauncherApp {
     /// An app over any backend; the unit tests use a fake one.
     pub fn with_backend(brand: Brand, backend: Box<dyn Backend>) -> LauncherApp {
@@ -52,6 +58,7 @@ impl LauncherApp {
             model,
             worker: Worker::spawn(backend),
             picker: Box::new(native_folder_picker),
+            file_picker: Box::new(native_file_picker),
             themed: false,
         };
         app.start(Command::Refresh);
@@ -64,6 +71,10 @@ impl LauncherApp {
 
     pub fn set_folder_picker(&mut self, picker: impl FnMut(&str) -> Option<PathBuf> + 'static) {
         self.picker = Box::new(picker);
+    }
+
+    pub fn set_file_picker(&mut self, picker: impl FnMut(&str) -> Option<PathBuf> + 'static) {
+        self.file_picker = Box::new(picker);
     }
 
     /// Submit a command; an operation is refused while another one runs.
@@ -133,6 +144,10 @@ impl LauncherApp {
 
     fn pick(&mut self, title: &str) -> Option<PathBuf> {
         (self.picker)(title)
+    }
+
+    fn pick_file(&mut self, title: &str) -> Option<PathBuf> {
+        (self.file_picker)(title)
     }
 
     /// One user action; blocked actions are ignored exactly like their disabled buttons.
@@ -241,6 +256,51 @@ impl LauncherApp {
             Action::SetChannel(channel) => self.save_settings(|s| s.channel = Some(channel)),
             Action::SetVia(via) => self.save_settings(|s| s.via = via),
             Action::SetCloseAfterPlay(on) => self.save_settings(|s| s.close_after_play = on),
+            Action::SetCookiePath(text) => {
+                let trimmed = text.trim();
+                let next = (!trimmed.is_empty()).then(|| PathBuf::from(trimmed));
+                if self.model.settings.cookie_path != next {
+                    self.save_settings(|s| s.cookie_path = next);
+                }
+            }
+            Action::BrowseCookiePath => {
+                if let Some(path) = self.pick_file("Choose Battle.net cookie.bin") {
+                    self.model.cookie_path_edit = path.display().to_string();
+                    self.save_settings(|s| s.cookie_path = Some(path));
+                }
+            }
+            Action::ClearCookiePath => {
+                self.model.cookie_path_edit.clear();
+                if self.model.settings.cookie_path.is_some() {
+                    self.save_settings(|s| s.cookie_path = None);
+                }
+            }
+            Action::SetMachineGuid(text) => {
+                let trimmed = text.trim();
+                let next = (!trimmed.is_empty()).then(|| trimmed.to_string());
+                if self.model.settings.machine_guid != next {
+                    self.save_settings(|s| s.machine_guid = next);
+                }
+            }
+            Action::ClearMachineGuid => {
+                self.model.machine_guid_edit.clear();
+                if self.model.settings.machine_guid.is_some() {
+                    self.save_settings(|s| s.machine_guid = None);
+                }
+            }
+            Action::SetVolumeSerial(text) => {
+                let trimmed = text.trim();
+                let next = (!trimmed.is_empty()).then(|| trimmed.to_string());
+                if self.model.settings.volume_serial != next {
+                    self.save_settings(|s| s.volume_serial = next);
+                }
+            }
+            Action::ClearVolumeSerial => {
+                self.model.volume_serial_edit.clear();
+                if self.model.settings.volume_serial.is_some() {
+                    self.save_settings(|s| s.volume_serial = None);
+                }
+            }
             Action::CleanCache => {
                 self.start(Command::CleanCache);
             }
@@ -488,6 +548,7 @@ mod tests {
     use std::sync::mpsc::Receiver;
     use std::sync::{Arc, Mutex};
 
+    use launcher_core::auth::{AuthValueSource, LinuxAuthSummary};
     use launcher_core::types::*;
 
     use super::*;
@@ -1054,6 +1115,7 @@ mod tests {
                 code: "x".into(),
                 message: "something to know".into(),
             }],
+            linux_auth: None,
         };
         h.act(Action::Refresh);
         let ctx = egui::Context::default();
@@ -1078,5 +1140,192 @@ mod tests {
         h.app.apply(Action::SelectTab(Tab::Main));
         frame(&mut h);
         assert!(h.app.model.show_linux_section());
+    }
+
+    #[test]
+    fn linux_auth_overrides_save_normalize_browse_and_clear() {
+        let mut h = Harness::with(|s| {
+            s.prefix_auth = LinuxAuthSummary {
+                cookie_path: AuthValueSource::Prefix,
+                machine_guid: AuthValueSource::Prefix,
+                volume_serial: AuthValueSource::Missing,
+            };
+        });
+        assert!(h.m().cookie_path_edit.is_empty());
+        assert!(h.m().machine_guid_edit.is_empty());
+        assert!(h.m().volume_serial_edit.is_empty());
+        if !cfg!(windows) {
+            assert_eq!(
+                h.m().detection.linux_auth,
+                Some(LinuxAuthSummary {
+                    cookie_path: AuthValueSource::Prefix,
+                    machine_guid: AuthValueSource::Prefix,
+                    volume_serial: AuthValueSource::Missing,
+                })
+            );
+        }
+
+        h.act(Action::SetCookiePath("  /opt/pfx/cookie.bin  ".into()));
+        h.act(Action::SetMachineGuid(
+            "  {a1B2c3D4-e5F6-7890-aBcD-Ef0123456789}  ".into(),
+        ));
+        h.act(Action::SetVolumeSerial("  0x1a2b-3c4d  ".into()));
+
+        assert_eq!(
+            h.m().settings.cookie_path,
+            Some(PathBuf::from("/opt/pfx/cookie.bin"))
+        );
+        assert_eq!(h.m().cookie_path_edit, "/opt/pfx/cookie.bin");
+        assert_eq!(
+            h.m().settings.machine_guid.as_deref(),
+            Some("a1B2c3D4-e5F6-7890-aBcD-Ef0123456789")
+        );
+        assert_eq!(
+            h.m().machine_guid_edit,
+            "a1B2c3D4-e5F6-7890-aBcD-Ef0123456789"
+        );
+        assert_eq!(h.m().settings.volume_serial.as_deref(), Some("1A2B3C4D"));
+        assert_eq!(h.m().volume_serial_edit, "1A2B3C4D");
+        if !cfg!(windows) {
+            assert_eq!(
+                h.m().detection.linux_auth,
+                Some(LinuxAuthSummary {
+                    cookie_path: AuthValueSource::Saved,
+                    machine_guid: AuthValueSource::Saved,
+                    volume_serial: AuthValueSource::Saved,
+                })
+            );
+        }
+
+        let saves_before = h.state.lock().unwrap().saved_settings.len();
+        h.act(Action::SetCookiePath("/opt/pfx/cookie.bin".into()));
+        h.act(Action::SetMachineGuid(
+            "a1B2c3D4-e5F6-7890-aBcD-Ef0123456789".into(),
+        ));
+        h.act(Action::SetVolumeSerial("1A2B3C4D".into()));
+        assert_eq!(h.state.lock().unwrap().saved_settings.len(), saves_before);
+
+        h.app.set_file_picker(|_| None);
+        h.act(Action::BrowseCookiePath);
+        assert_eq!(
+            h.m().settings.cookie_path,
+            Some(PathBuf::from("/opt/pfx/cookie.bin"))
+        );
+
+        h.app
+            .set_file_picker(|_| Some(PathBuf::from("/opt/picked/cookie.bin")));
+        h.act(Action::BrowseCookiePath);
+        assert_eq!(
+            h.m().settings.cookie_path,
+            Some(PathBuf::from("/opt/picked/cookie.bin"))
+        );
+        assert_eq!(h.m().cookie_path_edit, "/opt/picked/cookie.bin");
+
+        h.act(Action::ClearCookiePath);
+        h.act(Action::ClearMachineGuid);
+        h.act(Action::ClearVolumeSerial);
+        assert_eq!(h.m().settings.cookie_path, None);
+        assert_eq!(h.m().settings.machine_guid, None);
+        assert_eq!(h.m().settings.volume_serial, None);
+        assert!(h.m().cookie_path_edit.is_empty());
+        assert!(h.m().machine_guid_edit.is_empty());
+        assert!(h.m().volume_serial_edit.is_empty());
+        if !cfg!(windows) {
+            assert_eq!(
+                h.m().detection.linux_auth,
+                Some(LinuxAuthSummary {
+                    cookie_path: AuthValueSource::Prefix,
+                    machine_guid: AuthValueSource::Prefix,
+                    volume_serial: AuthValueSource::Missing,
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn malformed_linux_auth_values_error_without_mutating_or_echoing() {
+        let mut h = Harness::new();
+        h.act(Action::SetCookiePath("/opt/valid/cookie.bin".into()));
+        h.act(Action::SetMachineGuid(
+            "00112233-4455-6677-8899-aabbccddeeff".into(),
+        ));
+        h.act(Action::SetVolumeSerial("12345678".into()));
+        let saved_count = h.state.lock().unwrap().saved_settings.len();
+
+        let bad_guid = "bad-secret-guid-value-9999";
+        let bad_serial = "ZZZZ-9999-SECRET";
+        let bad_cookie = "-secret-flag-path";
+
+        h.act(Action::SetMachineGuid(bad_guid.into()));
+        h.act(Action::SetVolumeSerial(bad_serial.into()));
+        h.act(Action::SetCookiePath(bad_cookie.into()));
+
+        assert_eq!(h.state.lock().unwrap().saved_settings.len(), saved_count);
+        assert_eq!(
+            h.m().settings.cookie_path,
+            Some(PathBuf::from("/opt/valid/cookie.bin"))
+        );
+        assert_eq!(
+            h.m().settings.machine_guid.as_deref(),
+            Some("00112233-4455-6677-8899-aabbccddeeff")
+        );
+        assert_eq!(h.m().settings.volume_serial.as_deref(), Some("12345678"));
+        assert_eq!(h.m().cookie_path_edit, "/opt/valid/cookie.bin");
+        assert_eq!(
+            h.m().machine_guid_edit,
+            "00112233-4455-6677-8899-aabbccddeeff"
+        );
+        assert_eq!(h.m().volume_serial_edit, "12345678");
+        assert!(h.log_has("Saving settings failed:"));
+        assert!(!h.log_has(bad_guid));
+        assert!(!h.log_has(bad_serial));
+        assert!(!h.log_has(bad_cookie));
+    }
+
+    #[test]
+    fn settings_screen_renders_all_linux_auth_states_and_windows_cleanly() {
+        let mut h = Harness::new();
+        h.app.apply(Action::SelectTab(Tab::Settings));
+        let ctx = egui::Context::default();
+        let frame = |h: &mut Harness| {
+            ctx.run_ui(egui::RawInput::default(), |_ui| h.app.update(&ctx))
+                .drop_without_applying_deltas();
+        };
+
+        assert_eq!(h.m().show_linux_section(), !cfg!(windows));
+        frame(&mut h);
+
+        h.state.lock().unwrap().detection.prefixes.push(WinePrefix {
+            path: "/pfx".into(),
+            source: "env".into(),
+            has_d2r: true,
+        });
+        for summary in [
+            LinuxAuthSummary {
+                cookie_path: AuthValueSource::Prefix,
+                machine_guid: AuthValueSource::Prefix,
+                volume_serial: AuthValueSource::Prefix,
+            },
+            LinuxAuthSummary {
+                cookie_path: AuthValueSource::Saved,
+                machine_guid: AuthValueSource::Saved,
+                volume_serial: AuthValueSource::Saved,
+            },
+            LinuxAuthSummary {
+                cookie_path: AuthValueSource::Override,
+                machine_guid: AuthValueSource::Override,
+                volume_serial: AuthValueSource::Override,
+            },
+            LinuxAuthSummary {
+                cookie_path: AuthValueSource::Missing,
+                machine_guid: AuthValueSource::Missing,
+                volume_serial: AuthValueSource::Missing,
+            },
+        ] {
+            h.state.lock().unwrap().detection.linux_auth = Some(summary);
+            h.act(Action::Refresh);
+            assert!(h.m().show_linux_section());
+            frame(&mut h);
+        }
     }
 }

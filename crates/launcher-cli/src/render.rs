@@ -1,11 +1,13 @@
 //! Human and JSON text of every command's result.
 
 use std::fmt::Write as _;
+use std::path::Path;
 
+use launcher_core::auth::{redact_launch_args, AuthValueSource, LinuxAuthSummary};
 use launcher_core::error::Error;
 use launcher_core::types::{
     CleanupReport, Detection, InstallMode, InstallReport, LaunchCommand, PlayReport, PrefixReport, SaveCopy,
-    SelfUpdateReport, SignInVerdict, Status, VerifyManifestReport, VerifyReport,
+    SelfUpdateReport, Settings, SignInVerdict, Status, VerifyManifestReport, VerifyReport,
 };
 use serde_json::{json, Value};
 
@@ -103,8 +105,67 @@ pub fn detection(d: &Detection) -> String {
         d.prefixes.iter().map(|p| format!("{} [{}]{}", p.path.display(), p.source, if p.has_d2r { " has D2R" } else { "" })),
     );
     section(&mut t, "Runners", d.runners.iter().map(|r| format!("{} ({})", r.name, r.path.display())));
+    if let Some(auth) = &d.linux_auth {
+        section(
+            &mut t,
+            "Linux login",
+            [
+                format!("cookie.bin: {}", auth_source_label(auth.cookie_path)),
+                format!("MachineGuid: {}", auth_source_label(auth.machine_guid)),
+                format!("Volume serial: {}", auth_source_label(auth.volume_serial)),
+            ]
+            .into_iter(),
+        );
+    }
     section(&mut t, "Warnings", d.warnings.iter().map(|w| format!("{}: {}", w.code, w.message)));
     t
+}
+
+fn auth_source_label(source: AuthValueSource) -> &'static str {
+    match source {
+        AuthValueSource::Override => "override",
+        AuthValueSource::Saved => "saved",
+        AuthValueSource::Prefix => "detected from prefix",
+        AuthValueSource::Missing => "not set",
+    }
+}
+
+fn config_auth_label(source: AuthValueSource) -> &'static str {
+    match source {
+        AuthValueSource::Override => "override",
+        AuthValueSource::Saved => "configured",
+        AuthValueSource::Prefix => "detected from prefix",
+        AuthValueSource::Missing => "not set",
+    }
+}
+
+pub fn config(settings: &Settings, auth: &LinuxAuthSummary, effective_cookie_path: Option<&Path>) -> String {
+    let mut t = String::new();
+    let shown_cookie = match auth.cookie_path {
+        AuthValueSource::Override => effective_cookie_path,
+        AuthValueSource::Saved => settings.cookie_path.as_deref(),
+        AuthValueSource::Prefix | AuthValueSource::Missing => None,
+    };
+    match shown_cookie {
+        Some(path) => {
+            let _ = writeln!(t, "cookie.bin: {} ({})", config_auth_label(auth.cookie_path), path.display());
+        }
+        None => {
+            let _ = writeln!(t, "cookie.bin: {}", config_auth_label(auth.cookie_path));
+        }
+    }
+    let _ = writeln!(t, "MachineGuid: {}", config_auth_label(auth.machine_guid));
+    let _ = writeln!(t, "Volume serial: {}", config_auth_label(auth.volume_serial));
+    t
+}
+
+pub fn config_json(settings: &Settings, auth: &LinuxAuthSummary) -> Value {
+    json!({
+        "cookiePath": settings.cookie_path,
+        "machineGuidSet": settings.machine_guid.is_some(),
+        "volumeSerialSet": settings.volume_serial.is_some(),
+        "linuxAuth": auth,
+    })
 }
 
 fn section(out: &mut String, title: &str, lines: impl Iterator<Item = String>) {
@@ -170,7 +231,7 @@ fn command_details(c: &LaunchCommand) -> String {
     let mut t = String::new();
     let _ = writeln!(t, "program: {}", c.program.display());
     let _ = writeln!(t, "cwd: {}", c.cwd.display());
-    for arg in &c.args {
+    for arg in redact_launch_args(&c.args) {
         let _ = writeln!(t, "arg: {arg}");
     }
     for (key, value) in &c.env_set {

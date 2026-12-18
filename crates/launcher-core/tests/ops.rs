@@ -12,6 +12,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use launcher_core::auth::{AuthValueSource, LinuxAuthSummary};
 use launcher_core::datadir;
 use launcher_core::error::Error;
 use launcher_core::events::{Cancel, Event, NullSink, Sink};
@@ -91,6 +92,9 @@ impl Env {
             channel: Some(CHANNEL.to_string()),
             prefix: Some(self.prefix.clone()),
             runner: Some(RunnerChoice::Explicit { kind: RunnerKind::Wine, path: PathBuf::from("/bin/true") }),
+            cookie_path: None,
+            machine_guid: None,
+            volume_serial: None,
         }
     }
 
@@ -123,6 +127,9 @@ fn plain_play(dry_run: bool) -> PlayRequest {
         launch: LaunchConfig::default(),
         prefix: None,
         runner: None,
+        cookie_path: None,
+        machine_guid: None,
+        volume_serial: None,
         dry_run,
     }
 }
@@ -883,4 +890,152 @@ fn clean_cache_unlinks_nothing_through_a_symlinked_work_folder() {
     assert!(launcher.clean_cache().is_err());
     assert_eq!(fs::read(&canary).unwrap(), b"outside");
     assert!(external.exists());
+}
+
+#[test]
+fn auth_settings_normalize_clear_empty_and_reject_malformed_without_echoing() {
+    let env = Env::new("auth-settings");
+    let mut launcher = env.open();
+    let mut s = launcher.settings();
+    s.cookie_path = Some(PathBuf::from("  /opt/example/cookie.bin  "));
+    s.machine_guid = Some("  {a1B2c3D4-e5F6-7890-aBcD-Ef0123456789} ".into());
+    s.volume_serial = Some(" 0x1a2b-3c4d ".into());
+    launcher.set_settings(s).unwrap();
+
+    let saved = launcher.settings();
+    assert_eq!(saved.cookie_path, Some(PathBuf::from("/opt/example/cookie.bin")));
+    assert_eq!(saved.machine_guid.as_deref(), Some("a1B2c3D4-e5F6-7890-aBcD-Ef0123456789"));
+    assert_eq!(saved.volume_serial.as_deref(), Some("1A2B3C4D"));
+
+    let bad_guid_input = "INVALID-GUID-SAMPLE-99999999";
+    let err = launcher
+        .set_settings(Settings { machine_guid: Some(bad_guid_input.into()), ..saved.clone() })
+        .unwrap_err();
+    assert!(matches!(err, Error::InvalidArgs(_)));
+    assert!(!err.to_string().contains(bad_guid_input));
+
+    let bad_serial_input = "INVALID-SERIAL-SAMPLE";
+    let err = launcher
+        .set_settings(Settings { volume_serial: Some(bad_serial_input.into()), ..saved.clone() })
+        .unwrap_err();
+    assert!(matches!(err, Error::InvalidArgs(_)));
+    assert!(!err.to_string().contains(bad_serial_input));
+
+    let err = launcher
+        .set_settings(Settings { cookie_path: Some(PathBuf::from("--evil-flag")), ..saved.clone() })
+        .unwrap_err();
+    assert!(matches!(err, Error::InvalidArgs(_)));
+    assert!(!err.to_string().contains("--evil-flag"));
+    assert_eq!(launcher.settings(), saved);
+
+    let cleared = Settings {
+        cookie_path: Some(PathBuf::from("   ")),
+        machine_guid: Some("   ".into()),
+        volume_serial: Some("".into()),
+        ..saved
+    };
+    launcher.set_settings(cleared).unwrap();
+    let after = launcher.settings();
+    assert_eq!(after.cookie_path, None);
+    assert_eq!(after.machine_guid, None);
+    assert_eq!(after.volume_serial, None);
+}
+
+#[test]
+fn auth_precedence_cli_then_env_then_settings_then_prefix_and_native_play() {
+    let env = Env::new("auth-precedence");
+    let cookie_in_pfx = env
+        .prefix
+        .join("drive_c/users/player/AppData/Local/Blizzard Entertainment/ClientSdk/cookie.bin");
+    write_file(&cookie_in_pfx, b"pfx-cookie");
+    write_file(
+        &env.prefix.join("system.reg"),
+        b"WINE REGISTRY Version 2\n[Software\\\\Microsoft\\\\Cryptography]\n\"MachineGuid\"=\"11111111-1111-1111-1111-111111111111\"\n",
+    );
+
+    let release = Release::new("0.0.1")
+        .with("client/d2r-client", b"#!/bin/sh\nexit 0\n".to_vec())
+        .with("client/d2-server", b"#!/bin/sh\nexit 0\n".to_vec());
+    env.site.publish(CHANNEL, &release);
+
+    let mut base_opts = env.options();
+    base_opts.runner = None;
+    let mut launcher = env.open_with(base_opts.clone());
+    install(&mut launcher, InstallMode::Install, TransportVia::Objects).unwrap();
+
+    // Prefix provides cookie & guid; volume serial is missing (not fabricated) and warns cleanly.
+    let detection = launcher.detect();
+    assert_eq!(
+        detection.linux_auth,
+        Some(LinuxAuthSummary {
+            cookie_path: AuthValueSource::Prefix,
+            machine_guid: AuthValueSource::Prefix,
+            volume_serial: AuthValueSource::Missing,
+        })
+    );
+    assert_eq!(detection.warnings.len(), 1);
+    assert_eq!(detection.warnings[0].code, "volume-serial-missing");
+
+    let report = launcher.play(launcher.play_request(true).unwrap(), &NullSink).unwrap();
+    assert_eq!(report.command.program, env.client_file("client/d2r-client"));
+    assert_eq!(report.warnings.len(), 1);
+    assert_eq!(report.warnings[0].code, "volume-serial-missing");
+    assert!(!report.command.args.iter().any(|a| a == "--volume-serial"));
+
+    // Save settings for all three, then verify per-field CLI > env > saved precedence.
+    let saved_cookie = env.s.path("saved-cookie.bin");
+    let mut settings = launcher.settings();
+    settings.cookie_path = Some(saved_cookie.clone());
+    settings.machine_guid = Some("22222222-2222-2222-2222-222222222222".into());
+    settings.volume_serial = Some("22223333".into());
+    launcher.set_settings(settings).unwrap();
+    drop(launcher);
+
+    let env_cookie = env.s.path("env-cookie.bin");
+    let cli_cookie = env.s.path("cli-cookie.bin");
+    let env_vars = |key: &str| match key {
+        ops::COOKIE_PATH_ENV => Some(env_cookie.to_string_lossy().into_owned()),
+        ops::MACHINE_GUID_ENV => Some("33333333-3333-3333-3333-333333333333".to_string()),
+        _ => None,
+    };
+    let cli_opts = Options { cookie_path: Some(cli_cookie.clone()), ..base_opts.clone() };
+    let mut launcher = try_open(cli_opts, &env_vars).unwrap();
+    assert_eq!(launcher.effective_cookie_path(), Some(cli_cookie.clone()));
+    assert_eq!(launcher.effective_machine_guid().as_deref(), Some("33333333-3333-3333-3333-333333333333"));
+    assert_eq!(launcher.effective_volume_serial().as_deref(), Some("22223333"));
+    assert_eq!(
+        launcher.linux_auth_summary(),
+        LinuxAuthSummary {
+            cookie_path: AuthValueSource::Override,
+            machine_guid: AuthValueSource::Override,
+            volume_serial: AuthValueSource::Saved,
+        }
+    );
+
+    let report = launcher.play(launcher.play_request(true).unwrap(), &NullSink).unwrap();
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    assert_eq!(
+        report.command.args[..7],
+        [
+            "--d2r",
+            "--cookie-path",
+            cli_cookie.to_str().unwrap(),
+            "--machine-guid",
+            "33333333-3333-3333-3333-333333333333",
+            "--volume-serial",
+            "22223333",
+        ]
+    );
+    drop(launcher);
+
+    // Invalid CLI or env auth values fail on open without echoing raw input.
+    let bad_opts = Options { machine_guid: Some("SECRET-INVALID-CLI-GUID".into()), ..base_opts.clone() };
+    let err = try_open(bad_opts, &|_| None).err().expect("malformed CLI machine GUID must fail");
+    assert!(matches!(err, Error::InvalidArgs(_)));
+    assert!(!err.to_string().contains("SECRET-INVALID-CLI-GUID"));
+
+    let bad_env = |key: &str| (key == ops::VOLUME_SERIAL_ENV).then(|| "SECRET-INVALID-ENV-SER".to_string());
+    let err = try_open(base_opts, &bad_env).err().expect("malformed env volume serial must fail");
+    assert!(matches!(err, Error::InvalidArgs(_)));
+    assert!(!err.to_string().contains("SECRET-INVALID-ENV-SER"));
 }

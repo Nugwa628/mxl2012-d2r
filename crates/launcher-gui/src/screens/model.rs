@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::time::Instant;
 
+use launcher_core::auth::AuthValueSource;
 use launcher_core::brand::Brand;
 use launcher_core::ops;
 use launcher_core::types::{Detection, RunnerChoice, SaveCopy, Settings, Status, TransportVia};
@@ -66,7 +67,7 @@ pub enum Dialog {
 }
 
 /// Everything a user can ask for; the app turns these into worker commands.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Action {
     SelectTab(Tab),
     Refresh,
@@ -92,6 +93,13 @@ pub enum Action {
     SetChannel(String),
     SetVia(TransportVia),
     SetCloseAfterPlay(bool),
+    SetCookiePath(String),
+    BrowseCookiePath,
+    ClearCookiePath,
+    SetMachineGuid(String),
+    ClearMachineGuid,
+    SetVolumeSerial(String),
+    ClearVolumeSerial,
     CleanCache,
     AskUninstall,
     ConfirmUninstall,
@@ -99,6 +107,51 @@ pub enum Action {
     KeepLauncherFiles,
     CancelDialog,
     OpenLink(String),
+}
+
+impl std::fmt::Debug for Action {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::SelectTab(v) => f.debug_tuple("SelectTab").field(v).finish(),
+            Self::Refresh => f.write_str("Refresh"),
+            Self::SelectGameDir(v) => f.debug_tuple("SelectGameDir").field(v).finish(),
+            Self::BrowseGameDir => f.write_str("BrowseGameDir"),
+            Self::SetInstallDir(v) => f.debug_tuple("SetInstallDir").field(v).finish(),
+            Self::BrowseInstallDir => f.write_str("BrowseInstallDir"),
+            Self::SelectPrefix(v) => f.debug_tuple("SelectPrefix").field(v).finish(),
+            Self::SelectRunner(v) => f.debug_tuple("SelectRunner").field(v).finish(),
+            Self::SetupPrefix => f.write_str("SetupPrefix"),
+            Self::Install => f.write_str("Install"),
+            Self::Repair => f.write_str("Repair"),
+            Self::Play => f.write_str("Play"),
+            Self::VerifyData => f.write_str("VerifyData"),
+            Self::Stop => f.write_str("Stop"),
+            Self::UpdateLauncher => f.write_str("UpdateLauncher"),
+            Self::CloseLauncher => f.write_str("CloseLauncher"),
+            Self::BackupNow => f.write_str("BackupNow"),
+            Self::AskRestore(v) => f.debug_tuple("AskRestore").field(v).finish(),
+            Self::ConfirmRestore => f.write_str("ConfirmRestore"),
+            Self::OpenSavesFolder => f.write_str("OpenSavesFolder"),
+            Self::SetSite(v) => f.debug_tuple("SetSite").field(v).finish(),
+            Self::SetChannel(v) => f.debug_tuple("SetChannel").field(v).finish(),
+            Self::SetVia(v) => f.debug_tuple("SetVia").field(v).finish(),
+            Self::SetCloseAfterPlay(v) => f.debug_tuple("SetCloseAfterPlay").field(v).finish(),
+            Self::SetCookiePath(v) => f.debug_tuple("SetCookiePath").field(v).finish(),
+            Self::BrowseCookiePath => f.write_str("BrowseCookiePath"),
+            Self::ClearCookiePath => f.write_str("ClearCookiePath"),
+            Self::SetMachineGuid(_) => f.debug_tuple("SetMachineGuid").field(&"<redacted>").finish(),
+            Self::ClearMachineGuid => f.write_str("ClearMachineGuid"),
+            Self::SetVolumeSerial(_) => f.debug_tuple("SetVolumeSerial").field(&"<redacted>").finish(),
+            Self::ClearVolumeSerial => f.write_str("ClearVolumeSerial"),
+            Self::CleanCache => f.write_str("CleanCache"),
+            Self::AskUninstall => f.write_str("AskUninstall"),
+            Self::ConfirmUninstall => f.write_str("ConfirmUninstall"),
+            Self::ConfirmCleanup => f.write_str("ConfirmCleanup"),
+            Self::KeepLauncherFiles => f.write_str("KeepLauncherFiles"),
+            Self::CancelDialog => f.write_str("CancelDialog"),
+            Self::OpenLink(v) => f.debug_tuple("OpenLink").field(v).finish(),
+        }
+    }
 }
 
 pub struct Model {
@@ -119,6 +172,9 @@ pub struct Model {
     /// Text field buffers, synced from the backend and committed on focus loss.
     pub install_dir_edit: String,
     pub site_edit: String,
+    pub cookie_path_edit: String,
+    pub machine_guid_edit: String,
+    pub volume_serial_edit: String,
     /// The launcher swapped its own exe: the new version waits for a restart.
     pub restart_to_version: Option<String>,
     pub wants_close: bool,
@@ -144,6 +200,9 @@ impl Model {
             dialog: None,
             install_dir_edit: String::new(),
             site_edit: String::new(),
+            cookie_path_edit: String::new(),
+            machine_guid_edit: String::new(),
+            volume_serial_edit: String::new(),
             restart_to_version: None,
             wants_close: false,
             last_poll: now,
@@ -335,6 +394,23 @@ impl Model {
             .clone()
             .or_else(|| self.status.as_ref().map(|s| s.site.clone()))
             .unwrap_or_else(|| self.brand.site.clone());
+        self.cookie_path_edit = self
+            .settings
+            .cookie_path
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
+        self.machine_guid_edit = self.settings.machine_guid.clone().unwrap_or_default();
+        self.volume_serial_edit = self.settings.volume_serial.clone().unwrap_or_default();
+    }
+}
+
+pub fn linux_auth_status_label(source: AuthValueSource) -> &'static str {
+    match source {
+        AuthValueSource::Override => "CLI / environment override",
+        AuthValueSource::Saved => "Custom override saved",
+        AuthValueSource::Prefix => "Detected from prefix",
+        AuthValueSource::Missing => "Not set",
     }
 }
 
@@ -430,5 +506,83 @@ mod tests {
             .fraction(),
             Some(1.0)
         );
+    }
+
+    #[test]
+    fn linux_auth_status_labels_are_redacted_and_clear() {
+        assert_eq!(
+            linux_auth_status_label(AuthValueSource::Override),
+            "CLI / environment override"
+        );
+        assert_eq!(
+            linux_auth_status_label(AuthValueSource::Saved),
+            "Custom override saved"
+        );
+        assert_eq!(
+            linux_auth_status_label(AuthValueSource::Prefix),
+            "Detected from prefix"
+        );
+        assert_eq!(linux_auth_status_label(AuthValueSource::Missing), "Not set");
+    }
+
+    #[test]
+    fn sync_edits_reflects_only_saved_linux_auth_overrides() {
+        let brand = Brand::from_str(
+            r#"{
+                "schemaVersion": 1, "productId": "example-mod", "displayName": "Example Mod",
+                "launcherName": "Example Mod Launcher", "exeBaseName": "Example-Mod-Launcher",
+                "userAgent": "Example-Mod-Launcher", "site": "https://example.invalid/example-mod/",
+                "defaultChannel": "stable", "channels": ["stable"], "dataFolder": "example-mod-launcher",
+                "installFolder": "Example Mod", "archiveBase": "example-mod", "requiredMods": ["example-mod"],
+                "links": { "homepage": "https://example.invalid/", "issues": "", "source": "" }
+            }"#,
+        )
+        .unwrap();
+        let mut model = Model::new(brand, PathBuf::from("/data"), Instant::now());
+        model.detection.linux_auth = Some(launcher_core::auth::LinuxAuthSummary {
+            cookie_path: AuthValueSource::Prefix,
+            machine_guid: AuthValueSource::Prefix,
+            volume_serial: AuthValueSource::Override,
+        });
+        model.sync_edits();
+        assert!(model.cookie_path_edit.is_empty());
+        assert!(model.machine_guid_edit.is_empty());
+        assert!(model.volume_serial_edit.is_empty());
+
+        model.settings.cookie_path = Some(PathBuf::from("/opt/pfx/cookie.bin"));
+        model.settings.machine_guid = Some("00112233-4455-6677-8899-aabbccddeeff".into());
+        model.settings.volume_serial = Some("12345678".into());
+        model.sync_edits();
+        assert_eq!(model.cookie_path_edit, "/opt/pfx/cookie.bin");
+        assert_eq!(
+            model.machine_guid_edit,
+            "00112233-4455-6677-8899-aabbccddeeff"
+        );
+        assert_eq!(model.volume_serial_edit, "12345678");
+
+        model.settings.cookie_path = None;
+        model.settings.machine_guid = None;
+        model.settings.volume_serial = None;
+        model.sync_edits();
+        assert!(model.cookie_path_edit.is_empty());
+        assert!(model.machine_guid_edit.is_empty());
+        assert!(model.volume_serial_edit.is_empty());
+    }
+
+    #[test]
+    fn action_debug_redacts_linux_auth_secrets() {
+        let guid_dbg = format!(
+            "{:?}",
+            Action::SetMachineGuid("00112233-4455-6677-8899-aabbccddeeff".into())
+        );
+        assert!(guid_dbg.contains("<redacted>"), "{guid_dbg}");
+        assert!(
+            !guid_dbg.contains("00112233-4455-6677-8899-aabbccddeeff"),
+            "{guid_dbg}"
+        );
+
+        let serial_dbg = format!("{:?}", Action::SetVolumeSerial("DEADBEEF".into()));
+        assert!(serial_dbg.contains("<redacted>"), "{serial_dbg}");
+        assert!(!serial_dbg.contains("DEADBEEF"), "{serial_dbg}");
     }
 }

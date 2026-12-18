@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::auth::{self, AuthValueSource, LinuxAuthSummary, LoginAuthArgs};
 use crate::brand::Brand;
 use crate::detect;
 use crate::error::{Error, Result};
@@ -9,13 +10,14 @@ use crate::launch::{self, ClientPaths, LaunchOptions};
 use crate::platform::Platform;
 use crate::prefixes;
 use crate::types::{
-    D2rInstall, LaunchCommand, PlayRequest, Runner, RunnerChoice, SignInInfo, VerifyDataRequest,
+    D2rInstall, LaunchCommand, PlayRequest, PreflightWarning, Runner, RunnerChoice, SignInInfo,
+    VerifyDataRequest,
 };
 use crate::wine::{self, HostEnv};
 
 /// Makes Wine load vkd3d-proton's and DXVK's native DLLs; kept when the user set their own `WINEDLLOVERRIDES`.
 pub const DEFAULT_DLL_OVERRIDES: &str = "d3d12=n;d3d12core=n;dxgi=n";
-const GAME_EXES: [&str; 2] = ["d2r-client.exe", "d2-server.exe"];
+const GAME_EXES: [&str; 4] = ["d2r-client.exe", "d2-server.exe", "d2r-client", "d2-server"];
 
 pub struct LinuxPlatform;
 
@@ -117,8 +119,252 @@ pub fn detect_installs_in(env: &HostEnv, launcher_data_dir: Option<&Path>, brand
     detect::detect_from_roots(&prefixes::d2r_candidates(env, launcher_data_dir), brand)
 }
 
-/// The Play command: `d2r-client.exe` through the runner, paths in Windows form, scrubbed environment.
+pub fn is_native_linux_install(install_dir: &Path) -> bool {
+    install_dir.join("client").join("d2r-client").is_file()
+}
+
+pub fn is_native_linux_server(install_dir: &Path) -> bool {
+    install_dir.join("client").join("d2-server").is_file()
+}
+
+pub fn resolve_auth_prefix_in(
+    env: &HostEnv,
+    data_dir: Option<&Path>,
+    d2r_dir: &Path,
+    explicit_prefix: Option<&Path>,
+) -> Option<PathBuf> {
+    if let Some(prefix) = explicit_prefix.filter(|p| !p.as_os_str().is_empty()) {
+        return Some(prefix.to_path_buf());
+    }
+    if !d2r_dir.as_os_str().is_empty() {
+        if let Some(inferred) = prefixes::infer_prefix(d2r_dir) {
+            return Some(inferred);
+        }
+    }
+    let discovered = prefixes::discover_prefixes_in(env, data_dir);
+    discovered
+        .iter()
+        .find(|p| p.has_d2r)
+        .or_else(|| discovered.first())
+        .map(|p| p.path.clone())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_linux_auth_in(
+    env: &HostEnv,
+    data_dir: Option<&Path>,
+    d2r_dir: &Path,
+    explicit_prefix: Option<&Path>,
+    override_cookie: Option<&Path>,
+    override_guid: Option<&str>,
+    override_serial: Option<&str>,
+    saved_cookie: Option<&Path>,
+    saved_guid: Option<&str>,
+    saved_serial: Option<&str>,
+) -> Result<(LoginAuthArgs, LinuxAuthSummary)> {
+    let needs_prefix = (override_cookie.is_none() && saved_cookie.is_none())
+        || (override_guid.is_none() && saved_guid.is_none())
+        || (override_serial.is_none() && saved_serial.is_none());
+    let prefix = if needs_prefix {
+        resolve_auth_prefix_in(env, data_dir, d2r_dir, explicit_prefix)
+    } else {
+        None
+    };
+
+    let (cookie_path, cookie_src) = if let Some(path) = override_cookie {
+        let valid = auth::validate_cookie_path(path)?;
+        (Some(valid.to_string_lossy().into_owned()), AuthValueSource::Override)
+    } else if let Some(path) = saved_cookie {
+        let valid = auth::validate_cookie_path(path)?;
+        (Some(valid.to_string_lossy().into_owned()), AuthValueSource::Saved)
+    } else if let Some(valid) = prefix
+        .as_deref()
+        .and_then(auth::find_prefix_cookie_bin)
+        .and_then(|p| auth::validate_cookie_path(&p).ok())
+    {
+        (Some(valid.to_string_lossy().into_owned()), AuthValueSource::Prefix)
+    } else {
+        (None, AuthValueSource::Missing)
+    };
+
+    let (machine_guid, guid_src) = if let Some(guid) = override_guid {
+        (Some(auth::normalize_machine_guid(guid)?), AuthValueSource::Override)
+    } else if let Some(guid) = saved_guid {
+        (Some(auth::normalize_machine_guid(guid)?), AuthValueSource::Saved)
+    } else if let Some(guid) = prefix.as_deref().and_then(auth::read_prefix_machine_guid) {
+        (Some(guid), AuthValueSource::Prefix)
+    } else {
+        (None, AuthValueSource::Missing)
+    };
+
+    let (volume_serial, serial_src) = if let Some(serial) = override_serial {
+        (Some(auth::normalize_volume_serial(serial)?), AuthValueSource::Override)
+    } else if let Some(serial) = saved_serial {
+        (Some(auth::normalize_volume_serial(serial)?), AuthValueSource::Saved)
+    } else if let Some(serial) = prefix.as_deref().and_then(auth::read_prefix_volume_serial) {
+        (Some(serial), AuthValueSource::Prefix)
+    } else {
+        (None, AuthValueSource::Missing)
+    };
+
+    Ok((
+        LoginAuthArgs { cookie_path, machine_guid, volume_serial },
+        LinuxAuthSummary { cookie_path: cookie_src, machine_guid: guid_src, volume_serial: serial_src },
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn summarize_linux_auth_in(
+    env: &HostEnv,
+    data_dir: Option<&Path>,
+    d2r_dir: &Path,
+    explicit_prefix: Option<&Path>,
+    override_cookie: Option<&Path>,
+    override_guid: Option<&str>,
+    override_serial: Option<&str>,
+    saved_cookie: Option<&Path>,
+    saved_guid: Option<&str>,
+    saved_serial: Option<&str>,
+) -> LinuxAuthSummary {
+    let needs_prefix = (override_cookie.is_none() && saved_cookie.is_none())
+        || (override_guid.is_none() && saved_guid.is_none())
+        || (override_serial.is_none() && saved_serial.is_none());
+    let prefix = if needs_prefix {
+        resolve_auth_prefix_in(env, data_dir, d2r_dir, explicit_prefix)
+    } else {
+        None
+    };
+
+    let cookie_path = match override_cookie {
+        Some(path) => {
+            if auth::validate_cookie_path(path).is_ok() {
+                AuthValueSource::Override
+            } else {
+                AuthValueSource::Missing
+            }
+        }
+        None => match saved_cookie {
+            Some(path) => {
+                if auth::validate_cookie_path(path).is_ok() {
+                    AuthValueSource::Saved
+                } else {
+                    AuthValueSource::Missing
+                }
+            }
+            None => match prefix
+                .as_deref()
+                .and_then(auth::find_prefix_cookie_bin)
+                .and_then(|p| auth::validate_cookie_path(&p).ok())
+            {
+                Some(_) => AuthValueSource::Prefix,
+                None => AuthValueSource::Missing,
+            },
+        },
+    };
+
+    let machine_guid = match override_guid {
+        Some(guid) => {
+            if auth::normalize_machine_guid(guid).is_ok() {
+                AuthValueSource::Override
+            } else {
+                AuthValueSource::Missing
+            }
+        }
+        None => match saved_guid {
+            Some(guid) => {
+                if auth::normalize_machine_guid(guid).is_ok() {
+                    AuthValueSource::Saved
+                } else {
+                    AuthValueSource::Missing
+                }
+            }
+            None => match prefix.as_deref().and_then(auth::read_prefix_machine_guid) {
+                Some(_) => AuthValueSource::Prefix,
+                None => AuthValueSource::Missing,
+            },
+        },
+    };
+
+    let volume_serial = match override_serial {
+        Some(serial) => {
+            if auth::normalize_volume_serial(serial).is_ok() {
+                AuthValueSource::Override
+            } else {
+                AuthValueSource::Missing
+            }
+        }
+        None => match saved_serial {
+            Some(serial) => {
+                if auth::normalize_volume_serial(serial).is_ok() {
+                    AuthValueSource::Saved
+                } else {
+                    AuthValueSource::Missing
+                }
+            }
+            None => match prefix.as_deref().and_then(auth::read_prefix_volume_serial) {
+                Some(_) => AuthValueSource::Prefix,
+                None => AuthValueSource::Missing,
+            },
+        },
+    };
+
+    LinuxAuthSummary { cookie_path, machine_guid, volume_serial }
+}
+
+pub fn native_auth_warnings(summary: &LinuxAuthSummary) -> Vec<PreflightWarning> {
+    let mut warnings = Vec::new();
+    if summary.cookie_path == AuthValueSource::Missing {
+        warnings.push(PreflightWarning {
+            code: "cookie-path-missing".to_string(),
+            message: "no Battle.net cookie.bin found; pass --cookie-path <PATH> or set Cookie path in Settings (pointing to Blizzard Entertainment/ClientSdk/cookie.bin)".to_string(),
+        });
+    }
+    if summary.machine_guid == AuthValueSource::Missing {
+        warnings.push(PreflightWarning {
+            code: "machine-guid-missing".to_string(),
+            message: r"no Windows MachineGuid found; pass --machine-guid <GUID> or set Machine GUID in Settings (from ids.cmd or HKLM\SOFTWARE\Microsoft\Cryptography)".to_string(),
+        });
+    }
+    if summary.volume_serial == AuthValueSource::Missing {
+        warnings.push(PreflightWarning {
+            code: "volume-serial-missing".to_string(),
+            message: "no .windows-serial was found in the prefix; pass --volume-serial <HEX> or save Volume serial in Settings using Windows vol C:, ids.cmd, or wine cmd /c ids.cmd".to_string(),
+        });
+    }
+    warnings
+}
+
+/// The Play command: native Linux `d2r-client` when present, else `d2r-client.exe` through Wine/Proton.
 pub fn plan_play_in(env: &HostEnv, req: &PlayRequest) -> Result<LaunchCommand> {
+    if is_native_linux_install(&req.install_dir) {
+        let data_dir = (!req.data_dir.as_os_str().is_empty()).then_some(req.data_dir.as_path());
+        let (auth_args, _) = resolve_linux_auth_in(
+            env,
+            data_dir,
+            &req.d2r_dir,
+            req.prefix.as_deref(),
+            req.cookie_path.as_deref(),
+            req.machine_guid.as_deref(),
+            req.volume_serial.as_deref(),
+            None,
+            None,
+            None,
+        )?;
+        let client_dir = req.install_dir.join("client");
+        let client_exe = client_dir.join("d2r-client");
+        let server_exe = client_dir.join("d2-server");
+        let mods_dir = client_dir.join("mods");
+        let paths = native_client_paths(&client_exe, &server_exe, &mods_dir, &req.d2r_dir)?;
+        let options = LaunchOptions { shared_stash: req.launch.shared_stash };
+        let args = launch::client_args_with_auth(&paths, &options, &auth_args);
+        return Ok(LaunchCommand {
+            program: client_exe,
+            args,
+            cwd: client_dir,
+            env_set: launch::client_env(&paths),
+            env_remove: launch::SCRUB_ENV.iter().map(|s| (*s).to_string()).collect(),
+        });
+    }
     let plan = Plan::resolve(env, &req.install_dir, &req.d2r_dir, req.prefix.as_deref(), req.runner.as_ref())?;
     let options = LaunchOptions { shared_stash: req.launch.shared_stash };
     let mut extra_env = plan.base_env();
@@ -128,11 +374,41 @@ pub fn plan_play_in(env: &HostEnv, req: &PlayRequest) -> Result<LaunchCommand> {
     plan.wrap(env, &plan.client_exe, &launch::client_args(&plan.paths, &options), &extra_env)
 }
 
-/// The piped `d2-server serve-control` command of `verify_data`, started the same way as the client.
+/// The piped `d2-server serve-control` command of `verify_data`, native on Linux when present else through Wine/Proton.
 pub fn plan_verify_data_in(env: &HostEnv, req: &VerifyDataRequest) -> Result<LaunchCommand> {
+    if is_native_linux_server(&req.install_dir) {
+        let client_dir = req.install_dir.join("client");
+        let client_exe = client_dir.join("d2r-client");
+        let server_exe = client_dir.join("d2-server");
+        let mods_dir = client_dir.join("mods");
+        let paths = native_client_paths(&client_exe, &server_exe, &mods_dir, &req.d2r_dir)?;
+        let options = LaunchOptions { shared_stash: req.launch.shared_stash };
+        let args = launch::verify_server_args(&paths, &options);
+        return Ok(LaunchCommand {
+            program: server_exe,
+            args,
+            cwd: client_dir,
+            env_set: launch::client_env(&paths),
+            env_remove: launch::SCRUB_ENV.iter().map(|s| (*s).to_string()).collect(),
+        });
+    }
     let plan = Plan::resolve(env, &req.install_dir, &req.d2r_dir, req.prefix.as_deref(), req.runner.as_ref())?;
     let options = LaunchOptions { shared_stash: req.launch.shared_stash };
     plan.wrap(env, &plan.server_exe, &launch::verify_server_args(&plan.paths, &options), &plan.base_env())
+}
+
+fn native_client_paths(client_exe: &Path, server_exe: &Path, mods_dir: &Path, d2r_dir: &Path) -> Result<ClientPaths> {
+    let utf8 = |name: &str, p: &Path| {
+        p.to_str().map(str::to_string).ok_or_else(|| Error::Launch(format!("{name} is not valid UTF-8")))
+    };
+    let paths = ClientPaths {
+        client_exe: utf8("client exe", client_exe)?,
+        server_exe: utf8("server exe", server_exe)?,
+        mods_dir: utf8("mods dir", mods_dir)?,
+        d2r_dir: utf8("D2R dir", d2r_dir)?,
+    };
+    launch::validate(&paths)?;
+    Ok(paths)
 }
 
 struct Plan {
@@ -188,11 +464,10 @@ impl Plan {
     }
 }
 
-/// True when a `/proc/<pid>/cmdline` (NUL separated) runs `d2r-client.exe` or `d2-server.exe` from `install_dir`,
-/// written as a unix path or in its `Z:\` form; the folder must match whole path segments.
+/// True when a `/proc/<pid>/cmdline` runs native or Wine `d2r-client` / `d2-server` from `install_dir`.
 pub fn cmdline_matches_install(cmdline: &[u8], install_dir: &Path) -> bool {
     let text = String::from_utf8_lossy(cmdline).replace('\0', "\n").to_lowercase();
-    if !GAME_EXES.iter().any(|exe| text.contains(exe)) {
+    if !GAME_EXES.iter().any(|exe| contains_exe(&text, exe)) {
         return false;
     }
     let unix = install_dir.to_string_lossy().to_lowercase();
@@ -204,10 +479,29 @@ pub fn cmdline_matches_install(cmdline: &[u8], install_dir: &Path) -> bool {
     [unix.to_string(), windows].iter().any(|needle| contains_path(&text, needle))
 }
 
-/// `needle` occurs in `text` followed by a path separator, an argument break or the end.
+fn contains_exe(text: &str, exe: &str) -> bool {
+    text.match_indices(exe).any(|(at, _)| {
+        let before_ok = text[..at]
+            .chars()
+            .next_back()
+            .is_none_or(|c| matches!(c, '/' | '\\' | '\n' | '"' | '\'') || c.is_ascii_whitespace());
+        let after_ok = text[at + exe.len()..]
+            .chars()
+            .next()
+            .is_none_or(|c| matches!(c, '\n' | '"' | '\'') || c.is_ascii_whitespace());
+        before_ok && after_ok
+    })
+}
+
+/// `needle` occurs in `text` at a token boundary followed by a path separator, an argument break or the end.
 fn contains_path(text: &str, needle: &str) -> bool {
     text.match_indices(needle).any(|(at, _)| {
-        text[at + needle.len()..].chars().next().is_none_or(|c| matches!(c, '/' | '\\' | '\n'))
+        let before_ok = text[..at]
+            .chars()
+            .next_back()
+            .is_none_or(|c| matches!(c, '\n' | '"' | '\'' | '=') || c.is_ascii_whitespace());
+        let after_ok = text[at + needle.len()..].chars().next().is_none_or(|c| matches!(c, '/' | '\\' | '\n'));
+        before_ok && after_ok
     })
 }
 

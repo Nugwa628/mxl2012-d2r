@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use launcher_core::auth;
 use launcher_core::error::{Error, Result};
 use launcher_core::events::{Cancel, Event, Sink};
 use launcher_core::manifest;
@@ -13,8 +14,14 @@ use launcher_core::prefix_setup;
 use launcher_core::types::{BackupReason, InstallMode, InstallRequest, Options, PrefixSetupRequest};
 use serde_json::json;
 
-use crate::args::{Cli, Command, PrefixCommand, SavesCommand, ViaArg};
+use crate::args::{Cli, Command, ConfigCommand, PrefixCommand, SavesCommand, ViaArg};
 use crate::render::{self, Output};
+
+struct AuthOverrides {
+    cookie_path: Option<PathBuf>,
+    machine_guid: Option<String>,
+    volume_serial: Option<String>,
+}
 
 pub fn execute(cli: Cli) -> Result<Output> {
     let options = Options {
@@ -26,6 +33,9 @@ pub fn execute(cli: Cli) -> Result<Output> {
         channel: cli.channel,
         prefix: cli.prefix,
         runner: cli.runner,
+        cookie_path: cli.cookie_path,
+        machine_guid: cli.machine_guid,
+        volume_serial: cli.volume_serial,
     };
     match cli.command {
         Command::Version => version(&options),
@@ -35,7 +45,18 @@ pub fn execute(cli: Cli) -> Result<Output> {
     }
 }
 
-fn with_launcher(command: Command, options: Options) -> Result<Output> {
+fn with_launcher(command: Command, mut options: Options) -> Result<Output> {
+    let auth_overrides = AuthOverrides {
+        cookie_path: options.cookie_path.clone(),
+        machine_guid: options.machine_guid.clone(),
+        volume_serial: options.volume_serial.clone(),
+    };
+    if matches!(command, Command::Config(ConfigCommand::Set { .. })) {
+        // Persist these flags into settings rather than leaving them as ephemeral CLI overrides.
+        options.cookie_path = None;
+        options.machine_guid = None;
+        options.volume_serial = None;
+    }
     let mut launcher = Launcher::open(options)?;
     let sink = CliSink::default();
     let cancel = Cancel::new();
@@ -70,10 +91,11 @@ fn with_launcher(command: Command, options: Options) -> Result<Output> {
         Command::Play { dry_run, print_command } => {
             let plan_only = dry_run || print_command;
             let request = launcher.play_request(plan_only)?;
-            let report = launcher.play(request, &sink)?;
+            let mut report = launcher.play(request, &sink)?;
             if print_command {
                 return Ok(Output::new(serde_json::to_value(&report.command)?, render::shell_command(&report.command)));
             }
+            report.command.args = auth::redact_launch_args(&report.command.args);
             Ok(Output::new(serde_json::to_value(&report)?, render::play(&report, plan_only)))
         }
         Command::VerifyData => {
@@ -82,6 +104,7 @@ fn with_launcher(command: Command, options: Options) -> Result<Output> {
         }
         Command::Saves(saves) => saves_command(&launcher, saves),
         Command::Prefix(prefix) => prefix_command(&mut launcher, prefix, &sink),
+        Command::Config(config) => config_command(&mut launcher, config, auth_overrides),
         Command::Version | Command::CheckManifest { .. } | Command::DesktopEntry { .. } => {
             unreachable!("handled without a launcher")
         }
@@ -133,6 +156,67 @@ fn prefix_command(launcher: &mut Launcher, command: PrefixCommand, sink: &CliSin
         PrefixCommand::BattlenetInstaller { file } => {
             let pid = launcher.start_battlenet_installer(&file)?;
             Ok(Output::new(json!({ "ok": true, "pid": pid }), format!("Started the Battle.net installer (pid {pid}).")))
+        }
+    }
+}
+
+fn config_command(launcher: &mut Launcher, command: ConfigCommand, overrides: AuthOverrides) -> Result<Output> {
+    match command {
+        ConfigCommand::Show => {
+            let settings = launcher.settings();
+            let summary = launcher.linux_auth_summary();
+            let effective_cookie = launcher.effective_cookie_path();
+            Ok(Output::new(
+                render::config_json(&settings, &summary),
+                render::config(&settings, &summary, effective_cookie.as_deref()),
+            ))
+        }
+        ConfigCommand::Set { clear_cookie_path, clear_machine_guid, clear_volume_serial } => {
+            if overrides.cookie_path.is_some() && clear_cookie_path {
+                return Err(Error::InvalidArgs("cannot combine --cookie-path with --clear-cookie-path".to_string()));
+            }
+            if overrides.machine_guid.is_some() && clear_machine_guid {
+                return Err(Error::InvalidArgs("cannot combine --machine-guid with --clear-machine-guid".to_string()));
+            }
+            if overrides.volume_serial.is_some() && clear_volume_serial {
+                return Err(Error::InvalidArgs("cannot combine --volume-serial with --clear-volume-serial".to_string()));
+            }
+            let any_change = overrides.cookie_path.is_some()
+                || overrides.machine_guid.is_some()
+                || overrides.volume_serial.is_some()
+                || clear_cookie_path
+                || clear_machine_guid
+                || clear_volume_serial;
+            if !any_change {
+                return Err(Error::InvalidArgs(
+                    "specify at least one setting to update (--cookie-path, --machine-guid, --volume-serial, or --clear-*)"
+                        .to_string(),
+                ));
+            }
+            let mut settings = launcher.settings();
+            if let Some(path) = overrides.cookie_path {
+                settings.cookie_path = Some(auth::validate_cookie_path(&path)?);
+            } else if clear_cookie_path {
+                settings.cookie_path = None;
+            }
+            if let Some(guid) = overrides.machine_guid {
+                settings.machine_guid = Some(auth::normalize_machine_guid(&guid)?);
+            } else if clear_machine_guid {
+                settings.machine_guid = None;
+            }
+            if let Some(serial) = overrides.volume_serial {
+                settings.volume_serial = Some(auth::normalize_volume_serial(&serial)?);
+            } else if clear_volume_serial {
+                settings.volume_serial = None;
+            }
+            launcher.set_settings(settings)?;
+            let settings = launcher.settings();
+            let summary = launcher.linux_auth_summary();
+            let effective_cookie = launcher.effective_cookie_path();
+            Ok(Output::new(
+                render::config_json(&settings, &summary),
+                render::config(&settings, &summary, effective_cookie.as_deref()),
+            ))
         }
     }
 }

@@ -455,6 +455,235 @@ fn run_with_captures_output_and_returns_the_exit_code() {
     assert!(out.is_empty() && !err.is_empty());
 }
 
+fn install_native_linux(fx: &Fx) {
+    fx.site.publish(CHANNEL, &Release::new("0.0.1"));
+    fx.ok(&["install"]);
+    for bin in ["client/d2r-client", "client/d2-server"] {
+        let path = fx.client(bin);
+        write_file(&path, b"#!/bin/sh\n");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+fn flag_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+    args.windows(2).find_map(|pair| (pair[0] == flag).then_some(pair[1].as_str()))
+}
+
+fn play_print_args(fx: &Fx, extra: &[&str]) -> Vec<String> {
+    let mut cmd = vec!["play", "--print-command"];
+    cmd.extend_from_slice(extra);
+    fx.json(&cmd)["args"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn native_linux_play_passes_normalized_auth_and_redacts_dry_run() {
+    let fx = Fx::new("native-auth");
+    install_native_linux(&fx);
+    let cookie = fx.s.path("synthetic/cookie.bin");
+    write_file(&cookie, b"");
+    let cookie_str = cookie.to_str().unwrap();
+    let guid_clean = "a1B2c3D4-e5F6-7890-aBcD-Ef0123456789";
+    let guid_braced = format!("{{{guid_clean}}}");
+    let serial_raw = "0x00ab-cdef";
+    let serial_norm = "00ABCDEF";
+
+    let json = fx.json(&[
+        "--cookie-path",
+        cookie_str,
+        "--machine-guid",
+        &guid_braced,
+        "--volume-serial",
+        serial_raw,
+        "play",
+        "--print-command",
+    ]);
+    assert_eq!(json["program"], fx.client("client/d2r-client").to_str().unwrap());
+    let args: Vec<String> = json["args"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_string()).collect();
+    assert_eq!(flag_value(&args, "--cookie-path"), Some(cookie_str));
+    assert_eq!(flag_value(&args, "--machine-guid"), Some(guid_clean));
+    assert_eq!(flag_value(&args, "--volume-serial"), Some(serial_norm));
+
+    let after = play_print_args(
+        &fx,
+        &["--cookie-path", cookie_str, "--machine-guid", &guid_braced, "--volume-serial", serial_raw],
+    );
+    assert_eq!(flag_value(&after, "--cookie-path"), Some(cookie_str));
+    assert_eq!(flag_value(&after, "--machine-guid"), Some(guid_clean));
+    assert_eq!(flag_value(&after, "--volume-serial"), Some(serial_norm));
+
+    let dry = fx.ok(&[
+        "play",
+        "--dry-run",
+        "--cookie-path",
+        cookie_str,
+        "--machine-guid",
+        &guid_braced,
+        "--volume-serial",
+        serial_raw,
+    ]);
+    assert!(dry.stdout.contains("arg: --cookie-path") && dry.stdout.contains(cookie_str), "{}", dry.stdout);
+    assert!(dry.stdout.contains("arg: --machine-guid\narg: <redacted>"), "{}", dry.stdout);
+    assert!(dry.stdout.contains("arg: --volume-serial\narg: <redacted>"), "{}", dry.stdout);
+    assert!(!dry.stdout.contains(guid_clean) && !dry.stdout.contains(&guid_braced), "{}", dry.stdout);
+    assert!(!dry.stdout.contains(serial_norm) && !dry.stdout.contains("00ab-cdef"), "{}", dry.stdout);
+    assert!(!dry.stderr.contains(guid_clean) && !dry.stderr.contains(serial_norm), "{}", dry.stderr);
+
+    let dry_json = fx.json(&[
+        "play",
+        "--dry-run",
+        "--cookie-path",
+        cookie_str,
+        "--machine-guid",
+        &guid_braced,
+        "--volume-serial",
+        serial_raw,
+    ]);
+    let dry_args: Vec<String> = dry_json["command"]["args"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(flag_value(&dry_args, "--cookie-path"), Some(cookie_str));
+    assert_eq!(flag_value(&dry_args, "--machine-guid"), Some("<redacted>"));
+    assert_eq!(flag_value(&dry_args, "--volume-serial"), Some("<redacted>"));
+    let dry_raw = dry_json.to_string();
+    assert!(!dry_raw.contains(guid_clean) && !dry_raw.contains(&guid_braced), "{dry_raw}");
+    assert!(!dry_raw.contains(serial_norm) && !dry_raw.contains("00ab-cdef"), "{dry_raw}");
+}
+
+#[test]
+fn malformed_auth_flags_exit_2_without_echoing_input() {
+    let fx = Fx::new("bad-auth");
+    let bad_guid = "not-a-valid-guid-sentinel-9999";
+    let bad_serial = "bad-serial-sentinel-8888";
+
+    for (flag, bad) in [("--machine-guid", bad_guid), ("--volume-serial", bad_serial)] {
+        let human = fx.cli(&[flag, bad, "status", "--offline"]);
+        assert_eq!(human.code, 2, "{flag}: {}", human.stderr);
+        assert!(!human.stderr.contains(bad) && !human.stdout.contains(bad), "{flag}: {}", human.stderr);
+
+        let json_out = fx.cli(&["--json", flag, bad, "status", "--offline"]);
+        assert_eq!(json_out.code, 2, "{flag}: {}", json_out.stdout);
+        assert!(!json_out.stdout.contains(bad) && !json_out.stderr.contains(bad), "{flag}: {}", json_out.stdout);
+        assert_eq!(json_out.json()["exit_code"], 2);
+    }
+}
+
+#[test]
+fn config_set_show_and_clear_persist_and_redact_auth() {
+    let fx = Fx::new("config-auth");
+    let cookie = fx.s.path("cfg/cookie.bin");
+    write_file(&cookie, b"");
+    let cookie_str = cookie.to_str().unwrap();
+    let guid = "11223344-5566-7788-99aa-BbCcDdEeFf00";
+    let serial_in = "0x1234-56ab";
+    let serial_norm = "123456AB";
+
+    assert_eq!(fx.cli(&["config", "set"]).code, 2);
+    let conflict_guid = fx.cli(&["config", "set", "--machine-guid", guid, "--clear-machine-guid"]);
+    assert_eq!(conflict_guid.code, 2);
+    assert!(!conflict_guid.stderr.contains(guid) && !conflict_guid.stdout.contains(guid));
+    let conflict_serial = fx.cli(&["config", "set", "--volume-serial", serial_in, "--clear-volume-serial"]);
+    assert_eq!(conflict_serial.code, 2);
+    assert!(!conflict_serial.stderr.contains(serial_in) && !conflict_serial.stderr.contains(serial_norm));
+    assert_eq!(fx.cli(&["config", "set", "--cookie-path", cookie_str, "--clear-cookie-path"]).code, 2);
+    assert_eq!(fx.cli(&["config", "set", "--machine-guid", "   "]).code, 2);
+    assert_eq!(fx.cli(&["config", "set", "--volume-serial", "   "]).code, 2);
+
+    let set_out = fx.ok(&[
+        "config",
+        "set",
+        "--cookie-path",
+        cookie_str,
+        "--machine-guid",
+        &format!("{{{guid}}}"),
+        "--volume-serial",
+        serial_in,
+    ]);
+    assert!(set_out.stdout.contains(&format!("cookie.bin: configured ({cookie_str})")), "{}", set_out.stdout);
+    assert!(set_out.stdout.contains("MachineGuid: configured"), "{}", set_out.stdout);
+    assert!(set_out.stdout.contains("Volume serial: configured"), "{}", set_out.stdout);
+    assert!(!set_out.stdout.contains(guid) && !set_out.stdout.contains(serial_in) && !set_out.stdout.contains(serial_norm));
+
+    let set_json = fx.json(&[
+        "config",
+        "set",
+        "--machine-guid",
+        guid,
+        "--volume-serial",
+        serial_in,
+    ]);
+    assert_eq!(set_json["linuxAuth"]["cookiePath"], "saved");
+    assert_eq!(set_json["linuxAuth"]["machineGuid"], "saved");
+    assert_eq!(set_json["linuxAuth"]["volumeSerial"], "saved");
+
+    let alt_cookie = fx.s.path("override/cookie.bin");
+    write_file(&alt_cookie, b"");
+    let alt_cookie_str = alt_cookie.to_str().unwrap();
+    let show_override = fx.ok(&["--cookie-path", alt_cookie_str, "config", "show"]);
+    assert!(show_override.stdout.contains(&format!("cookie.bin: override ({alt_cookie_str})")), "{}", show_override.stdout);
+    assert!(!show_override.stdout.contains(cookie_str), "{}", show_override.stdout);
+
+    let show_text = fx.ok(&["config", "show"]);
+    assert!(show_text.stdout.contains(cookie_str), "{}", show_text.stdout);
+    assert!(show_text.stdout.contains("MachineGuid: configured"), "{}", show_text.stdout);
+    assert!(show_text.stdout.contains("Volume serial: configured"), "{}", show_text.stdout);
+    assert!(!show_text.stdout.contains(guid) && !show_text.stdout.contains(serial_norm) && !show_text.stdout.contains(serial_in));
+
+    let show_json = fx.json(&["config", "show"]);
+    assert_eq!(show_json["cookiePath"], cookie_str);
+    assert_eq!(show_json["machineGuidSet"], true);
+    assert_eq!(show_json["volumeSerialSet"], true);
+    assert_eq!(show_json["linuxAuth"]["cookiePath"], "saved");
+    assert_eq!(show_json["linuxAuth"]["machineGuid"], "saved");
+    assert_eq!(show_json["linuxAuth"]["volumeSerial"], "saved");
+    let raw_json = show_json.to_string();
+    assert!(!raw_json.contains(guid) && !raw_json.contains(serial_norm));
+
+    let detect_text = fx.ok(&["detect"]);
+    assert!(detect_text.stdout.contains("Linux login:"), "{}", detect_text.stdout);
+    assert!(!detect_text.stdout.contains(guid) && !detect_text.stdout.contains(serial_norm));
+
+    fx.ok(&["config", "set", "--clear-cookie-path", "--clear-machine-guid", "--clear-volume-serial"]);
+    let cleared = fx.json(&["config", "show"]);
+    assert!(cleared["cookiePath"].is_null());
+    assert_eq!(cleared["machineGuidSet"], false);
+    assert_eq!(cleared["volumeSerialSet"], false);
+    assert_eq!(cleared["linuxAuth"]["cookiePath"], "missing");
+    assert_eq!(cleared["linuxAuth"]["machineGuid"], "missing");
+    assert_eq!(cleared["linuxAuth"]["volumeSerial"], "missing");
+}
+
+#[test]
+fn volume_serial_precedence_cli_over_saved_over_prefix() {
+    let fx = Fx::new("auth-precedence");
+    install_native_linux(&fx);
+    write_file(&fx.prefix.join("drive_c/.windows-serial"), b"1111-2222\n");
+
+    assert_eq!(flag_value(&play_print_args(&fx, &[]), "--volume-serial"), Some("11112222"));
+    assert_eq!(fx.json(&["config", "show"])["linuxAuth"]["volumeSerial"], "prefix");
+
+    fx.ok(&["config", "set", "--volume-serial", "3333-4444"]);
+    assert_eq!(flag_value(&play_print_args(&fx, &[]), "--volume-serial"), Some("33334444"));
+    assert_eq!(fx.json(&["config", "show"])["linuxAuth"]["volumeSerial"], "saved");
+
+    assert_eq!(
+        flag_value(&play_print_args(&fx, &["--volume-serial", "0x5555-6666"]), "--volume-serial"),
+        Some("55556666")
+    );
+    assert_eq!(fx.json(&["--volume-serial", "0x5555-6666", "config", "show"])["linuxAuth"]["volumeSerial"], "override");
+
+    fx.ok(&["config", "set", "--clear-volume-serial"]);
+    assert_eq!(flag_value(&play_print_args(&fx, &[]), "--volume-serial"), Some("11112222"));
+    assert_eq!(fx.json(&["config", "show"])["linuxAuth"]["volumeSerial"], "prefix");
+}
+
 impl Fx {
     /// `cli` with some global options removed and others replaced, so a test can override one default.
     fn cli_with(&self, drop: &[&str], replace: &[(&str, &str)], args: &[&str]) -> Out {

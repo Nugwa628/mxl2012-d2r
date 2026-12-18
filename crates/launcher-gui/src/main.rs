@@ -8,7 +8,8 @@ use launcher_core::error::{Error, Result};
 use launcher_core::types::Options;
 
 const USAGE: &str = "Usage: d2r-mod-launcher [--brand FILE] [--data-dir DIR] [--install-dir DIR] [--game-dir DIR]
-                        [--site URL] [--channel NAME] [--prefix DIR] [--runner SPEC] [--snapshot FILE]
+                        [--site URL] [--channel NAME] [--prefix DIR] [--runner SPEC]
+                        [--cookie-path FILE] [--machine-guid GUID] [--volume-serial HEX] [--snapshot FILE]
        d2r-mod-launcher --cli [command-line launcher arguments]";
 
 /// What the command line asks for.
@@ -18,7 +19,7 @@ enum Startup {
     /// The command-line launcher with its full argv (program name first).
     Cli(Vec<String>),
     Gui {
-        options: Options,
+        options: Box<Options>,
         snapshot: Option<PathBuf>,
     },
 }
@@ -69,6 +70,9 @@ fn parse_args(args: &[OsString]) -> Result<Startup> {
                 | "--channel"
                 | "--prefix"
                 | "--runner"
+                | "--cookie-path"
+                | "--machine-guid"
+                | "--volume-serial"
                 | "--snapshot"
         ) {
             return Err(Error::InvalidArgs(format!("unknown argument '{arg}'")));
@@ -84,14 +88,20 @@ fn parse_args(args: &[OsString]) -> Result<Startup> {
             "--install-dir" => options.install_dir = Some(path()),
             "--game-dir" => options.game_dir = Some(path()),
             "--prefix" => options.prefix = Some(path()),
+            "--cookie-path" => options.cookie_path = Some(path()),
             "--snapshot" => snapshot = Some(path()),
             "--site" => options.site = Some(text(&value)?.to_owned()),
             "--channel" => options.channel = Some(text(&value)?.to_owned()),
             "--runner" => options.runner = Some(text(&value)?.parse()?),
+            "--machine-guid" => options.machine_guid = Some(text(&value)?.to_owned()),
+            "--volume-serial" => options.volume_serial = Some(text(&value)?.to_owned()),
             _ => unreachable!("flag list checked above"),
         }
     }
-    Ok(Startup::Gui { options, snapshot })
+    Ok(Startup::Gui {
+        options: Box::new(options),
+        snapshot,
+    })
 }
 
 /// Report a start-up failure; a window with the text unless the run is scripted.
@@ -120,7 +130,7 @@ fn main() {
             println!("{USAGE}");
             return;
         }
-        Ok(Startup::Gui { options, snapshot }) => (options, snapshot),
+        Ok(Startup::Gui { options, snapshot }) => (*options, snapshot),
         Err(err) => {
             launcher_core::platform_win::attach_parent_console();
             eprintln!("{USAGE}");
@@ -162,7 +172,7 @@ mod tests {
         assert_eq!(
             parse(&["d2r-mod-launcher"]).unwrap(),
             Startup::Gui {
-                options: Options::default(),
+                options: Box::new(Options::default()),
                 snapshot: None
             }
         );
@@ -209,6 +219,11 @@ mod tests {
             "--prefix",
             "/pfx",
             "--runner=wine=/opt/wine",
+            "--cookie-path",
+            "/opt/pfx/cookie.bin",
+            "--machine-guid=00112233-4455-6677-8899-aabbccddeeff",
+            "--volume-serial",
+            "1234-5678",
             "--snapshot",
             "out.png",
         ])
@@ -230,7 +245,39 @@ mod tests {
                 path: PathBuf::from("/opt/wine")
             })
         );
+        assert_eq!(
+            options.cookie_path,
+            Some(PathBuf::from("/opt/pfx/cookie.bin"))
+        );
+        assert_eq!(
+            options.machine_guid.as_deref(),
+            Some("00112233-4455-6677-8899-aabbccddeeff")
+        );
+        assert_eq!(options.volume_serial.as_deref(), Some("1234-5678"));
         assert_eq!(snapshot, Some(PathBuf::from("out.png")));
+    }
+
+    #[test]
+    fn linux_auth_flags_accept_both_spellings() {
+        let Startup::Gui { options, .. } = parse(&[
+            "l",
+            "--cookie-path=/opt/alt/cookie.bin",
+            "--machine-guid",
+            "{a1B2c3D4-e5F6-7890-aBcD-Ef0123456789}",
+            "--volume-serial=0xDEADBEEF",
+        ])
+        .unwrap() else {
+            panic!("not a window start")
+        };
+        assert_eq!(
+            options.cookie_path,
+            Some(PathBuf::from("/opt/alt/cookie.bin"))
+        );
+        assert_eq!(
+            options.machine_guid.as_deref(),
+            Some("{a1B2c3D4-e5F6-7890-aBcD-Ef0123456789}")
+        );
+        assert_eq!(options.volume_serial.as_deref(), Some("0xDEADBEEF"));
     }
 
     #[test]
@@ -239,6 +286,12 @@ mod tests {
             &["l", "--bogus"][..],
             &["l", "--site"],
             &["l", "--channel="],
+            &["l", "--cookie-path"],
+            &["l", "--cookie-path="],
+            &["l", "--machine-guid"],
+            &["l", "--machine-guid="],
+            &["l", "--volume-serial"],
+            &["l", "--volume-serial="],
             &["l", "stray"],
             &["l", "--runner", "nope"],
         ] {
