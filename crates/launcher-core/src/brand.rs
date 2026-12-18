@@ -40,6 +40,8 @@ pub struct Brand {
     pub protected_paths: Vec<String>,
     #[serde(default)]
     pub links: BrandLinks,
+    #[serde(default, rename = "footerCredit")]
+    pub footer_credit: String,
     #[serde(default)]
     pub assets: BrandAssets,
 }
@@ -198,6 +200,9 @@ impl Brand {
         }
         if self.protected_paths.iter().any(|p| p.trim().is_empty()) {
             return bad("protectedPaths entries must not be empty".to_string());
+        }
+        if self.footer_credit.chars().any(char::is_control) {
+            return bad("footerCredit must not contain control characters".to_string());
         }
         for (name, path) in [
             ("assets.backgroundPng", &self.assets.background_png),

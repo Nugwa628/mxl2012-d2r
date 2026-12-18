@@ -1,6 +1,6 @@
 //! Full-bleed gothic main screen: hero artwork, stone status panel, primary CTA and secondary row.
 
-use egui::{Align2, Color32, FontId, Pos2, Rect, Stroke, StrokeKind, Ui};
+use egui::{Align2, Color32, CursorIcon, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui};
 
 use super::{Action, Model, Progress, Tab};
 use crate::assets::BrandTextures;
@@ -8,6 +8,8 @@ use crate::theme::{self, Tone};
 
 const CANVAS_W: f32 = 960.0;
 const CANVAS_H: f32 = 640.0;
+const FOOTER_TEXT: Color32 = Color32::from_rgb(0xF7, 0xEB, 0xD3);
+const FOOTER_LINK_HOVER: Color32 = Color32::from_rgb(0xFF, 0xF4, 0xDF);
 
 pub fn show(ui: &mut Ui, m: &mut Model, textures: &BrandTextures, actions: &mut Vec<Action>) {
     let available = ui.max_rect();
@@ -49,7 +51,7 @@ pub fn show(ui: &mut Ui, m: &mut Model, textures: &BrandTextures, actions: &mut 
     paint_primary_cta(ui, canvas, m, actions);
     paint_secondary_row(ui, canvas, m, actions);
 
-    super::chrome::paint_main_footer(ui, canvas, m, actions);
+    paint_footer(ui, canvas, m, actions);
 }
 
 fn rel_rect(canvas: Rect, x: f32, y: f32, w: f32, h: f32) -> Rect {
@@ -365,6 +367,149 @@ fn paint_secondary_row(ui: &mut Ui, canvas: Rect, m: &Model, actions: &mut Vec<A
     }
 }
 
+fn main_footer_text(m: &Model) -> String {
+    let version = super::chrome::launcher_version(m);
+    let credit = m.brand.footer_credit.trim();
+    if !credit.is_empty() {
+        format!("Launcher v{version}  \u{00b7}  {credit}")
+    } else {
+        format!("{}  \u{00b7}  v{version}", m.brand.display_name)
+    }
+}
+
+fn paint_feathered_scrim(painter: &egui::Painter, center: Pos2, size: egui::Vec2, clip: Rect) {
+    const LAYERS: [(f32, f32, u8); 9] = [
+        (64.0, 15.0, 12),
+        (54.0, 13.0, 16),
+        (45.0, 11.0, 20),
+        (37.0, 9.0, 24),
+        (29.0, 7.5, 28),
+        (22.0, 6.0, 32),
+        (16.0, 4.5, 34),
+        (11.0, 3.5, 36),
+        (6.0, 2.5, 38),
+    ];
+    let scrim_painter = painter.with_clip_rect(clip);
+    for (pad_x, pad_y, alpha) in LAYERS {
+        let rect = Rect::from_center_size(
+            center,
+            egui::vec2(size.x + pad_x * 2.0, size.y + pad_y * 2.0),
+        );
+        let rounding = rect.height() * 0.5;
+        scrim_painter.rect_filled(
+            rect,
+            rounding,
+            Color32::from_rgba_unmultiplied(7, 4, 3, alpha),
+        );
+    }
+}
+
+fn paint_outlined_footer_text(
+    painter: &egui::Painter,
+    pos: Pos2,
+    text: &str,
+    font: &FontId,
+    color: Color32,
+) {
+    const SHADOW_LAYERS: [(f32, f32, u8); 2] = [(0.0, 2.6, 115), (0.0, 1.6, 185)];
+    const OUTLINE_OFFSETS: [(f32, f32); 8] = [
+        (-1.25, 0.0),
+        (1.25, 0.0),
+        (0.0, -1.25),
+        (0.0, 1.25),
+        (-0.95, -0.95),
+        (0.95, -0.95),
+        (-0.95, 0.95),
+        (0.95, 0.95),
+    ];
+    for (dx, dy, alpha) in SHADOW_LAYERS {
+        painter.text(
+            pos + egui::vec2(dx, dy),
+            Align2::CENTER_CENTER,
+            text,
+            font.clone(),
+            Color32::from_rgba_unmultiplied(7, 4, 3, alpha),
+        );
+    }
+    let outline = Color32::from_rgba_unmultiplied(10, 6, 4, 240);
+    for (dx, dy) in OUTLINE_OFFSETS {
+        painter.text(
+            pos + egui::vec2(dx, dy),
+            Align2::CENTER_CENTER,
+            text,
+            font.clone(),
+            outline,
+        );
+    }
+    painter.text(pos, Align2::CENTER_CENTER, text, font.clone(), color);
+}
+
+fn paint_footer(ui: &mut Ui, canvas: Rect, m: &Model, out: &mut Vec<Action>) {
+    let footer_y = canvas.top() + 618.0;
+    let font = theme::body_font(13.5);
+    let link_font = theme::body_font(12.5);
+
+    let links = &m.brand.links;
+    let items: [(&str, &str); 3] = [
+        ("Website", links.homepage.as_str()),
+        ("Issues", links.issues.as_str()),
+        ("Source", links.source.as_str()),
+    ];
+    let mut link_slots = Vec::new();
+    let mut cursor_x = canvas.right() - 14.0;
+    for (idx, (label, url)) in items.into_iter().rev().enumerate() {
+        if url.is_empty() {
+            continue;
+        }
+        let galley = ui
+            .painter()
+            .layout_no_wrap(label.to_owned(), link_font.clone(), Color32::WHITE);
+        let pill_w = galley.size().x + 6.0;
+        let rect = Rect::from_center_size(
+            egui::pos2(cursor_x - pill_w * 0.5, footer_y),
+            egui::vec2(pill_w, 18.0),
+        );
+        link_slots.push((idx, label, url, rect, galley.size()));
+        cursor_x = rect.left() - 10.0;
+    }
+
+    let max_w = if link_slots.is_empty() {
+        canvas.width() - 32.0
+    } else {
+        let half = (cursor_x - 4.0 - canvas.center().x).max(0.0);
+        (half * 2.0).min(canvas.width() - 32.0)
+    };
+    let raw_text = main_footer_text(m);
+    let center_text = ellipsize_end(ui.painter(), &raw_text, &font, max_w);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(center_text.clone(), font.clone(), FOOTER_TEXT);
+    let center_pos = egui::pos2(canvas.center().x, footer_y);
+    paint_feathered_scrim(ui.painter(), center_pos, galley.size(), canvas);
+    paint_outlined_footer_text(ui.painter(), center_pos, &center_text, &font, FOOTER_TEXT);
+
+    for (idx, label, url, rect, size) in link_slots {
+        let resp = ui
+            .interact(
+                rect,
+                ui.id().with(("main_footer_link", idx)),
+                Sense::click(),
+            )
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text(url);
+        let color = if resp.hovered() {
+            FOOTER_LINK_HOVER
+        } else {
+            FOOTER_TEXT
+        };
+        paint_feathered_scrim(ui.painter(), rect.center(), size, canvas);
+        paint_outlined_footer_text(ui.painter(), rect.center(), label, &link_font, color);
+        if resp.clicked() {
+            out.push(Action::OpenLink(url.to_owned()));
+        }
+    }
+}
+
 fn show_tooltip(resp: egui::Response, text: &str) {
     // Custom gothic buttons interact with `Sense::hover` while disabled, so `resp.enabled()` stays true.
     if resp.enabled() {
@@ -609,11 +754,42 @@ mod tests {
     }
 
     #[test]
+    fn main_footer_text_uses_footer_credit_when_present_and_falls_back_otherwise() {
+        let mut m = test_model();
+        assert_eq!(main_footer_text(&m), "Example Mod  \u{00b7}  v0.1.0");
+
+        m.brand.footer_credit = "   ".into();
+        assert_eq!(main_footer_text(&m), "Example Mod  \u{00b7}  v0.1.0");
+
+        m.brand.footer_credit = "  Original mod by Test Author.  ".into();
+        assert_eq!(
+            main_footer_text(&m),
+            "Launcher v0.1.0  \u{00b7}  Original mod by Test Author."
+        );
+
+        m.status = None;
+        assert_eq!(
+            main_footer_text(&m),
+            format!(
+                "Launcher v{}  \u{00b7}  Original mod by Test Author.",
+                env!("CARGO_PKG_VERSION")
+            )
+        );
+    }
+
+    #[test]
     fn main_screen_renders_cleanly_for_native_linux_and_windows() {
-        for (platform_is_windows, with_error) in [(false, false), (true, false), (false, true)] {
+        for (platform_is_windows, with_error, with_credit) in [
+            (false, false, false),
+            (true, false, true),
+            (false, true, true),
+        ] {
             let mut m = healthy_model(platform_is_windows, true);
             if with_error {
                 m.last_action_error = Some("Refresh failed: connection timed out".into());
+            }
+            if with_credit {
+                m.brand.footer_credit = "Original mod by Test Author.".into();
             }
             let textures = BrandTextures::new();
             let mut actions = Vec::new();

@@ -1,4 +1,4 @@
-//! Navigation chrome: Main top-left status overlay, Saves/Settings obsidian header, self-update notices and footers.
+//! Navigation chrome: Main top-left status overlay, Saves/Settings obsidian header, self-update notices and footer.
 
 use egui::{
     Align, Align2, Color32, CornerRadius, CursorIcon, Layout, Rect, RichText, Sense, Stroke,
@@ -8,7 +8,7 @@ use egui::{
 use super::{Action, Model, Tab};
 use crate::theme::{self, Tone};
 
-fn launcher_version(m: &Model) -> &str {
+pub(super) fn launcher_version(m: &Model) -> &str {
     m.status
         .as_ref()
         .map_or(env!("CARGO_PKG_VERSION"), |s| s.launcher_version.as_str())
@@ -248,68 +248,4 @@ pub fn footer(ui: &mut Ui, m: &Model, out: &mut Vec<Action>) {
             );
         });
     });
-}
-
-pub fn paint_main_footer(ui: &mut Ui, canvas: Rect, m: &Model, out: &mut Vec<Action>) {
-    let footer_y = canvas.top() + 618.0;
-    let font = theme::body_font(12.0);
-    let center_text = format!(
-        "{}  \u{00b7}  v{}",
-        m.brand.display_name,
-        launcher_version(m)
-    );
-    theme::paint_shadowed_text(
-        ui.painter(),
-        egui::pos2(canvas.center().x, footer_y),
-        Align2::CENTER_CENTER,
-        &center_text,
-        font.clone(),
-        theme::DIM_GOLD,
-    );
-
-    let links = &m.brand.links;
-    let items: [(&str, &str); 3] = [
-        ("Website", links.homepage.as_str()),
-        ("Issues", links.issues.as_str()),
-        ("Source", links.source.as_str()),
-    ];
-    let mut cursor_x = canvas.right() - 14.0;
-    for (idx, (label, url)) in items.into_iter().rev().enumerate() {
-        if url.is_empty() {
-            continue;
-        }
-        let galley = ui
-            .painter()
-            .layout_no_wrap(label.to_owned(), font.clone(), Color32::WHITE);
-        let pill_w = galley.size().x + 6.0;
-        let rect = Rect::from_center_size(
-            egui::pos2(cursor_x - pill_w * 0.5, footer_y),
-            egui::vec2(pill_w, 18.0),
-        );
-        let resp = ui
-            .interact(
-                rect,
-                ui.id().with(("main_footer_link", idx)),
-                Sense::click(),
-            )
-            .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text(url);
-        let color = if resp.hovered() {
-            theme::GOLD
-        } else {
-            theme::DIM_GOLD
-        };
-        theme::paint_shadowed_text(
-            ui.painter(),
-            rect.center(),
-            Align2::CENTER_CENTER,
-            label,
-            font.clone(),
-            color,
-        );
-        if resp.clicked() {
-            out.push(Action::OpenLink(url.to_owned()));
-        }
-        cursor_x = rect.left() - 10.0;
-    }
 }

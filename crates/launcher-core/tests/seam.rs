@@ -40,6 +40,7 @@ fn embedded_brand_is_the_example_brand_by_default() {
     assert_eq!(embedded.channels, ["stable", "test"]);
     assert_eq!(embedded.site_moves.len(), 1);
     assert_eq!(embedded.allowed_dlls[0].path, "client/dxcompiler.dll");
+    assert!(embedded.footer_credit.is_empty());
     assert_eq!(embedded.assets, BrandAssets::default());
 }
 
@@ -49,6 +50,7 @@ fn minimal_brand_gets_defaults() {
     assert!(b.backup_sites.is_empty() && b.site_moves.is_empty() && b.player_data.is_empty());
     assert!(b.allowed_dlls.is_empty() && b.protected_paths.is_empty() && b.required_mods.is_empty());
     assert_eq!(b.links, Default::default());
+    assert!(b.footer_credit.is_empty());
     assert_eq!(b.assets, BrandAssets::default());
 }
 
@@ -204,6 +206,28 @@ fn brand_assets_defaults_parses_valid_paths_and_rejects_unsafe_values() {
         brand_with(|v| v["assets"] = json!({ "unknownSlot": "res/x.png" })),
         "unknownSlot",
     );
+}
+
+#[test]
+fn brand_footer_credit_defaults_and_validates() {
+    let omitted = brand_with(|v| {
+        v.as_object_mut().unwrap().remove("footerCredit");
+    })
+    .unwrap();
+    assert!(omitted.footer_credit.is_empty());
+
+    let parsed = brand_with(|v| {
+        v["footerCredit"] = json!("Original mod by Test Author.");
+    })
+    .unwrap();
+    assert_eq!(parsed.footer_credit, "Original mod by Test Author.");
+
+    for bad in ["line1\nline2", "bad\x07bell"] {
+        assert_brand_err(
+            brand_with(|v| v["footerCredit"] = json!(bad)),
+            "footerCredit",
+        );
+    }
 }
 
 // ---------------------------------------------------------------- launch
