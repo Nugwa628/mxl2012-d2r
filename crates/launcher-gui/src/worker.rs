@@ -234,6 +234,7 @@ pub fn build_play_request(
         volume_serial: settings.volume_serial.clone(),
         realm,
         realm_ca: None,
+        realm_preset: None,
         dry_run,
     })
 }

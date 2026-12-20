@@ -77,7 +77,8 @@ The player's choice is saved as `settings.playMode` in `launcher.json`: the GUI 
 (the main button reads PLAY ONLINE), the CLI as `config set --play-mode offline|online` and, for a single start,
 `play --online` / `play --offline`. An online start runs
 `d2r-client [--rust-gateway] [--d2r [--shared-stash]] [login flags] [--quic-only [--realm-ca-cert P] [--realm-spki-pin H]...] --mods-dir M realm --server HOST[:PORT]`
-and removes `D2R_REALM_TRANSPORT`, `D2R_REALM_CA_CERT`, `D2R_REALM_PASSWORD` and `D2R_REALM_GAME_PASSWORD` from the client's environment; no local server flags are passed.
+and removes `D2R_REALM_TRANSPORT`, `D2R_REALM_CA_CERT`, `D2R_REALM_PASSWORD`, `D2R_REALM_GAME_PASSWORD`, `D2R_REALM_SPKI_PINS` and `D2R_REALM_PRESET` from the client's environment; no local server flags are passed.
+An offline start of a brand with a realm additionally passes `--realm-preset <data folder>/realm/realm.json` before `--mods-dir`: the realm section as JSON, with `caCert` rewritten to the staged CA copy (in the Wine or Windows path form where the client runs there). It is written atomically and owner-only by a real start and `play --print-command`, never by `play --dry-run`. If the realm CA is missing from the install, the offline start goes ahead without a preset and warns.
 A saved online choice is ignored (and dropped on the next save) when the brand has no realm.
 
 ## Manifest format

@@ -570,6 +570,7 @@ fn wired_modules_are_implemented() {
         volume_serial: None,
         realm: None,
         realm_ca: None,
+        realm_preset: None,
         dry_run: true,
     });
     assert!(!matches!(play_res, Err(Error::Unimplemented(_))));

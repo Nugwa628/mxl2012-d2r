@@ -6,7 +6,7 @@ use crate::auth::{self, AuthValueSource, LinuxAuthSummary, LoginAuthArgs};
 use crate::brand::Brand;
 use crate::detect;
 use crate::error::{Error, Result};
-use crate::launch::{self, ClientPaths, LaunchOptions};
+use crate::launch::{self, ClientPaths, LaunchOptions, RealmPresetPlan};
 use crate::platform::Platform;
 use crate::prefixes;
 use crate::types::{
@@ -49,6 +49,10 @@ impl Platform for LinuxPlatform {
 
     fn plan_play(&self, req: &PlayRequest) -> Result<LaunchCommand> {
         plan_play_in(&HostEnv::from_process(), req)
+    }
+
+    fn plan_realm_preset(&self, req: &PlayRequest) -> Result<Option<RealmPresetPlan>> {
+        plan_realm_preset(req)
     }
 
     fn plan_verify_data(&self, req: &VerifyDataRequest) -> Result<LaunchCommand> {
@@ -467,6 +471,28 @@ pub fn native_auth_warnings(summary: &LinuxAuthSummary) -> Vec<PreflightWarning>
     warnings
 }
 
+fn native_path_form(path: &Path) -> Result<String> {
+    path.to_str().map(str::to_string).ok_or_else(|| Error::Launch("realm preset path is not valid UTF-8".to_string()))
+}
+
+/// The offline realm preset in the client's path form: native paths for a native install, Windows paths in the prefix under Wine.
+pub fn plan_realm_preset(req: &PlayRequest) -> Result<Option<RealmPresetPlan>> {
+    if req.realm_preset.is_none() || req.realm.is_some() {
+        return Ok(None);
+    }
+    if is_native_linux_install(&req.install_dir) {
+        return launch::offline_realm_preset(req, &native_path_form);
+    }
+    let prefix = resolve_prefix(req.prefix.as_deref(), &req.d2r_dir)?;
+    launch::offline_realm_preset(req, &|path| wine::to_windows_path(&prefix, path))
+}
+
+fn resolve_prefix(prefix: Option<&Path>, d2r_dir: &Path) -> Result<PathBuf> {
+    prefix.map(Path::to_path_buf).or_else(|| prefixes::infer_prefix(d2r_dir)).ok_or_else(|| {
+        Error::Launch(format!("no Wine prefix: {} is not inside a prefix's drive_c; choose a prefix", d2r_dir.display()))
+    })
+}
+
 /// The Play command: native Linux `d2r-client` when present, else `d2r-client.exe` through Wine/Proton.
 pub fn plan_play_in(env: &HostEnv, req: &PlayRequest) -> Result<LaunchCommand> {
     if is_native_linux_install(&req.install_dir) {
@@ -498,7 +524,10 @@ pub fn plan_play_in(env: &HostEnv, req: &PlayRequest) -> Result<LaunchCommand> {
                     .transpose()?;
                 launch::client_args_online(&paths, &options, &auth_args, realm, ca.as_deref())?
             }
-            None => launch::client_args_with_auth(&paths, &options, &auth_args),
+            None => {
+                let preset = launch::offline_realm_preset(req, &native_path_form)?;
+                launch::client_args_with_preset(&paths, &options, &auth_args, preset.as_ref().map(|p| p.arg.as_str()))
+            }
         };
         return Ok(LaunchCommand {
             program: client_exe,
@@ -521,7 +550,10 @@ pub fn plan_play_in(env: &HostEnv, req: &PlayRequest) -> Result<LaunchCommand> {
                 .transpose()?;
             launch::client_args_online(&plan.paths, &options, &LoginAuthArgs::default(), realm, ca.as_deref())?
         }
-        None => launch::client_args(&plan.paths, &options),
+        None => {
+            let preset = launch::offline_realm_preset(req, &|path| wine::to_windows_path(&plan.prefix, path))?;
+            launch::client_args_with_preset(&plan.paths, &options, &LoginAuthArgs::default(), preset.as_ref().map(|p| p.arg.as_str()))
+        }
     };
     plan.wrap(env, &plan.client_exe, &args, &extra_env, &launch::client_scrub_env(req.realm.as_ref()))
 }
@@ -580,12 +612,7 @@ impl Plan {
         prefix: Option<&Path>,
         runner: Option<&Runner>,
     ) -> Result<Self> {
-        let prefix = prefix.map(Path::to_path_buf).or_else(|| prefixes::infer_prefix(d2r_dir)).ok_or_else(|| {
-            Error::Launch(format!(
-                "no Wine prefix: {} is not inside a prefix's drive_c; choose a prefix",
-                d2r_dir.display()
-            ))
-        })?;
+        let prefix = resolve_prefix(prefix, d2r_dir)?;
         let runner = match runner {
             Some(r) => r.clone(),
             None => env.select_runner(&RunnerChoice::Auto)?,

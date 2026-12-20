@@ -577,6 +577,9 @@ pub struct PlayRequest {
     /// The launcher-owned copy of the realm CA that the client opens; set by `Launcher::play` from a confined read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub realm_ca: Option<PathBuf>,
+    /// The brand's realm handed to an offline client as its realm preset; ignored when `realm` is set. Set by `Launcher::play`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub realm_preset: Option<BrandRealm>,
     pub dry_run: bool,
 }
 
@@ -594,6 +597,7 @@ impl fmt::Debug for PlayRequest {
             .field("volume_serial", &crate::auth::redacted_opt(&self.volume_serial))
             .field("realm", &self.realm)
             .field("realm_ca", &self.realm_ca)
+            .field("realm_preset", &self.realm_preset)
             .field("dry_run", &self.dry_run)
             .finish()
     }

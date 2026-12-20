@@ -7,7 +7,7 @@ use crate::auth::LoginAuthArgs;
 use crate::brand::{Brand, BrandRealm};
 use crate::detect;
 use crate::error::{Error, Result};
-use crate::launch::{self, ClientPaths, LaunchOptions};
+use crate::launch::{self, ClientPaths, LaunchOptions, RealmPresetPlan};
 use crate::platform::Platform;
 use crate::platform_win;
 use crate::types::{D2rInstall, LaunchCommand, PlayRequest, SignInInfo, VerifyDataRequest};
@@ -46,6 +46,11 @@ fn command(program: &str, args: Vec<String>, paths: &ClientPaths, realm: Option<
     }
 }
 
+/// The offline realm preset in Windows path form; `None` when the request has none.
+pub fn plan_realm_preset_command(req: &PlayRequest) -> Result<Option<RealmPresetPlan>> {
+    launch::offline_realm_preset(req, &|path| Ok(win_dir(path)))
+}
+
 /// `<install>\client\d2r-client.exe` with the verified realm arguments; pure, nothing is injected or copied.
 pub fn plan_play_command(req: &PlayRequest) -> Result<LaunchCommand> {
     let paths = client_paths(&req.install_dir, &req.d2r_dir)?;
@@ -55,7 +60,10 @@ pub fn plan_play_command(req: &PlayRequest) -> Result<LaunchCommand> {
             let ca = launch::realm_ca_for(realm, req.realm_ca.as_deref())?.map(win_dir);
             launch::client_args_online(&paths, &options, &LoginAuthArgs::default(), realm, ca.as_deref())?
         }
-        None => launch::client_args(&paths, &options),
+        None => {
+            let preset = plan_realm_preset_command(req)?;
+            launch::client_args_with_preset(&paths, &options, &LoginAuthArgs::default(), preset.as_ref().map(|p| p.arg.as_str()))
+        }
     };
     Ok(command(&paths.client_exe, args, &paths, req.realm.as_ref()))
 }
@@ -78,6 +86,10 @@ impl Platform for WinPlatform {
 
     fn plan_play(&self, req: &PlayRequest) -> Result<LaunchCommand> {
         plan_play_command(req)
+    }
+
+    fn plan_realm_preset(&self, req: &PlayRequest) -> Result<Option<RealmPresetPlan>> {
+        plan_realm_preset_command(req)
     }
 
     fn plan_verify_data(&self, req: &VerifyDataRequest) -> Result<LaunchCommand> {

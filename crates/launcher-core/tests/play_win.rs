@@ -26,6 +26,7 @@ fn play(install: &str, d2r: &str, shared_stash: bool) -> PlayRequest {
         volume_serial: None,
         realm: None,
         realm_ca: None,
+        realm_preset: None,
         dry_run: false,
     }
 }

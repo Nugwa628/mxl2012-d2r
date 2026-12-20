@@ -132,6 +132,7 @@ fn plain_play(dry_run: bool) -> PlayRequest {
         volume_serial: None,
         realm: None,
         realm_ca: None,
+        realm_preset: None,
         dry_run,
     }
 }
@@ -964,6 +965,7 @@ fn auth_precedence_cli_then_env_then_settings_then_prefix_and_native_play() {
     base_opts.runner = None;
     let mut launcher = env.open_with(base_opts.clone());
     install(&mut launcher, InstallMode::Install, TransportVia::Objects).unwrap();
+    write_file(&env.client_file("client/realm/realm-ca.pem"), b"root");
 
     // Prefix provides cookie & guid; volume serial is missing (not fabricated) and warns cleanly.
     let detection = launcher.detect();
@@ -1314,8 +1316,11 @@ fn print_command_stages_the_ca_so_the_printed_command_works_and_follows_a_rotati
     let offline = Settings { play_mode: Some(PlayMode::Offline), ..launcher.settings() };
     launcher.set_settings(offline).unwrap();
     let before = fs::read_dir(&realm_dir).unwrap().count();
+    let preset = realm_dir.join("realm.json");
+    assert!(!preset.exists());
     launcher.print_command(launcher.play_request(true).unwrap(), &NullSink).unwrap();
-    assert_eq!(fs::read_dir(&realm_dir).unwrap().count(), before, "an offline print stages no certificate");
+    assert_eq!(fs::read_dir(&realm_dir).unwrap().count(), before + 1, "an offline print adds only the preset");
+    assert!(preset.exists());
 }
 
 #[test]
@@ -1373,4 +1378,137 @@ fn the_brand_default_mode_applies_until_the_player_chooses() {
     launcher.set_settings(Settings { play_mode: Some(PlayMode::Offline), ..launcher.settings() }).unwrap();
     assert_eq!(launcher.play_mode(), PlayMode::Offline);
     assert_eq!(launcher.play_request(true).unwrap().realm, None);
+}
+
+fn wine_form(unix: &Path) -> String {
+    format!("Z:{}", unix.to_str().unwrap().replace('/', "\\"))
+}
+
+fn preset_json(env: &Env) -> serde_json::Value {
+    serde_json::from_slice(&fs::read(env.data().join("realm/realm.json")).unwrap()).unwrap()
+}
+
+fn tcp_only_realm(brand: &mut serde_json::Value) {
+    let realm = brand["realm"].as_object_mut().unwrap();
+    for key in ["quicOnly", "caCert", "spkiPins"] {
+        realm.remove(key);
+    }
+}
+
+#[test]
+fn offline_play_with_a_brand_realm_writes_an_owner_only_preset_naming_the_staged_ca() {
+    let env = Env::new("preset-play");
+    env.site.publish(CHANNEL, &Release::new("0.0.1"));
+    let mut launcher = env.open();
+    install(&mut launcher, InstallMode::Install, TransportVia::Objects).unwrap();
+    write_file(&env.client_file("client/realm/realm-ca.pem"), b"trusted root");
+    let preset = env.data().join("realm/realm.json");
+    let staged = launcher_core::launch::realm_ca_copy_path(&env.data(), b"trusted root");
+
+    let plan = launcher.play(launcher.play_request(true).unwrap(), &NullSink).unwrap();
+    assert_eq!(arg_after(&plan.command.args, "--realm-preset"), Some(wine_form(&preset).as_str()), "{:?}", plan.command.args);
+    assert!(!env.data().join("realm").exists(), "a dry run writes neither the CA nor the preset");
+    assert!(!plan.command.args.iter().any(|a| a == "--server" || a == "--quic-only"), "{:?}", plan.command.args);
+
+    let report = launcher.play(launcher.play_request(false).unwrap(), &NullSink).unwrap();
+    assert!(report.pid.is_some());
+    assert_eq!(arg_after(&report.command.args, "--realm-preset"), Some(wine_form(&preset).as_str()));
+    assert_eq!(fs::metadata(&preset).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(fs::read(&staged).unwrap(), b"trusted root");
+    let written: launcher_core::brand::BrandRealm = serde_json::from_slice(&fs::read(&preset).unwrap()).unwrap();
+    assert_eq!(written.ca_cert, Some(wine_form(&staged)), "the preset names the staged copy in the Wine path form");
+    let json = preset_json(&env);
+    assert_eq!(json["host"], "realm.example.invalid");
+    assert_eq!(json["port"], 6112);
+    assert_eq!(json["quicOnly"], true);
+    assert_eq!(json["defaultMode"], "offline");
+    assert_eq!(json["spkiPins"].as_array().unwrap().len(), 1);
+    let temp_files = fs::read_dir(env.data().join("realm")).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().ends_with(".tmp")).count();
+    assert_eq!(temp_files, 0, "no temp files are left behind");
+}
+
+#[test]
+fn print_command_with_a_brand_realm_stages_the_ca_and_the_preset_like_online() {
+    let env = Env::new("preset-print");
+    env.site.publish(CHANNEL, &Release::new("0.0.1"));
+    let mut launcher = env.open();
+    install(&mut launcher, InstallMode::Install, TransportVia::Objects).unwrap();
+    write_file(&env.client_file("client/realm/realm-ca.pem"), b"root one");
+
+    let printed = launcher.print_command(launcher.play_request(true).unwrap(), &NullSink).unwrap();
+    assert!(printed.pid.is_none() && printed.log_path.is_none());
+    let staged = launcher_core::launch::realm_ca_copy_path(&env.data(), b"root one");
+    assert_eq!(fs::read(&staged).unwrap(), b"root one");
+    assert_eq!(preset_json(&env)["caCert"], wine_form(&staged));
+    assert_eq!(arg_after(&printed.command.args, "--realm-preset"), Some(wine_form(&env.data().join("realm/realm.json")).as_str()));
+    assert!(!datadir::logs_dir(&env.data()).exists(), "printing starts nothing");
+
+    write_file(&env.client_file("client/realm/realm-ca.pem"), b"root two");
+    launcher.print_command(launcher.play_request(true).unwrap(), &NullSink).unwrap();
+    let rotated = launcher_core::launch::realm_ca_copy_path(&env.data(), b"root two");
+    assert_eq!(preset_json(&env)["caCert"], wine_form(&rotated), "the preset follows a CA rotation");
+}
+
+#[test]
+fn offline_tcp_only_realm_preset_has_no_ca_and_stages_no_certificate() {
+    let env = Env::new("preset-tcp");
+    env.site.publish(CHANNEL, &Release::new("0.0.1"));
+    let mut launcher = env.open_with(realm_brand_options(&env, tcp_only_realm));
+    install(&mut launcher, InstallMode::Install, TransportVia::Objects).unwrap();
+
+    let printed = launcher.print_command(launcher.play_request(true).unwrap(), &NullSink).unwrap();
+    assert!(arg_after(&printed.command.args, "--realm-preset").is_some());
+    let json = preset_json(&env);
+    assert!(json.get("caCert").is_none() && json.get("spkiPins").is_none(), "{json}");
+    assert_eq!(json["quicOnly"], false);
+    assert_eq!(fs::read_dir(env.data().join("realm")).unwrap().count(), 1, "only the preset is written");
+    let report = launcher.play(launcher.play_request(false).unwrap(), &NullSink).unwrap();
+    assert!(report.pid.is_some() && report.warnings.iter().all(|w| w.code != "realm-preset-skipped"), "{:?}", report.warnings);
+    assert_eq!(fs::metadata(env.data().join("realm/realm.json")).unwrap().permissions().mode() & 0o777, 0o600);
+}
+
+#[test]
+fn offline_play_without_a_brand_realm_is_unchanged() {
+    let env = Env::new("preset-none");
+    env.site.publish(CHANNEL, &Release::new("0.0.1"));
+    let options = realm_brand_options(&env, |brand| {
+        brand.as_object_mut().unwrap().remove("realm");
+    });
+    let mut launcher = env.open_with(options);
+    install(&mut launcher, InstallMode::Install, TransportVia::Objects).unwrap();
+    let printed = launcher.print_command(launcher.play_request(true).unwrap(), &NullSink).unwrap();
+    assert!(!printed.command.args.iter().any(|a| a == "--realm-preset"), "{:?}", printed.command.args);
+    launcher.play(launcher.play_request(false).unwrap(), &NullSink).unwrap();
+    assert!(!env.data().join("realm").exists(), "nothing is staged without a realm");
+}
+
+#[test]
+fn online_play_passes_no_preset_and_writes_none() {
+    let env = Env::new("preset-online");
+    env.site.publish(CHANNEL, &Release::new("0.0.1"));
+    let mut launcher = env.open();
+    install(&mut launcher, InstallMode::Install, TransportVia::Objects).unwrap();
+    write_file(&env.client_file("client/realm/realm-ca.pem"), b"root");
+    launcher.set_settings(Settings { play_mode: Some(PlayMode::Online), ..launcher.settings() }).unwrap();
+    let printed = launcher.print_command(launcher.play_request(true).unwrap(), &NullSink).unwrap();
+    assert!(!printed.command.args.iter().any(|a| a == "--realm-preset"), "{:?}", printed.command.args);
+    for name in launcher_core::launch::REALM_SCRUB_ENV {
+        assert!(printed.command.env_remove.iter().any(|k| k == name), "{name}");
+    }
+    assert!(!env.data().join("realm/realm.json").exists());
+}
+
+#[test]
+fn offline_play_without_the_realm_ca_starts_without_a_preset_and_says_so() {
+    let env = Env::new("preset-missing-ca");
+    env.site.publish(CHANNEL, &Release::new("0.0.1"));
+    let mut launcher = env.open();
+    install(&mut launcher, InstallMode::Install, TransportVia::Objects).unwrap();
+    let sink = Recorder::default();
+    let report = launcher.play(launcher.play_request(false).unwrap(), &sink).unwrap();
+    assert!(report.pid.is_some());
+    assert!(!report.command.args.iter().any(|a| a == "--realm-preset"), "{:?}", report.command.args);
+    assert!(report.warnings.iter().any(|w| w.code == "realm-preset-skipped" && w.message.contains("realm-ca.pem")), "{:?}", report.warnings);
+    assert!(sink.has("realm-ca.pem"));
+    assert!(!env.data().join("realm/realm.json").exists());
 }

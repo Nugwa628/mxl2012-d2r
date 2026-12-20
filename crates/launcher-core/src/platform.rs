@@ -4,6 +4,7 @@ use std::path::Path;
 
 use crate::brand::Brand;
 use crate::error::Result;
+use crate::launch::RealmPresetPlan;
 use crate::types::{
     D2rInstall, LaunchCommand, PlayRequest, SignInInfo, VerifyDataRequest,
 };
@@ -13,6 +14,8 @@ pub trait Platform: Send + Sync {
     fn game_running(&self, install_dir: &Path) -> bool;
     /// Pure: no side effects.
     fn plan_play(&self, req: &PlayRequest) -> Result<LaunchCommand>;
+    /// Pure: the offline realm preset to write beside the command, in this platform's path form.
+    fn plan_realm_preset(&self, req: &PlayRequest) -> Result<Option<RealmPresetPlan>>;
     /// Pure: the piped `d2-server serve-control` command.
     fn plan_verify_data(&self, req: &VerifyDataRequest) -> Result<LaunchCommand>;
     /// Returns the pid of the detached process; its output goes to `log`.
