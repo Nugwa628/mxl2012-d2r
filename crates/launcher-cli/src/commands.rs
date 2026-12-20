@@ -94,7 +94,7 @@ fn with_launcher(command: Command, mut options: Options) -> Result<Output> {
             if let Some(mode) = [(online, PlayMode::Online), (offline, PlayMode::Offline)].into_iter().find_map(|(on, mode)| on.then_some(mode)) {
                 request.realm = launcher.realm_for(mode)?;
             }
-            let mut report = launcher.play(request, &sink)?;
+            let mut report = if print_command { launcher.print_command(request, &sink)? } else { launcher.play(request, &sink)? };
             if print_command {
                 return Ok(Output::new(serde_json::to_value(&report.command)?, render::shell_command(&report.command)));
             }

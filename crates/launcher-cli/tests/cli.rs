@@ -740,7 +740,7 @@ fn play_online_and_offline_flags_pick_the_start_without_saving_it() {
         assert!(online.iter().any(|a| a == flag), "{flag} missing in {online:?}");
     }
     assert_eq!(flag_value(&online, "--server"), Some("realm.example.invalid:6112"));
-    assert!(flag_value(&online, "--realm-ca-cert").is_some_and(|p| p.starts_with("Z:") && p.ends_with(r"\realm\realm-ca.pem") && !p.contains(r"\client\")), "{online:?}");
+    assert!(flag_value(&online, "--realm-ca-cert").is_some_and(|p| p.starts_with("Z:") && p.contains(r"\realm\realm-ca-") && p.ends_with(".pem") && !p.contains(r"\client\")), "{online:?}");
     assert!(!online.iter().any(|a| a == "--server-exe"), "{online:?}");
 
     assert_eq!(plan(&["--offline"]), default);
@@ -750,6 +750,37 @@ fn play_online_and_offline_flags_pick_the_start_without_saving_it() {
 
     let line = fx.ok(&["play", "--print-command", "--online"]).stdout;
     assert!(line.contains("-u D2R_REALM_TRANSPORT") && line.contains("-u D2R_REALM_CA_CERT"), "{line}");
+}
+
+#[test]
+fn print_command_stages_the_ca_while_dry_run_writes_nothing_and_a_rotation_gets_a_new_file() {
+    let fx = installed_with_realm_ca("print-ca");
+    let ca_arg = |args: &[&str]| {
+        let json = fx.json(args);
+        let command = json.get("command").unwrap_or(&json);
+        flag_value(&json_args(command), "--realm-ca-cert").unwrap().to_string()
+    };
+    let unix = |wine_path: &str| PathBuf::from(wine_path.strip_prefix("Z:").unwrap().replace('\\', "/"));
+    let realm_dir = fx.data().join("realm");
+
+    let planned = ca_arg(&["play", "--dry-run", "--online"]);
+    assert!(!realm_dir.exists() && !unix(&planned).exists(), "--dry-run writes nothing");
+
+    let printed = ca_arg(&["play", "--print-command", "--online"]);
+    assert_eq!(printed, planned);
+    assert_eq!(fs::read(unix(&printed)).unwrap(), b"x", "the printed command works on first use");
+    let name = unix(&printed).file_name().unwrap().to_str().unwrap().to_string();
+    assert!(name.starts_with("realm-ca-") && name.ends_with(".pem") && name.len() == "realm-ca-".len() + 16 + ".pem".len(), "{name}");
+
+    write_file(&fx.client("client/realm/realm-ca.pem"), b"rotated root");
+    let rotated = ca_arg(&["play", "--print-command", "--online"]);
+    assert_ne!(rotated, printed);
+    assert_eq!(fs::read(unix(&rotated)).unwrap(), b"rotated root");
+    assert_eq!(fs::read(unix(&printed)).unwrap(), b"x", "the earlier certificate stays");
+
+    let started = fx.json(&["play", "--online"]);
+    assert!(started["pid"].is_u64());
+    assert_eq!(fs::read_dir(&realm_dir).unwrap().count(), 2, "a real start reuses the staged file");
 }
 
 #[test]

@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+use sha2::{Digest, Sha256};
+
 use crate::auth::LoginAuthArgs;
 use crate::brand::{Brand, BrandRealm};
 use crate::confine;
@@ -166,13 +168,28 @@ pub fn client_env(p: &ClientPaths) -> Vec<(String, String)> {
     vec![("D2R_GAME".to_string(), p.d2r_dir.clone())]
 }
 
-/// The launcher-owned copy of the realm CA that the client opens, below the launcher data folder.
-pub const REALM_CA_COPY: &str = "realm/realm-ca.pem";
+/// Folder below the launcher data folder that holds the content-addressed realm CA copies.
+pub const REALM_CA_DIR: &str = "realm";
+
+/// The newest staged copies kept, so a rotation never removes a certificate an earlier start may still open.
+pub const REALM_CA_KEEP: usize = 4;
 
 const MAX_REALM_CA_BYTES: u64 = 1 << 20;
 
-pub fn realm_ca_copy_path(data_dir: &Path) -> PathBuf {
-    data_dir.join(REALM_CA_COPY)
+/// `realm-ca-<first 16 lower-case hex of the SHA-256 of the CA bytes>.pem`.
+pub fn realm_ca_copy_name(bytes: &[u8]) -> String {
+    format!("realm-ca-{}.pem", &hex::encode(Sha256::digest(bytes))[..16])
+}
+
+/// Where the owner-only copy of the realm CA `bytes` lives; the name follows the content.
+pub fn realm_ca_copy_path(data_dir: &Path, bytes: &[u8]) -> PathBuf {
+    data_dir.join(REALM_CA_DIR).join(realm_ca_copy_name(bytes))
+}
+
+fn is_staged_name(name: &str) -> bool {
+    name.strip_prefix("realm-ca-")
+        .and_then(|rest| rest.strip_suffix(".pem"))
+        .is_some_and(|hash| hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
 }
 
 /// The staged CA copy the client gets; an error when the realm has a CA but none was staged.
@@ -203,10 +220,12 @@ pub fn read_realm_ca(install_dir: &Path, rel: &str) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Atomically rewrites the single private copy of the realm CA below `data_dir`, owner-only on Unix.
+/// Atomically writes the content-addressed owner-only (Unix) copy of the realm CA and prunes all but the newest [`REALM_CA_KEEP`].
 pub fn stage_realm_ca(data_dir: &Path, bytes: &[u8]) -> Result<PathBuf> {
     use std::io::Write;
-    confine::write_atomic_with(data_dir, REALM_CA_COPY, |file| {
+    let name = realm_ca_copy_name(bytes);
+    let folder = confine::Dir::open_root(data_dir)?.ensure(REALM_CA_DIR)?;
+    folder.write_atomic_with(&name, |file| {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -215,7 +234,19 @@ pub fn stage_realm_ca(data_dir: &Path, bytes: &[u8]) -> Result<PathBuf> {
         file.write_all(bytes)?;
         Ok(())
     })?;
-    Ok(realm_ca_copy_path(data_dir))
+    let mut staged: Vec<(std::time::SystemTime, String)> = std::fs::read_dir(folder.path())?
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            let file_name = entry.file_name().into_string().ok()?;
+            let modified = entry.metadata().ok()?.modified().ok()?;
+            (is_staged_name(&file_name) && file_name != name).then_some((modified, file_name))
+        })
+        .collect();
+    staged.sort_by(|a, b| b.cmp(a));
+    for (_, stale) in staged.into_iter().skip(REALM_CA_KEEP - 1) {
+        let _ = folder.remove_file(&stale);
+    }
+    Ok(realm_ca_copy_path(data_dir, bytes))
 }
 
 /// The resolved realm CA path obeys the same rules as the other client paths.

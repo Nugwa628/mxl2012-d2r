@@ -503,8 +503,18 @@ impl Launcher {
         Ok(req)
     }
 
-    /// `dry_run` plans only.
+    /// Starts the game; with `dry_run` it only plans and writes nothing.
     pub fn play(&mut self, req: PlayRequest, sink: &dyn Sink) -> Result<PlayReport> {
+        self.play_impl(req, sink, false)
+    }
+
+    /// Plans like a dry run, but stages the realm CA copy so the returned command can be run as it is.
+    pub fn print_command(&mut self, mut req: PlayRequest, sink: &dyn Sink) -> Result<PlayReport> {
+        req.dry_run = true;
+        self.play_impl(req, sink, true)
+    }
+
+    fn play_impl(&mut self, req: PlayRequest, sink: &dyn Sink, stage_plan: bool) -> Result<PlayReport> {
         let mut req = self.fill_play_request(req)?;
         if req.d2r_dir.as_os_str().is_empty() {
             return Err(Error::Refused("no Diablo II: Resurrected folder selected".to_string()));
@@ -519,8 +529,8 @@ impl Launcher {
             Some(rel) => Some(launch::read_realm_ca(&req.install_dir, rel)?),
             None => None,
         };
-        if realm_ca.is_some() {
-            req.realm_ca = Some(launch::realm_ca_copy_path(&self.data_dir));
+        if let Some(bytes) = &realm_ca {
+            req.realm_ca = Some(launch::realm_ca_copy_path(&self.data_dir, bytes));
         }
         let platform = platform::current();
         let command = platform.plan_play(&req)?;
@@ -529,6 +539,9 @@ impl Launcher {
             sink.emit(Event::Warning(warning.message.clone()));
         }
         if req.dry_run {
+            if let (true, Some(bytes)) = (stage_plan, &realm_ca) {
+                launch::stage_realm_ca(&self.data_dir, bytes)?;
+            }
             return Ok(PlayReport { command, pid: None, log_path: None, warnings });
         }
         let version = status.installed_version.unwrap_or_default();

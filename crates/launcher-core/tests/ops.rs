@@ -1217,7 +1217,7 @@ fn online_play_hands_off_to_the_brand_realm_and_offline_stays_the_default() {
         assert!(args.iter().any(|a| a == flag), "{flag} missing in {args:?}");
     }
     assert_eq!(arg_after(args, "--server"), Some("realm.example.invalid:6112"));
-    let private_copy = env.data().join("realm/realm-ca.pem");
+    let private_copy = launcher_core::launch::realm_ca_copy_path(&env.data(), b"x");
     let wine_copy = format!("Z:{}", private_copy.to_str().unwrap().replace('/', "\\"));
     assert_eq!(arg_after(args, "--realm-ca-cert"), Some(wine_copy.as_str()), "{args:?}");
     assert!(!private_copy.exists(), "a plan stages nothing");
@@ -1263,10 +1263,11 @@ fn a_real_online_play_stages_a_private_ca_copy_that_later_install_changes_cannot
 
     let report = launcher.play(launcher.play_request(false).unwrap(), &NullSink).unwrap();
     assert!(report.pid.is_some());
-    let copy = env.data().join("realm/realm-ca.pem");
+    let copy = launcher_core::launch::realm_ca_copy_path(&env.data(), b"trusted root");
     assert_eq!(fs::read(&copy).unwrap(), b"trusted root");
     assert_eq!(fs::metadata(&copy).unwrap().permissions().mode() & 0o777, 0o600);
-    assert!(report.command.args.iter().any(|a| a.ends_with(r"\realm\realm-ca.pem") && a.starts_with("Z:")));
+    let name = launcher_core::launch::realm_ca_copy_name(b"trusted root");
+    assert!(report.command.args.iter().any(|a| a.starts_with("Z:") && a.ends_with(&format!(r"\realm\{name}"))));
 
     fs::remove_file(&ca).unwrap();
     std::os::unix::fs::symlink(env.s.path("elsewhere"), &ca).unwrap();
@@ -1274,6 +1275,47 @@ fn a_real_online_play_stages_a_private_ca_copy_that_later_install_changes_cannot
     let error = launcher.play(launcher.play_request(false).unwrap(), &NullSink).unwrap_err();
     assert!(matches!(&error, Error::Refused(m) if m.contains("link")), "{error:?}");
     assert_eq!(fs::read(&copy).unwrap(), b"trusted root", "a refused start leaves the copy alone");
+}
+
+#[test]
+fn print_command_stages_the_ca_so_the_printed_command_works_and_follows_a_rotation() {
+    let env = Env::new("realm-print");
+    env.site.publish(CHANNEL, &Release::new("0.0.1"));
+    let mut launcher = env.open();
+    install(&mut launcher, InstallMode::Install, TransportVia::Objects).unwrap();
+    let ca = env.client_file("client/realm/realm-ca.pem");
+    write_file(&ca, b"root one");
+    launcher.set_settings(Settings { play_mode: Some(PlayMode::Online), ..launcher.settings() }).unwrap();
+    let realm_dir = env.data().join("realm");
+    let ca_arg = |report: &PlayReport| arg_after(&report.command.args, "--realm-ca-cert").unwrap().to_string();
+    let unix = |wine_path: &str| PathBuf::from(wine_path.strip_prefix("Z:").unwrap().replace('\\', "/"));
+
+    let plan = launcher.play(launcher.play_request(true).unwrap(), &NullSink).unwrap();
+    assert!(!realm_dir.exists(), "a plain dry run writes nothing");
+    assert!(!unix(&ca_arg(&plan)).exists());
+
+    let first = launcher.print_command(launcher.play_request(true).unwrap(), &NullSink).unwrap();
+    assert!(first.pid.is_none() && first.log_path.is_none());
+    assert_eq!(ca_arg(&first), ca_arg(&plan), "the same content gives the same path");
+    assert_eq!(fs::read(unix(&ca_arg(&first))).unwrap(), b"root one", "the printed command works on first use");
+    assert!(launcher.save_copies().unwrap().iter().all(|c| c.kind != BackupKind::Play), "printing makes no backup");
+    assert!(!datadir::logs_dir(&env.data()).exists(), "printing starts nothing");
+
+    write_file(&ca, b"root two");
+    let rotated = launcher.print_command(launcher.play_request(true).unwrap(), &NullSink).unwrap();
+    assert_ne!(ca_arg(&rotated), ca_arg(&first));
+    assert_eq!(fs::read(unix(&ca_arg(&rotated))).unwrap(), b"root two");
+    assert_eq!(fs::read(unix(&ca_arg(&first))).unwrap(), b"root one", "the earlier certificate is not clobbered");
+    assert_eq!(fs::read_dir(&realm_dir).unwrap().count(), 2);
+
+    let dry = launcher.play(launcher.play_request(true).unwrap(), &NullSink).unwrap();
+    assert_eq!(ca_arg(&dry), ca_arg(&rotated), "a dry run plans the rotated path without writing");
+
+    let offline = Settings { play_mode: Some(PlayMode::Offline), ..launcher.settings() };
+    launcher.set_settings(offline).unwrap();
+    let before = fs::read_dir(&realm_dir).unwrap().count();
+    launcher.print_command(launcher.play_request(true).unwrap(), &NullSink).unwrap();
+    assert_eq!(fs::read_dir(&realm_dir).unwrap().count(), before, "an offline print stages no certificate");
 }
 
 #[test]

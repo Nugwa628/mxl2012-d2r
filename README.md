@@ -69,7 +69,7 @@ A brand may add a `realm` section; without it Play is offline only and no realm 
 | `rustGateway` | Default `true`; emits `--rust-gateway`. |
 | `d2r` | Default `true`; emits `--d2r` (and `--shared-stash` when the release asks for it). Needs `rustGateway`. |
 | `quicOnly` | Default `false`; emits `--quic-only`. Needs `caCert`. |
-| `caCert` | Safe path to a `.pem` or `.crt` file relative to the install folder (shipped with the release); emits `--realm-ca-cert <path>`. Only with `quicOnly`. Play reads it through confined folder handles (a missing file or any link is refused) and passes the client an owner-only copy at `<data folder>/realm/realm-ca.pem`, rewritten on every start. |
+| `caCert` | Safe path to a `.pem` or `.crt` file relative to the install folder (shipped with the release); emits `--realm-ca-cert <path>`. Only with `quicOnly`. Play reads it through confined folder handles (a missing file or any link is refused) and passes the client an owner-only, content-addressed copy at `<data folder>/realm/realm-ca-<first 16 hex of SHA-256>.pem` (the newest 4 are kept). A real start and `play --print-command` stage it; `play --dry-run` only plans. |
 | `spkiPins` | Up to 4 unique lower-case SHA-256 hex strings; each emits `--realm-spki-pin <hex>`. Needs `caCert`. |
 | `defaultMode` | `offline` (default) or `online`; used until the player chooses. |
 

@@ -5,8 +5,10 @@ use std::fs;
 use launcher_core::brand::BrandRealm;
 use launcher_core::error::Error;
 use launcher_core::launch::{
-    client_scrub_env, read_realm_ca, realm_ca_copy_path, stage_realm_ca, REALM_CA_COPY, REALM_SCRUB_ENV, SCRUB_ENV,
+    client_scrub_env, read_realm_ca, realm_ca_copy_name, realm_ca_copy_path, stage_realm_ca, REALM_CA_DIR, REALM_CA_KEEP,
+    REALM_SCRUB_ENV, SCRUB_ENV,
 };
+use sha2::{Digest, Sha256};
 use serde_json::json;
 
 const REL: &str = "client/realm/realm-ca.pem";
@@ -78,25 +80,73 @@ fn a_linked_realm_ca_or_parent_is_never_followed() {
     assert!(refused(read_realm_ca(&install, REL)).contains("link"), "a linked folder is refused too");
 }
 
+fn staged_names(copy: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> =
+        fs::read_dir(copy.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    names.sort();
+    names
+}
+
 #[test]
-fn staging_writes_one_private_copy_and_overwrites_it_deterministically() {
+fn staged_copies_are_named_after_their_content() {
+    let name = realm_ca_copy_name(b"first");
+    assert_eq!(name, format!("realm-ca-{}.pem", &hex::encode(Sha256::digest(b"first"))[..16]));
+    assert!(name.len() == "realm-ca-".len() + 16 + ".pem".len());
+    assert_ne!(name, realm_ca_copy_name(b"second"));
+    assert_eq!(name, realm_ca_copy_name(b"first"));
+    let data = std::path::Path::new("/data");
+    assert_eq!(realm_ca_copy_path(data, b"first"), data.join(REALM_CA_DIR).join(&name));
+}
+
+#[test]
+fn staging_writes_a_private_copy_and_reusing_a_certificate_reuses_the_file() {
     let tmp = tempfile::tempdir().unwrap();
     let data = tmp.path().join("data");
     let copy = stage_realm_ca(&data, b"first").unwrap();
-    assert_eq!(copy, realm_ca_copy_path(&data));
-    assert_eq!(copy, data.join(REALM_CA_COPY));
+    assert_eq!(copy, realm_ca_copy_path(&data, b"first"));
     assert_eq!(fs::read(&copy).unwrap(), b"first");
 
-    assert_eq!(stage_realm_ca(&data, b"second").unwrap(), copy);
-    assert_eq!(fs::read(&copy).unwrap(), b"second");
-    let entries: Vec<_> = fs::read_dir(copy.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name()).collect();
-    assert_eq!(entries.len(), 1, "no temp files or copies accumulate: {entries:?}");
+    assert_eq!(stage_realm_ca(&data, b"first").unwrap(), copy);
+    assert_eq!(fs::read(&copy).unwrap(), b"first");
+    assert_eq!(staged_names(&copy), [realm_ca_copy_name(b"first")], "no temp files or duplicates");
 
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(fs::metadata(&copy).unwrap().permissions().mode() & 0o777, 0o600);
     }
+}
+
+#[test]
+fn a_rotated_certificate_gets_a_new_file_and_never_clobbers_the_previous_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    let old = stage_realm_ca(&data, b"old root").unwrap();
+    let new = stage_realm_ca(&data, b"new root").unwrap();
+    assert_ne!(old, new);
+    assert_eq!(fs::read(&old).unwrap(), b"old root", "an earlier start can still open its certificate");
+    assert_eq!(fs::read(&new).unwrap(), b"new root");
+    assert_eq!(staged_names(&new).len(), 2);
+}
+
+#[test]
+fn only_the_newest_staged_copies_are_kept_and_foreign_files_stay() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    let mut copies = Vec::new();
+    for i in 0..REALM_CA_KEEP + 3 {
+        copies.push(stage_realm_ca(&data, format!("root {i}").as_bytes()).unwrap());
+        let age = std::time::SystemTime::now() - std::time::Duration::from_secs(1000 - i as u64);
+        fs::File::options().write(true).open(copies.last().unwrap()).unwrap().set_modified(age).unwrap();
+    }
+    fs::write(data.join(REALM_CA_DIR).join("notes.txt"), b"mine").unwrap();
+    fs::write(data.join(REALM_CA_DIR).join("realm-ca-short.pem"), b"mine").unwrap();
+    let newest = stage_realm_ca(&data, b"root last").unwrap();
+    let names = staged_names(&newest);
+    let staged = names.iter().filter(|n| n.starts_with("realm-ca-") && n.len() == "realm-ca-".len() + 20).count();
+    assert_eq!(staged, REALM_CA_KEEP, "{names:?}");
+    assert!(newest.exists() && copies.last().unwrap().exists() && !copies[0].exists());
+    assert!(names.contains(&"notes.txt".to_string()) && names.contains(&"realm-ca-short.pem".to_string()), "{names:?}");
 }
 
 #[test]
@@ -136,7 +186,7 @@ fn staging_refuses_a_linked_private_folder_or_file() {
     fs::create_dir_all(data.join("realm")).unwrap();
     let target = elsewhere.join("target");
     fs::write(&target, b"keep").unwrap();
-    symlink(&target, data.join(REALM_CA_COPY)).unwrap();
+    symlink(&target, realm_ca_copy_path(&data, b"x")).unwrap();
     assert!(matches!(stage_realm_ca(&data, b"x"), Err(Error::Refused(m)) if m.contains("link")));
     assert_eq!(fs::read(&target).unwrap(), b"keep");
 }

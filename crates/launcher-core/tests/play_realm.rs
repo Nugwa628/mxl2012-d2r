@@ -38,7 +38,8 @@ fn expected_scrub() -> Vec<String> {
 
 const INSTALL: &str = r"C:\Games\Diablo II Resurrected";
 const DATA: &str = r"C:\Users\User\AppData\Local\Launcher";
-const WIN_CA_COPY: &str = r"C:\Users\User\AppData\Local\Launcher\realm\realm-ca.pem";
+const WIN_CA_COPY: &str = r"C:\Users\User\AppData\Local\Launcher\realm\realm-ca-0123456789abcdef.pem";
+const CA_BYTES: &[u8] = b"example root";
 
 fn win_request(install: &str, shared_stash: bool, realm: Option<BrandRealm>) -> PlayRequest {
     let realm_ca = realm.as_ref().and_then(|r| r.ca_cert.as_ref()).map(|_| PathBuf::from(WIN_CA_COPY));
@@ -161,7 +162,7 @@ mod linux {
     use launcher_core::types::{LaunchConfig, PlayRequest, Runner, RunnerKind};
     use launcher_core::wine::HostEnv;
 
-    use super::{expected_scrub, realm, strings, PIN};
+    use super::{expected_scrub, realm, strings, CA_BYTES, PIN};
 
     fn touch(path: &Path) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -192,7 +193,7 @@ mod linux {
 
     fn request(install: &Path, d2r: &Path, prefix: &Path, realm: Option<launcher_core::brand::BrandRealm>) -> PlayRequest {
         let data_dir = install.join("data");
-        let realm_ca = realm.as_ref().and_then(|r| r.ca_cert.as_ref()).map(|_| realm_ca_copy_path(&data_dir));
+        let realm_ca = realm.as_ref().and_then(|r| r.ca_cert.as_ref()).map(|_| realm_ca_copy_path(&data_dir, CA_BYTES));
         PlayRequest {
             install_dir: install.to_path_buf(),
             d2r_dir: d2r.to_path_buf(),
@@ -256,7 +257,7 @@ mod linux {
             "1A2B3C4D",
             "--quic-only",
             "--realm-ca-cert",
-            n.install.join("data/realm/realm-ca.pem").to_str().unwrap(),
+            realm_ca_copy_path(&n.install.join("data"), CA_BYTES).to_str().unwrap(),
             "--realm-spki-pin",
             PIN,
             "--mods-dir",
@@ -347,7 +348,7 @@ mod linux {
                 "--shared-stash",
                 "--quic-only",
                 "--realm-ca-cert",
-                &windows(&install.join("data/realm/realm-ca.pem")),
+                &windows(&realm_ca_copy_path(&install.join("data"), CA_BYTES)),
                 "--realm-spki-pin",
                 PIN,
                 "--mods-dir",
@@ -379,7 +380,8 @@ mod linux {
         let req = request(&install, &d2r, &prefix, Some(realm(|v| v["caCert"] = "client/realm/realm-ca.pem".into())));
         let cmd = plan_play_in(&env, &req).unwrap();
         let at = cmd.args.iter().position(|a| a == "--realm-ca-cert").unwrap();
-        assert_eq!(cmd.args[at + 1], r"C:\Games\Example\data\realm\realm-ca.pem");
+        let name = launcher_core::launch::realm_ca_copy_name(CA_BYTES);
+        assert_eq!(cmd.args[at + 1], format!(r"C:\Games\Example\data\realm\{name}"));
     }
 
     #[test]
