@@ -49,6 +49,11 @@ pub fn client_scrub_env(realm: Option<&BrandRealm>) -> Vec<String> {
     SCRUB_ENV.iter().chain(realm_vars).map(|name| (*name).to_string()).collect()
 }
 
+/// The variables removed for a Play start: the realm set whenever the start is online or carries the brand's realm preset.
+pub fn play_scrub_env(req: &PlayRequest) -> Vec<String> {
+    client_scrub_env(req.realm.as_ref().or(req.realm_preset.as_ref()))
+}
+
 const RESERVED: &[&str] = &[
     "--d2r",
     "--shared-stash",
@@ -276,16 +281,17 @@ pub fn realm_preset_path(data_dir: &Path) -> PathBuf {
 /// A planned offline realm preset: the file to write, its content, and the `--realm-preset` value in the client's path form.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RealmPresetPlan {
+    pub data_dir: PathBuf,
     pub file: PathBuf,
     pub arg: String,
     pub json: Vec<u8>,
 }
 
 impl RealmPresetPlan {
-    /// Atomically writes the preset (owner-only on Unix) below `data_dir` through confined folder handles.
-    pub fn write(&self, data_dir: &Path) -> Result<()> {
+    /// Atomically writes the preset (owner-only on Unix) below the planned data folder through confined folder handles.
+    pub fn write(&self) -> Result<()> {
         use std::io::Write;
-        let folder = confine::Dir::open_root(data_dir)?.ensure(REALM_CA_DIR)?;
+        let folder = confine::Dir::open_root(&self.data_dir)?.ensure(REALM_CA_DIR)?;
         folder.write_atomic_with(REALM_PRESET_FILE, |file| {
             #[cfg(unix)]
             {
@@ -317,7 +323,7 @@ pub fn plan_realm_preset(
     check_arg_path("realm preset path", &arg)?;
     let preset = BrandRealm { ca_cert: ca, ..realm.clone() };
     let json = serde_json::to_vec_pretty(&preset).map_err(|e| Error::Launch(format!("realm preset: {e}")))?;
-    Ok(RealmPresetPlan { file, arg, json })
+    Ok(RealmPresetPlan { data_dir: data_dir.to_path_buf(), file, arg, json })
 }
 
 /// The preset an offline start carries: only when the request has no online realm and names a realm preset.
@@ -562,10 +568,10 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let data = tmp.path().join("data");
         std::fs::create_dir_all(&data).unwrap();
-        let plan = RealmPresetPlan { file: realm_preset_path(&data), arg: "x".into(), json: b"{\"a\":1}".to_vec() };
-        plan.write(&data).unwrap();
+        let plan = RealmPresetPlan { data_dir: data.clone(), file: realm_preset_path(&data), arg: "x".into(), json: b"{\"a\":1}".to_vec() };
+        plan.write().unwrap();
         let again = RealmPresetPlan { json: b"{\"a\":2}".to_vec(), ..plan.clone() };
-        again.write(&data).unwrap();
+        again.write().unwrap();
         assert_eq!(std::fs::read(&plan.file).unwrap(), b"{\"a\":2}");
         assert_eq!(std::fs::metadata(&plan.file).unwrap().permissions().mode() & 0o777, 0o600);
         let names: Vec<_> = std::fs::read_dir(data.join("realm")).unwrap().map(|e| e.unwrap().file_name()).collect();
@@ -575,7 +581,7 @@ mod tests {
         std::fs::write(&target, b"keep").unwrap();
         std::fs::remove_file(&plan.file).unwrap();
         symlink(&target, &plan.file).unwrap();
-        assert!(matches!(plan.write(&data), Err(Error::Refused(m)) if m.contains("link")));
+        assert!(matches!(plan.write(), Err(Error::Refused(m)) if m.contains("link")));
         assert_eq!(std::fs::read(&target).unwrap(), b"keep");
 
         std::fs::remove_file(&plan.file).unwrap();
@@ -583,7 +589,7 @@ mod tests {
         let other = tmp.path().join("other");
         std::fs::create_dir_all(&other).unwrap();
         symlink(&other, data.join("realm")).unwrap();
-        assert!(matches!(plan.write(&data), Err(Error::Refused(m)) if m.contains("link")));
+        assert!(matches!(plan.write(), Err(Error::Refused(m)) if m.contains("link")));
         assert_eq!(std::fs::read_dir(&other).unwrap().count(), 0, "a linked realm folder is not followed");
     }
 }

@@ -528,37 +528,23 @@ impl Launcher {
             return Err(Error::Refused(reason));
         }
         req.realm_preset = if req.realm.is_none() { self.brand.realm.clone() } else { None };
-        let mut skipped_preset = None;
         let realm_ca = match req.realm.as_ref().or(req.realm_preset.as_ref()).and_then(|realm| realm.ca_cert.as_deref()) {
-            Some(rel) => match launch::read_realm_ca(&req.install_dir, rel) {
-                Ok(bytes) => Some(bytes),
-                // Offline play never needs the realm: without a readable CA the start has no preset and says so.
-                Err(e) if req.realm.is_none() => {
-                    req.realm_preset = None;
-                    skipped_preset = Some(PreflightWarning {
-                        code: "realm-preset-skipped".to_string(),
-                        message: format!("the in-game online realm is unavailable for this start: {e}"),
-                    });
-                    None
-                }
-                Err(e) => return Err(e),
-            },
+            Some(rel) => Some(launch::read_realm_ca(&req.install_dir, rel)?),
             None => None,
         };
         if let Some(bytes) = &realm_ca {
-            req.realm_ca = Some(launch::realm_ca_copy_path(&self.data_dir, bytes));
+            req.realm_ca = Some(launch::realm_ca_copy_path(&req.data_dir, bytes));
         }
         let platform = platform::current();
         let command = platform.plan_play(&req)?;
         let preset = platform.plan_realm_preset(&req)?;
-        let mut warnings = self.preflight(&req);
-        warnings.extend(skipped_preset);
+        let warnings = self.preflight(&req);
         for warning in &warnings {
             sink.emit(Event::Warning(warning.message.clone()));
         }
         if req.dry_run {
             if stage_plan {
-                self.stage_realm_files(realm_ca.as_deref(), preset.as_ref())?;
+                Self::stage_realm_files(&req.data_dir, realm_ca.as_deref(), preset.as_ref())?;
             }
             return Ok(PlayReport { command, pid: None, log_path: None, warnings });
         }
@@ -568,19 +554,19 @@ impl Launcher {
             sink.emit(Event::Warning(format!("saves could not be backed up: {e}")));
         }
         let log_path = datadir::alloc_client_log(&self.data_dir, SystemTime::now())?;
-        self.stage_realm_files(realm_ca.as_deref(), preset.as_ref())?;
+        Self::stage_realm_files(&req.data_dir, realm_ca.as_deref(), preset.as_ref())?;
         let pid = platform.spawn(&command, &log_path)?;
         self.log(sink, &format!("play {version}: started pid {pid}, log {}", log_path.display()));
         Ok(PlayReport { command, pid: Some(pid), log_path: Some(log_path), warnings })
     }
 
     /// Writes the owner-only realm CA copy and, for an offline start, the realm preset that names it.
-    fn stage_realm_files(&self, ca: Option<&[u8]>, preset: Option<&launch::RealmPresetPlan>) -> Result<()> {
+    fn stage_realm_files(data_dir: &Path, ca: Option<&[u8]>, preset: Option<&launch::RealmPresetPlan>) -> Result<()> {
         if let Some(bytes) = ca {
-            launch::stage_realm_ca(&self.data_dir, bytes)?;
+            launch::stage_realm_ca(data_dir, bytes)?;
         }
         if let Some(preset) = preset {
-            preset.write(&self.data_dir)?;
+            preset.write()?;
         }
         Ok(())
     }

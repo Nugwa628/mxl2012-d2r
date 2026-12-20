@@ -186,7 +186,7 @@ fn windows_offline_with_a_realm_preset_adds_one_flag_before_mods_dir_and_a_windo
             r"C:\Games\Diablo II Resurrected",
         ])
     );
-    assert_eq!(cmd.env_remove, SCRUB_ENV.iter().map(ToString::to_string).collect::<Vec<_>>());
+    assert_eq!(cmd.env_remove, expected_scrub(), "a branded offline start scrubs the realm variables too");
     let plan = WinPlatform.plan_realm_preset(&req).unwrap().unwrap();
     assert_eq!(plan.arg, WIN_PRESET);
     assert_eq!(plan.file, PathBuf::from(DATA).join("realm").join("realm.json"));
@@ -514,7 +514,7 @@ mod linux {
                 n.d2r.to_str().unwrap(),
             ])
         );
-        assert_eq!(cmd.env_remove, SCRUB_ENV);
+        assert_eq!(cmd.env_remove, expected_scrub(), "a branded offline start scrubs the realm variables too");
         let plan = launcher_core::play_linux::plan_realm_preset(&req).unwrap().unwrap();
         assert_eq!(plan.file, preset_path);
         let written: launcher_core::brand::BrandRealm = serde_json::from_slice(&plan.json).unwrap();
@@ -539,7 +539,7 @@ mod linux {
         let at = cmd.args.iter().position(|a| a == "--realm-preset").unwrap();
         assert_eq!(cmd.args[at + 1], windows(&data.join("realm/realm.json")));
         assert_eq!(cmd.args[at + 2], "--mods-dir", "{:?}", cmd.args);
-        assert_eq!(cmd.env_remove, SCRUB_ENV);
+        assert_eq!(cmd.env_remove, expected_scrub(), "a branded offline start scrubs the realm variables too");
 
         let plan = launcher_core::play_linux::plan_realm_preset(&req).unwrap().unwrap();
         assert_eq!(plan.arg, windows(&data.join("realm/realm.json")));

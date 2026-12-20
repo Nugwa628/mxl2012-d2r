@@ -534,7 +534,7 @@ pub fn plan_play_in(env: &HostEnv, req: &PlayRequest) -> Result<LaunchCommand> {
             args,
             cwd: client_dir,
             env_set: launch::client_env(&paths),
-            env_remove: launch::client_scrub_env(req.realm.as_ref()),
+            env_remove: launch::play_scrub_env(req),
         });
     }
     let plan = Plan::resolve(env, &req.install_dir, &req.d2r_dir, req.prefix.as_deref(), req.runner.as_ref())?;
@@ -555,7 +555,7 @@ pub fn plan_play_in(env: &HostEnv, req: &PlayRequest) -> Result<LaunchCommand> {
             launch::client_args_with_preset(&plan.paths, &options, &LoginAuthArgs::default(), preset.as_ref().map(|p| p.arg.as_str()))
         }
     };
-    plan.wrap(env, &plan.client_exe, &args, &extra_env, &launch::client_scrub_env(req.realm.as_ref()))
+    plan.wrap(env, &plan.client_exe, &args, &extra_env, &launch::play_scrub_env(req))
 }
 
 /// The piped `d2-server serve-control` command of `verify_data`, native on Linux when present else through Wine/Proton.

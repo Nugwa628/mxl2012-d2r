@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::auth::LoginAuthArgs;
-use crate::brand::{Brand, BrandRealm};
+use crate::brand::Brand;
 use crate::detect;
 use crate::error::{Error, Result};
 use crate::launch::{self, ClientPaths, LaunchOptions, RealmPresetPlan};
@@ -35,14 +35,14 @@ fn client_paths(install_dir: &Path, d2r_dir: &Path) -> Result<ClientPaths> {
     Ok(paths)
 }
 
-fn command(program: &str, args: Vec<String>, paths: &ClientPaths, realm: Option<&BrandRealm>) -> LaunchCommand {
+fn command(program: &str, args: Vec<String>, paths: &ClientPaths, scrub: Vec<String>) -> LaunchCommand {
     let client_dir = paths.client_exe.rsplit_once('\\').map_or(String::new(), |(dir, _)| dir.to_string());
     LaunchCommand {
         program: PathBuf::from(program),
         args,
         cwd: PathBuf::from(client_dir),
         env_set: launch::client_env(paths),
-        env_remove: launch::client_scrub_env(realm),
+        env_remove: scrub,
     }
 }
 
@@ -65,14 +65,14 @@ pub fn plan_play_command(req: &PlayRequest) -> Result<LaunchCommand> {
             launch::client_args_with_preset(&paths, &options, &LoginAuthArgs::default(), preset.as_ref().map(|p| p.arg.as_str()))
         }
     };
-    Ok(command(&paths.client_exe, args, &paths, req.realm.as_ref()))
+    Ok(command(&paths.client_exe, args, &paths, launch::play_scrub_env(req)))
 }
 
 /// `<install>\client\d2-server.exe serve-control` over the same data; pure.
 pub fn plan_verify_data_command(req: &VerifyDataRequest) -> Result<LaunchCommand> {
     let paths = client_paths(&req.install_dir, &req.d2r_dir)?;
     let args = launch::verify_server_args(&paths, &LaunchOptions { shared_stash: req.launch.shared_stash });
-    Ok(command(&paths.server_exe, args, &paths, None))
+    Ok(command(&paths.server_exe, args, &paths, launch::client_scrub_env(None)))
 }
 
 impl Platform for WinPlatform {

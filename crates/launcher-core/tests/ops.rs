@@ -582,6 +582,7 @@ fn play_dry_run_plans_the_wine_command_without_side_effects() {
     env.site.publish(CHANNEL, &Release::new("0.0.1").shared_stash());
     let mut launcher = env.open();
     install(&mut launcher, InstallMode::Install, TransportVia::Objects).unwrap();
+    write_file(&env.client_file("client/realm/realm-ca.pem"), b"x");
     write_file(&env.client_file("client/d2r-saves/A.d2s"), b"x");
 
     let report = launcher.play(launcher.play_request(true).unwrap(), &NullSink).unwrap();
@@ -605,6 +606,7 @@ fn play_starts_the_runner_backs_up_saves_and_logs() {
     env.site.publish(CHANNEL, &Release::new("0.0.1"));
     let mut launcher = env.open();
     install(&mut launcher, InstallMode::Install, TransportVia::Objects).unwrap();
+    write_file(&env.client_file("client/realm/realm-ca.pem"), b"x");
     write_file(&env.client_file("client/d2r-saves/A.d2s"), b"x");
     let report = launcher.play(launcher.play_request(false).unwrap(), &NullSink).unwrap();
     assert!(report.pid.is_some());
@@ -1196,11 +1198,14 @@ fn online_play_hands_off_to_the_brand_realm_and_offline_stays_the_default() {
     env.site.publish(CHANNEL, &Release::new("0.0.1"));
     let mut launcher = env.open();
     install(&mut launcher, InstallMode::Install, TransportVia::Objects).unwrap();
+    write_file(&env.client_file("client/realm/realm-ca.pem"), b"x");
 
     assert_eq!(launcher.play_mode(), PlayMode::Offline);
     let offline = launcher.play(launcher.play_request(true).unwrap(), &NullSink).unwrap().command;
     assert!(offline.args.iter().any(|a| a == "--server-exe") && !offline.args.iter().any(|a| a == "--server"));
-    assert!(!offline.env_remove.iter().any(|k| k == "D2R_REALM_TRANSPORT"));
+    for name in launcher_core::launch::REALM_SCRUB_ENV {
+        assert!(offline.env_remove.iter().any(|k| k == name), "a branded offline start scrubs {name}");
+    }
 
     let settings = Settings { play_mode: Some(PlayMode::Online), ..launcher.settings() };
     launcher.set_settings(settings).unwrap();
@@ -1209,8 +1214,6 @@ fn online_play_hands_off_to_the_brand_realm_and_offline_stays_the_default() {
     assert_eq!(launcher.play_mode(), PlayMode::Online, "the choice survives a restart");
     assert_eq!(launcher.play_request(true).unwrap().realm.unwrap().server(), "realm.example.invalid:6112");
 
-    let missing = launcher.play(launcher.play_request(true).unwrap(), &NullSink).unwrap_err();
-    assert!(matches!(&missing, Error::Refused(m) if m.contains("client/realm/realm-ca.pem")), "{missing:?}");
     let ca = env.client_file("client/realm/realm-ca.pem");
     write_file(&ca, b"x");
     let online = launcher.play(launcher.play_request(true).unwrap(), &NullSink).unwrap().command;
@@ -1384,8 +1387,12 @@ fn wine_form(unix: &Path) -> String {
     format!("Z:{}", unix.to_str().unwrap().replace('/', "\\"))
 }
 
+fn preset_at(path: &Path) -> serde_json::Value {
+    serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+}
+
 fn preset_json(env: &Env) -> serde_json::Value {
-    serde_json::from_slice(&fs::read(env.data().join("realm/realm.json")).unwrap()).unwrap()
+    preset_at(&env.data().join("realm/realm.json"))
 }
 
 fn tcp_only_realm(brand: &mut serde_json::Value) {
@@ -1499,16 +1506,50 @@ fn online_play_passes_no_preset_and_writes_none() {
 }
 
 #[test]
-fn offline_play_without_the_realm_ca_starts_without_a_preset_and_says_so() {
-    let env = Env::new("preset-missing-ca");
+fn branded_offline_play_fails_closed_when_the_realm_ca_is_missing_or_linked() {
+    let env = Env::new("preset-fail-closed");
     env.site.publish(CHANNEL, &Release::new("0.0.1"));
     let mut launcher = env.open();
     install(&mut launcher, InstallMode::Install, TransportVia::Objects).unwrap();
-    let sink = Recorder::default();
-    let report = launcher.play(launcher.play_request(false).unwrap(), &sink).unwrap();
-    assert!(report.pid.is_some());
-    assert!(!report.command.args.iter().any(|a| a == "--realm-preset"), "{:?}", report.command.args);
-    assert!(report.warnings.iter().any(|w| w.code == "realm-preset-skipped" && w.message.contains("realm-ca.pem")), "{:?}", report.warnings);
-    assert!(sink.has("realm-ca.pem"));
-    assert!(!env.data().join("realm/realm.json").exists());
+    let attempts = |launcher: &mut Launcher| {
+        [
+            launcher.play(launcher.play_request(true).unwrap(), &NullSink).unwrap_err(),
+            launcher.print_command(launcher.play_request(true).unwrap(), &NullSink).unwrap_err(),
+            launcher.play(launcher.play_request(false).unwrap(), &NullSink).unwrap_err(),
+        ]
+    };
+    for error in attempts(&mut launcher) {
+        assert!(matches!(&error, Error::Refused(m) if m.contains("client/realm/realm-ca.pem")), "{error:?}");
+    }
+
+    let real = env.s.path("outside/realm-ca.pem");
+    write_file(&real, b"x");
+    fs::create_dir_all(env.client_file("client/realm")).unwrap();
+    std::os::unix::fs::symlink(&real, env.client_file("client/realm/realm-ca.pem")).unwrap();
+    for error in attempts(&mut launcher) {
+        assert!(matches!(&error, Error::Refused(m) if m.contains("link")), "{error:?}");
+    }
+    assert!(!env.data().join("realm").exists(), "a refused start stages nothing");
+    assert!(!datadir::logs_dir(&env.data()).exists(), "a refused start spawns nothing");
+}
+
+#[test]
+fn the_planned_and_the_written_realm_files_share_the_requests_data_dir() {
+    let env = Env::new("preset-data-dir");
+    env.site.publish(CHANNEL, &Release::new("0.0.1"));
+    let mut launcher = env.open();
+    install(&mut launcher, InstallMode::Install, TransportVia::Objects).unwrap();
+    write_file(&env.client_file("client/realm/realm-ca.pem"), b"trusted root");
+    let other = env.s.path("caller-data");
+    fs::create_dir_all(&other).unwrap();
+    let mut req = launcher.play_request(true).unwrap();
+    req.data_dir = other.clone();
+
+    let printed = launcher.print_command(req, &NullSink).unwrap();
+    let preset = other.join("realm/realm.json");
+    assert_eq!(arg_after(&printed.command.args, "--realm-preset"), Some(wine_form(&preset).as_str()));
+    let staged = launcher_core::launch::realm_ca_copy_path(&other, b"trusted root");
+    assert_eq!(preset_at(&preset)["caCert"], wine_form(&staged));
+    assert_eq!(fs::read(&staged).unwrap(), b"trusted root");
+    assert!(!env.data().join("realm").exists(), "nothing lands in the launcher's own data folder");
 }

@@ -300,6 +300,7 @@ fn play_print_command_shows_the_wine_command_and_starts_nothing() {
     assert_eq!(blocked.code, 3, "not installed: {}", blocked.stderr);
     fx.site.publish(CHANNEL, &Release::new("0.0.1").shared_stash());
     fx.ok(&["install"]);
+    install_realm_ca(&fx);
     write_file(&fx.client("client/d2r-saves/A.d2s"), b"x");
 
     let out = fx.ok(&["play", "--print-command"]);
@@ -307,7 +308,7 @@ fn play_print_command_shows_the_wine_command_and_starts_nothing() {
     assert_eq!(line.lines().count(), 1, "{line}");
     let client_dir = fx.client("client");
     assert!(line.starts_with(&format!("cd {} && env", client_dir.display())), "{line}");
-    for needle in ["-u D2R_NO_MODS", "WINEPREFIX=", "D2R_GAME=", "D2R_STABLE_PATH=0", " /bin/true ", "--d2r --shared-stash --mods-dir", "Z:"] {
+    for needle in ["-u D2R_NO_MODS", "WINEPREFIX=", "D2R_GAME=", "D2R_STABLE_PATH=0", " /bin/true ", "--d2r --shared-stash --realm-preset", "Z:"] {
         assert!(line.contains(needle), "{needle} missing in {line}");
     }
     assert!(line.contains(&fx.inst().join("client/d2r-client.exe").display().to_string()));
@@ -463,6 +464,12 @@ fn install_native_linux(fx: &Fx) {
         write_file(&path, b"#!/bin/sh\n");
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     }
+    install_realm_ca(fx);
+}
+
+/// A branded offline start reads the realm CA, so a start needs it in the install.
+fn install_realm_ca(fx: &Fx) {
+    write_file(&fx.client("client/realm/realm-ca.pem"), b"x");
 }
 
 fn flag_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
@@ -719,7 +726,7 @@ fn installed_with_realm_ca(tag: &str) -> Fx {
     let fx = Fx::new(tag);
     fx.site.publish(CHANNEL, &Release::new("0.0.1"));
     fx.ok(&["install"]);
-    write_file(&fx.client("client/realm/realm-ca.pem"), b"x");
+    install_realm_ca(&fx);
     fx
 }
 
@@ -784,14 +791,25 @@ fn print_command_stages_the_ca_while_dry_run_writes_nothing_and_a_rotation_gets_
 }
 
 #[test]
-fn online_play_is_refused_while_the_realm_ca_is_missing() {
-    let fx = Fx::new("play-online-missing-ca");
+fn play_is_refused_online_and_offline_while_the_realm_ca_is_missing_or_linked() {
+    let fx = Fx::new("play-missing-ca");
     fx.site.publish(CHANNEL, &Release::new("0.0.1"));
     fx.ok(&["install"]);
-    let out = fx.cli(&["play", "--dry-run", "--online"]);
-    assert_eq!(out.code, 3, "{}", out.stderr);
-    assert!(out.stderr.contains("client/realm/realm-ca.pem"), "{}", out.stderr);
-    fx.ok(&["play", "--dry-run", "--offline"]);
+    for mode in ["--online", "--offline"] {
+        let out = fx.cli(&["play", "--dry-run", mode]);
+        assert_eq!(out.code, 3, "{mode}: {}", out.stderr);
+        assert!(out.stderr.contains("client/realm/realm-ca.pem"), "{mode}: {}", out.stderr);
+    }
+    let real = fx.s.path("outside/realm-ca.pem");
+    write_file(&real, b"x");
+    fs::create_dir_all(fx.client("client/realm")).unwrap();
+    std::os::unix::fs::symlink(&real, fx.client("client/realm/realm-ca.pem")).unwrap();
+    for mode in ["--online", "--offline"] {
+        let out = fx.cli(&["play", "--dry-run", mode]);
+        assert_eq!(out.code, 3, "{mode}: {}", out.stderr);
+        assert!(out.stderr.contains("link"), "{mode}: {}", out.stderr);
+    }
+    assert!(!fx.data().join("realm").exists(), "a refused start stages nothing");
 }
 
 #[test]
