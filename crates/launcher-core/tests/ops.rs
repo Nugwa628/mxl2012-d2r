@@ -131,6 +131,7 @@ fn plain_play(dry_run: bool) -> PlayRequest {
         machine_guid: None,
         volume_serial: None,
         realm: None,
+        realm_ca: None,
         dry_run,
     }
 }
@@ -1216,7 +1217,10 @@ fn online_play_hands_off_to_the_brand_realm_and_offline_stays_the_default() {
         assert!(args.iter().any(|a| a == flag), "{flag} missing in {args:?}");
     }
     assert_eq!(arg_after(args, "--server"), Some("realm.example.invalid:6112"));
-    assert!(arg_after(args, "--realm-ca-cert").is_some_and(|p| p.starts_with("Z:") && p.ends_with(r"client\realm\realm-ca.pem")), "{args:?}");
+    let private_copy = env.data().join("realm/realm-ca.pem");
+    let wine_copy = format!("Z:{}", private_copy.to_str().unwrap().replace('/', "\\"));
+    assert_eq!(arg_after(args, "--realm-ca-cert"), Some(wine_copy.as_str()), "{args:?}");
+    assert!(!private_copy.exists(), "a plan stages nothing");
     assert_eq!(arg_after(args, "--realm-spki-pin").map(str::len), Some(64));
     assert!(!args.iter().any(|a| a == "--server-exe" || a == "--server-data-dir"), "{args:?}");
     for key in ["D2R_REALM_TRANSPORT", "D2R_REALM_CA_CERT"] {
@@ -1244,6 +1248,61 @@ fn a_linked_realm_ca_is_refused_before_play() {
     launcher.set_settings(settings).unwrap();
     let error = launcher.play(launcher.play_request(true).unwrap(), &NullSink).unwrap_err();
     assert!(matches!(&error, Error::Refused(m) if m.contains("link")), "{error:?}");
+}
+
+#[test]
+fn a_real_online_play_stages_a_private_ca_copy_that_later_install_changes_cannot_redirect() {
+    let env = Env::new("realm-stage");
+    env.site.publish(CHANNEL, &Release::new("0.0.1"));
+    let mut launcher = env.open();
+    install(&mut launcher, InstallMode::Install, TransportVia::Objects).unwrap();
+    let ca = env.client_file("client/realm/realm-ca.pem");
+    write_file(&ca, b"trusted root");
+    let settings = Settings { play_mode: Some(PlayMode::Online), ..launcher.settings() };
+    launcher.set_settings(settings).unwrap();
+
+    let report = launcher.play(launcher.play_request(false).unwrap(), &NullSink).unwrap();
+    assert!(report.pid.is_some());
+    let copy = env.data().join("realm/realm-ca.pem");
+    assert_eq!(fs::read(&copy).unwrap(), b"trusted root");
+    assert_eq!(fs::metadata(&copy).unwrap().permissions().mode() & 0o777, 0o600);
+    assert!(report.command.args.iter().any(|a| a.ends_with(r"\realm\realm-ca.pem") && a.starts_with("Z:")));
+
+    fs::remove_file(&ca).unwrap();
+    std::os::unix::fs::symlink(env.s.path("elsewhere"), &ca).unwrap();
+    assert_eq!(fs::read(&copy).unwrap(), b"trusted root", "the staged copy does not follow the install file");
+    let error = launcher.play(launcher.play_request(false).unwrap(), &NullSink).unwrap_err();
+    assert!(matches!(&error, Error::Refused(m) if m.contains("link")), "{error:?}");
+    assert_eq!(fs::read(&copy).unwrap(), b"trusted root", "a refused start leaves the copy alone");
+}
+
+#[test]
+fn a_stale_saved_online_choice_does_not_block_other_settings_on_a_brand_without_a_realm() {
+    let env = Env::new("realm-stale");
+    let with_realm = env.open();
+    drop(with_realm);
+    let state_path = env.data().join("launcher.json");
+    fs::write(&state_path, r#"{"settings":{"playMode":"online","closeAfterPlay":true,"futureKey":7}}"#).unwrap();
+
+    let options = realm_brand_options(&env, |brand| {
+        brand.as_object_mut().unwrap().remove("realm");
+    });
+    let mut launcher = env.open_with(options);
+    assert_eq!(launcher.play_mode(), PlayMode::Offline);
+    assert_eq!(launcher.settings().play_mode, None, "the stale choice is dropped on load");
+
+    let mut settings = launcher.settings();
+    settings.game_dir = Some(env.d2r.clone());
+    settings.cookie_path = Some(env.s.path("cookie.bin"));
+    write_file(&env.s.path("cookie.bin"), b"c");
+    launcher.set_settings(settings).unwrap();
+    let saved = fs::read_to_string(&state_path).unwrap();
+    assert!(!saved.contains("playMode") && saved.contains("futureKey") && saved.contains("closeAfterPlay"), "{saved}");
+    assert_eq!(launcher.settings().game_dir, Some(env.d2r.clone()));
+
+    let explicit = Settings { play_mode: Some(PlayMode::Online), ..launcher.settings() };
+    assert!(matches!(launcher.set_settings(explicit), Err(Error::Refused(_))), "an explicit online request is still refused");
+    assert_eq!(launcher.settings().play_mode, None);
 }
 
 #[test]

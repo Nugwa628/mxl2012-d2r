@@ -122,6 +122,9 @@ impl Launcher {
         fs::create_dir_all(&data_dir)?;
         let lock = state::acquire_lock(&data_dir)?;
         let mut state = state::load_state(&data_dir)?;
+        if brand.realm.is_none() {
+            state.settings.play_mode = None;
+        }
         if state::apply_site_moves(&mut state, &brand)? {
             state::save_state(&data_dir, &state)?;
         }
@@ -392,6 +395,7 @@ impl Launcher {
             machine_guid: self.effective_machine_guid(),
             volume_serial: self.effective_volume_serial(),
             realm: None,
+            realm_ca: None,
             dry_run: true,
         };
         Status {
@@ -456,6 +460,7 @@ impl Launcher {
             machine_guid: None,
             volume_serial: None,
             realm: self.realm_for(self.play_mode())?,
+            realm_ca: None,
             dry_run,
         };
         self.fill_play_request(blank)
@@ -500,7 +505,7 @@ impl Launcher {
 
     /// `dry_run` plans only.
     pub fn play(&mut self, req: PlayRequest, sink: &dyn Sink) -> Result<PlayReport> {
-        let req = self.fill_play_request(req)?;
+        let mut req = self.fill_play_request(req)?;
         if req.d2r_dir.as_os_str().is_empty() {
             return Err(Error::Refused("no Diablo II: Resurrected folder selected".to_string()));
         }
@@ -510,8 +515,12 @@ impl Launcher {
         if let Some(reason) = play_blocked(&status) {
             return Err(Error::Refused(reason));
         }
-        if let Some(realm) = &req.realm {
-            launch::check_realm_files(&req.install_dir, realm)?;
+        let realm_ca = match req.realm.as_ref().and_then(|realm| realm.ca_cert.as_deref()) {
+            Some(rel) => Some(launch::read_realm_ca(&req.install_dir, rel)?),
+            None => None,
+        };
+        if realm_ca.is_some() {
+            req.realm_ca = Some(launch::realm_ca_copy_path(&self.data_dir));
         }
         let platform = platform::current();
         let command = platform.plan_play(&req)?;
@@ -528,6 +537,9 @@ impl Launcher {
             sink.emit(Event::Warning(format!("saves could not be backed up: {e}")));
         }
         let log_path = datadir::alloc_client_log(&self.data_dir, SystemTime::now())?;
+        if let Some(bytes) = &realm_ca {
+            launch::stage_realm_ca(&self.data_dir, bytes)?;
+        }
         let pid = platform.spawn(&command, &log_path)?;
         self.log(sink, &format!("play {version}: started pid {pid}, log {}", log_path.display()));
         Ok(PlayReport { command, pid: Some(pid), log_path: Some(log_path), warnings })

@@ -6,8 +6,7 @@ use launcher_core::auth::LoginAuthArgs;
 use launcher_core::brand::{Brand, BrandRealm, MAX_SPKI_PINS};
 use launcher_core::error::Error;
 use launcher_core::launch::{
-    check_realm_files, client_args_online, client_args_with_auth, client_scrub_env, ClientPaths, LaunchOptions, REALM_SCRUB_ENV,
-    SCRUB_ENV,
+    client_args_online, client_args_with_auth, ClientPaths, LaunchOptions,
 };
 use launcher_core::state::{load_state, save_state};
 use launcher_core::types::{LauncherState, PlayMode};
@@ -350,57 +349,6 @@ fn a_resolved_ca_path_that_looks_like_a_flag_is_refused() {
         let result = client_args_online(&paths(), &LaunchOptions::default(), &LoginAuthArgs::default(), &realm, Some(bad));
         assert!(matches!(result, Err(Error::Launch(_))), "{bad:?}");
     }
-}
-
-#[test]
-fn online_starts_scrub_the_client_transport_environment() {
-    assert_eq!(client_scrub_env(None), SCRUB_ENV);
-    let online = client_scrub_env(Some(&realm(|_| {})));
-    assert_eq!(online[..SCRUB_ENV.len()], *SCRUB_ENV);
-    assert_eq!(online[SCRUB_ENV.len()..], *REALM_SCRUB_ENV);
-    assert!(REALM_SCRUB_ENV.contains(&"D2R_REALM_TRANSPORT") && REALM_SCRUB_ENV.contains(&"D2R_REALM_CA_CERT"));
-}
-
-// ---------------------------------------------------------------- install files
-
-#[test]
-fn the_realm_ca_must_be_a_plain_file_inside_the_install() {
-    let tmp = tempfile::tempdir().unwrap();
-    let realm = Brand::from_str(BRAND_EXAMPLE).unwrap().realm.unwrap();
-    let ca = tmp.path().join("client/realm/realm-ca.pem");
-    let missing = check_realm_files(tmp.path(), &realm).unwrap_err();
-    assert!(matches!(&missing, Error::Refused(m) if m.contains("client/realm/realm-ca.pem") && m.contains("Repair")), "{missing:?}");
-
-    std::fs::create_dir_all(ca.parent().unwrap()).unwrap();
-    std::fs::create_dir(&ca).unwrap();
-    assert!(matches!(check_realm_files(tmp.path(), &realm), Err(Error::Refused(_))), "a folder is no certificate");
-    std::fs::remove_dir(&ca).unwrap();
-
-    std::fs::write(&ca, b"x").unwrap();
-    check_realm_files(tmp.path(), &realm).unwrap();
-    assert!(check_realm_files(tmp.path(), &self::realm(|_| {})).is_ok(), "no caCert, nothing to check");
-}
-
-#[cfg(unix)]
-#[test]
-fn a_linked_realm_ca_is_never_followed() {
-    use std::os::unix::fs::symlink;
-    let tmp = tempfile::tempdir().unwrap();
-    let realm = Brand::from_str(BRAND_EXAMPLE).unwrap().realm.unwrap();
-    let outside = tmp.path().join("outside.crt");
-    std::fs::write(&outside, b"x").unwrap();
-    let install = tmp.path().join("install");
-    std::fs::create_dir_all(install.join("client/realm")).unwrap();
-    symlink(&outside, install.join("client/realm/realm-ca.pem")).unwrap();
-    assert!(matches!(check_realm_files(&install, &realm), Err(Error::Refused(m)) if m.contains("link")));
-
-    std::fs::remove_file(install.join("client/realm/realm-ca.pem")).unwrap();
-    std::fs::remove_dir(install.join("client/realm")).unwrap();
-    let other = tmp.path().join("other");
-    std::fs::create_dir_all(&other).unwrap();
-    std::fs::write(other.join("realm-ca.pem"), b"x").unwrap();
-    symlink(&other, install.join("client/realm")).unwrap();
-    assert!(matches!(check_realm_files(&install, &realm), Err(Error::Refused(m)) if m.contains("link")), "a linked folder is refused too");
 }
 
 // ---------------------------------------------------------------- persisted choice

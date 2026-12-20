@@ -491,7 +491,7 @@ pub fn plan_play_in(env: &HostEnv, req: &PlayRequest) -> Result<LaunchCommand> {
         let options = LaunchOptions { shared_stash: req.launch.shared_stash };
         let args = match &req.realm {
             Some(realm) => {
-                let ca = launch::realm_ca_path(&req.install_dir, realm)
+                let ca = launch::realm_ca_for(realm, req.realm_ca.as_deref())?
                     .map(|path| {
                         path.to_str().map(str::to_string).ok_or_else(|| Error::Launch("realm CA path is not valid UTF-8".to_string()))
                     })
@@ -516,7 +516,9 @@ pub fn plan_play_in(env: &HostEnv, req: &PlayRequest) -> Result<LaunchCommand> {
     }
     let args = match &req.realm {
         Some(realm) => {
-            let ca = launch::realm_ca_path(&req.install_dir, realm).map(|path| wine::to_windows_path(&plan.prefix, &path)).transpose()?;
+            let ca = launch::realm_ca_for(realm, req.realm_ca.as_deref())?
+                .map(|path| wine::to_windows_path(&plan.prefix, path))
+                .transpose()?;
             launch::client_args_online(&plan.paths, &options, &LoginAuthArgs::default(), realm, ca.as_deref())?
         }
         None => launch::client_args(&plan.paths, &options),

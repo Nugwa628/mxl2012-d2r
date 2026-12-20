@@ -413,6 +413,7 @@ fn play_request(s: &Setup) -> PlayRequest {
         machine_guid: None,
         volume_serial: None,
         realm: None,
+        realm_ca: None,
         dry_run: false,
     }
 }
@@ -788,6 +789,7 @@ fn native_linux_plan_play_uses_unix_paths_auth_flags_and_no_wine() {
         machine_guid: None,
         volume_serial: None,
         realm: None,
+        realm_ca: None,
         dry_run: true,
     };
     let cmd = plan_play_in(&env, &req).unwrap();
@@ -902,6 +904,7 @@ fn native_linux_missing_windows_serial_is_not_fabricated_and_warns() {
         machine_guid: None,
         volume_serial: None,
         realm: None,
+        realm_ca: None,
         dry_run: true,
     };
     let cmd = plan_play_in(&env, &req).unwrap();
@@ -1091,6 +1094,7 @@ fn sign_in_info_in_detects_cookie_and_credentials_from_selected_prefix_without_u
         machine_guid: None,
         volume_serial: None,
         realm: None,
+        realm_ca: None,
         dry_run: true,
     };
     let info = sign_in_info_in(&HostEnv::default(), &req, 1_800_000_000).unwrap();
@@ -1127,6 +1131,7 @@ fn sign_in_info_in_discovers_prefix_from_wineprefix_env_when_d2r_is_standalone()
         machine_guid: None,
         volume_serial: None,
         realm: None,
+        realm_ca: None,
         dry_run: true,
     };
     let info = sign_in_info_in(&env, &req, 1_800_000_000).unwrap();
@@ -1153,6 +1158,7 @@ fn sign_in_info_in_handles_explicit_cookie_override_existing_missing_and_invalid
         machine_guid: Some(guid.into()),
         volume_serial: Some(serial.into()),
         realm: None,
+        realm_ca: None,
         dry_run: true,
     };
     let ok = sign_in_info_in(&HostEnv::default(), &req, 1_800_000_000).unwrap();
@@ -1197,6 +1203,7 @@ fn sign_in_info_in_reports_missing_cookie_or_missing_credentials_without_leaking
         machine_guid: None,
         volume_serial: None,
         realm: None,
+        realm_ca: None,
         dry_run: true,
     };
     let no_cookie = sign_in_info_in(&HostEnv::default(), &make_req(&no_cookie_pfx), 1_800_000_000).unwrap();
@@ -1243,6 +1250,7 @@ fn sign_in_info_in_preserves_user_reg_verdicts_when_cookie_is_absent() {
         machine_guid: None,
         volume_serial: None,
         realm: None,
+        realm_ca: None,
         dry_run: true,
     };
     let ts = 1_700_000_000;
@@ -1282,6 +1290,7 @@ fn sign_in_info_in_native_install_requires_cookie_even_with_fresh_user_reg() {
         machine_guid: None,
         volume_serial: None,
         realm: None,
+        realm_ca: None,
         dry_run: true,
     };
     let ts = 1_700_000_000;
@@ -1325,6 +1334,7 @@ fn sign_in_info_in_wine_install_uses_user_reg_and_does_not_require_windows_seria
         machine_guid: None,
         volume_serial: None,
         realm: None,
+        realm_ca: None,
         dry_run: true,
     };
     let ts = 1_700_000_000;
@@ -1413,6 +1423,7 @@ fn sign_in_info_in_never_mentions_wine_prefix() {
         machine_guid: None,
         volume_serial: None,
         realm: None,
+        realm_ca: None,
         dry_run: true,
     };
 
@@ -1542,6 +1553,7 @@ fn missing_configured_cookie_path_reports_missing_in_summary_and_sign_in() {
         machine_guid: None,
         volume_serial: None,
         realm: None,
+        realm_ca: None,
         dry_run: true,
     };
     let sign_in = sign_in_info_in(&env, &req, 1_800_000_000).unwrap();

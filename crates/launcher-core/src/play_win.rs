@@ -52,7 +52,7 @@ pub fn plan_play_command(req: &PlayRequest) -> Result<LaunchCommand> {
     let options = LaunchOptions { shared_stash: req.launch.shared_stash };
     let args = match &req.realm {
         Some(realm) => {
-            let ca = realm.ca_cert.as_ref().map(|rel| format!(r"{}\{}", win_dir(&req.install_dir), rel.replace('/', "\\")));
+            let ca = launch::realm_ca_for(realm, req.realm_ca.as_deref())?.map(win_dir);
             launch::client_args_online(&paths, &options, &LoginAuthArgs::default(), realm, ca.as_deref())?
         }
         None => launch::client_args(&paths, &options),

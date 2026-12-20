@@ -30,8 +30,9 @@ pub const SCRUB_ENV: &[&str] = &[
     "D2R_GAME_FILES",
 ];
 
-/// Removed as well for an online start, so the brand's realm settings are the only transport and trust the client sees.
-pub const REALM_SCRUB_ENV: &[&str] = &["D2R_REALM_TRANSPORT", "D2R_REALM_CA_CERT"];
+/// Removed as well for an online start: the brand's realm is the only transport and trust, and no ambient credentials leak in.
+pub const REALM_SCRUB_ENV: &[&str] =
+    &["D2R_REALM_TRANSPORT", "D2R_REALM_CA_CERT", "D2R_REALM_PASSWORD", "D2R_REALM_GAME_PASSWORD"];
 
 /// The variables removed from the client process: [`SCRUB_ENV`], plus [`REALM_SCRUB_ENV`] when `realm` is set.
 pub fn client_scrub_env(realm: Option<&BrandRealm>) -> Vec<String> {
@@ -165,19 +166,56 @@ pub fn client_env(p: &ClientPaths) -> Vec<(String, String)> {
     vec![("D2R_GAME".to_string(), p.d2r_dir.clone())]
 }
 
-/// The realm CA root inside the install folder, `None` when the realm has none.
-pub fn realm_ca_path(install_dir: &Path, realm: &BrandRealm) -> Option<PathBuf> {
-    realm.ca_cert.as_ref().map(|rel| install_dir.join(rel))
+/// The launcher-owned copy of the realm CA that the client opens, below the launcher data folder.
+pub const REALM_CA_COPY: &str = "realm/realm-ca.pem";
+
+const MAX_REALM_CA_BYTES: u64 = 1 << 20;
+
+pub fn realm_ca_copy_path(data_dir: &Path) -> PathBuf {
+    data_dir.join(REALM_CA_COPY)
 }
 
-/// The realm CA root must be a plain file below the install folder, reached without a link.
-pub fn check_realm_files(install_dir: &Path, realm: &BrandRealm) -> Result<()> {
-    let Some(rel) = &realm.ca_cert else { return Ok(()) };
-    confine::check_no_links(install_dir, rel)?;
-    match std::fs::symlink_metadata(install_dir.join(rel)) {
-        Ok(meta) if meta.is_file() => Ok(()),
-        _ => Err(Error::Refused(format!("realm CA certificate {rel} is missing from the install; run Repair"))),
+/// The staged CA copy the client gets; an error when the realm has a CA but none was staged.
+pub fn realm_ca_for<'a>(realm: &BrandRealm, staged: Option<&'a Path>) -> Result<Option<&'a Path>> {
+    match (&realm.ca_cert, staged) {
+        (None, _) => Ok(None),
+        (Some(_), Some(path)) => Ok(Some(path)),
+        (Some(_), None) => Err(Error::Launch("the realm CA copy was not prepared".to_string())),
     }
+}
+
+/// Reads the realm CA through confined folder handles: a link, a folder or an escape on the way is refused.
+pub fn read_realm_ca(install_dir: &Path, rel: &str) -> Result<Vec<u8>> {
+    use std::io::Read;
+    let missing = || Error::Refused(format!("realm CA certificate {rel} is missing from the install; run Repair"));
+    let (dir, name) = rel.rsplit_once('/').unwrap_or(("", rel));
+    let root = confine::Dir::open_existing_root(install_dir)?.ok_or_else(missing)?;
+    let parent = root.descend(dir, false)?.ok_or_else(missing)?;
+    let file = match parent.open_read(name) {
+        Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => return Err(missing()),
+        other => other?,
+    };
+    let mut bytes = Vec::new();
+    file.take(MAX_REALM_CA_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_REALM_CA_BYTES {
+        return Err(Error::Refused(format!("realm CA certificate {rel} is larger than {MAX_REALM_CA_BYTES} bytes")));
+    }
+    Ok(bytes)
+}
+
+/// Atomically rewrites the single private copy of the realm CA below `data_dir`, owner-only on Unix.
+pub fn stage_realm_ca(data_dir: &Path, bytes: &[u8]) -> Result<PathBuf> {
+    use std::io::Write;
+    confine::write_atomic_with(data_dir, REALM_CA_COPY, |file| {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        }
+        file.write_all(bytes)?;
+        Ok(())
+    })?;
+    Ok(realm_ca_copy_path(data_dir))
 }
 
 /// The resolved realm CA path obeys the same rules as the other client paths.

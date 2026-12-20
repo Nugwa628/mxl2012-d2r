@@ -69,7 +69,7 @@ A brand may add a `realm` section; without it Play is offline only and no realm 
 | `rustGateway` | Default `true`; emits `--rust-gateway`. |
 | `d2r` | Default `true`; emits `--d2r` (and `--shared-stash` when the release asks for it). Needs `rustGateway`. |
 | `quicOnly` | Default `false`; emits `--quic-only`. Needs `caCert`. |
-| `caCert` | Safe path to a `.pem` or `.crt` file relative to the install folder (shipped with the release); emits `--realm-ca-cert <path>`. Only with `quicOnly`. Refused at Play when it is missing or reached through a link. |
+| `caCert` | Safe path to a `.pem` or `.crt` file relative to the install folder (shipped with the release); emits `--realm-ca-cert <path>`. Only with `quicOnly`. Play reads it through confined folder handles (a missing file or any link is refused) and passes the client an owner-only copy at `<data folder>/realm/realm-ca.pem`, rewritten on every start. |
 | `spkiPins` | Up to 4 unique lower-case SHA-256 hex strings; each emits `--realm-spki-pin <hex>`. Needs `caCert`. |
 | `defaultMode` | `offline` (default) or `online`; used until the player chooses. |
 
@@ -77,7 +77,8 @@ The player's choice is saved as `settings.playMode` in `launcher.json`: the GUI 
 (the main button reads PLAY ONLINE), the CLI as `config set --play-mode offline|online` and, for a single start,
 `play --online` / `play --offline`. An online start runs
 `d2r-client [--rust-gateway] [--d2r [--shared-stash]] [login flags] [--quic-only [--realm-ca-cert P] [--realm-spki-pin H]...] --mods-dir M realm --server HOST[:PORT]`
-and removes `D2R_REALM_TRANSPORT` and `D2R_REALM_CA_CERT` from the client's environment; no local server flags are passed.
+and removes `D2R_REALM_TRANSPORT`, `D2R_REALM_CA_CERT`, `D2R_REALM_PASSWORD` and `D2R_REALM_GAME_PASSWORD` from the client's environment; no local server flags are passed.
+A saved online choice is ignored (and dropped on the next save) when the brand has no realm.
 
 ## Manifest format
 

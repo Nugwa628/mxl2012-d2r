@@ -740,7 +740,7 @@ fn play_online_and_offline_flags_pick_the_start_without_saving_it() {
         assert!(online.iter().any(|a| a == flag), "{flag} missing in {online:?}");
     }
     assert_eq!(flag_value(&online, "--server"), Some("realm.example.invalid:6112"));
-    assert!(flag_value(&online, "--realm-ca-cert").is_some_and(|p| p.ends_with(r"client\realm\realm-ca.pem")), "{online:?}");
+    assert!(flag_value(&online, "--realm-ca-cert").is_some_and(|p| p.starts_with("Z:") && p.ends_with(r"\realm\realm-ca.pem") && !p.contains(r"\client\")), "{online:?}");
     assert!(!online.iter().any(|a| a == "--server-exe"), "{online:?}");
 
     assert_eq!(plan(&["--offline"]), default);

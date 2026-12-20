@@ -574,6 +574,9 @@ pub struct PlayRequest {
     /// The brand's online realm to hand off to; `None` starts the local offline game.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub realm: Option<BrandRealm>,
+    /// The launcher-owned copy of the realm CA that the client opens; set by `Launcher::play` from a confined read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub realm_ca: Option<PathBuf>,
     pub dry_run: bool,
 }
 
@@ -590,6 +593,7 @@ impl fmt::Debug for PlayRequest {
             .field("machine_guid", &crate::auth::redacted_opt(&self.machine_guid))
             .field("volume_serial", &crate::auth::redacted_opt(&self.volume_serial))
             .field("realm", &self.realm)
+            .field("realm_ca", &self.realm_ca)
             .field("dry_run", &self.dry_run)
             .finish()
     }

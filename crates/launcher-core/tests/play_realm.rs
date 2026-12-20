@@ -30,19 +30,22 @@ fn realm(edit: impl FnOnce(&mut Value)) -> BrandRealm {
 
 fn expected_scrub() -> Vec<String> {
     let mut names: Vec<String> = SCRUB_ENV.iter().map(ToString::to_string).collect();
-    names.extend(strings(&["D2R_REALM_TRANSPORT", "D2R_REALM_CA_CERT"]));
+    names.extend(strings(&["D2R_REALM_TRANSPORT", "D2R_REALM_CA_CERT", "D2R_REALM_PASSWORD", "D2R_REALM_GAME_PASSWORD"]));
     names
 }
 
 // ---------------------------------------------------------------- Windows
 
 const INSTALL: &str = r"C:\Games\Diablo II Resurrected";
+const DATA: &str = r"C:\Users\User\AppData\Local\Launcher";
+const WIN_CA_COPY: &str = r"C:\Users\User\AppData\Local\Launcher\realm\realm-ca.pem";
 
 fn win_request(install: &str, shared_stash: bool, realm: Option<BrandRealm>) -> PlayRequest {
+    let realm_ca = realm.as_ref().and_then(|r| r.ca_cert.as_ref()).map(|_| PathBuf::from(WIN_CA_COPY));
     PlayRequest {
         install_dir: PathBuf::from(install),
         d2r_dir: PathBuf::from(INSTALL),
-        data_dir: PathBuf::from(r"C:\Users\User\AppData\Local\Launcher"),
+        data_dir: PathBuf::from(DATA),
         launch: LaunchConfig { shared_stash, ..LaunchConfig::default() },
         prefix: None,
         runner: None,
@@ -50,6 +53,7 @@ fn win_request(install: &str, shared_stash: bool, realm: Option<BrandRealm>) -> 
         machine_guid: None,
         volume_serial: None,
         realm,
+        realm_ca,
         dry_run: false,
     }
 }
@@ -67,7 +71,7 @@ fn windows_online_quic_golden() {
             "--shared-stash",
             "--quic-only",
             "--realm-ca-cert",
-            r"C:\Games\Diablo II Resurrected\client\realm\realm-ca.pem",
+            WIN_CA_COPY,
             "--realm-spki-pin",
             PIN,
             "--mods-dir",
@@ -105,11 +109,19 @@ fn windows_online_tcp_has_no_trust_flags_and_normalizes_a_forward_slash_install(
 }
 
 #[test]
-fn windows_online_ca_uses_backslashes_below_the_install() {
+fn windows_online_ca_is_the_launcher_private_copy_not_the_install_file() {
     let nested = realm(|v| v["caCert"] = "certs/sub/realm.crt".into());
     let cmd = WinPlatform.plan_play(&win_request(INSTALL, false, Some(nested))).unwrap();
     let at = cmd.args.iter().position(|a| a == "--realm-ca-cert").unwrap();
-    assert_eq!(cmd.args[at + 1], r"C:\Games\Diablo II Resurrected\certs\sub\realm.crt");
+    assert_eq!(cmd.args[at + 1], WIN_CA_COPY);
+    assert!(cmd.args.iter().all(|a| !a.contains("certs")), "{:?}", cmd.args);
+}
+
+#[test]
+fn windows_online_without_a_staged_ca_copy_is_refused() {
+    let mut req = win_request(INSTALL, false, Some(realm(|_| {})));
+    req.realm_ca = None;
+    assert!(matches!(WinPlatform.plan_play(&req), Err(launcher_core::error::Error::Launch(m)) if m.contains("realm CA copy")));
 }
 
 #[test]
@@ -144,7 +156,7 @@ mod linux {
     use std::path::{Path, PathBuf};
 
     use launcher_core::error::Error;
-    use launcher_core::launch::SCRUB_ENV;
+    use launcher_core::launch::{realm_ca_copy_path, SCRUB_ENV};
     use launcher_core::play_linux::plan_play_in;
     use launcher_core::types::{LaunchConfig, PlayRequest, Runner, RunnerKind};
     use launcher_core::wine::HostEnv;
@@ -179,10 +191,12 @@ mod linux {
     }
 
     fn request(install: &Path, d2r: &Path, prefix: &Path, realm: Option<launcher_core::brand::BrandRealm>) -> PlayRequest {
+        let data_dir = install.join("data");
+        let realm_ca = realm.as_ref().and_then(|r| r.ca_cert.as_ref()).map(|_| realm_ca_copy_path(&data_dir));
         PlayRequest {
             install_dir: install.to_path_buf(),
             d2r_dir: d2r.to_path_buf(),
-            data_dir: install.join("data"),
+            data_dir,
             launch: LaunchConfig { shared_stash: true, ..LaunchConfig::default() },
             prefix: Some(prefix.to_path_buf()),
             runner: Some(Runner {
@@ -195,6 +209,7 @@ mod linux {
             machine_guid: Some("00112233-4455-6677-8899-aabbccddeeff".to_string()),
             volume_serial: Some("1A2B3C4D".to_string()),
             realm,
+            realm_ca,
             dry_run: true,
         }
     }
@@ -241,7 +256,7 @@ mod linux {
             "1A2B3C4D",
             "--quic-only",
             "--realm-ca-cert",
-            client.join("realm/realm-ca.pem").to_str().unwrap(),
+            n.install.join("data/realm/realm-ca.pem").to_str().unwrap(),
             "--realm-spki-pin",
             PIN,
             "--mods-dir",
@@ -332,7 +347,7 @@ mod linux {
                 "--shared-stash",
                 "--quic-only",
                 "--realm-ca-cert",
-                &windows(&client.join("realm/realm-ca.pem")),
+                &windows(&install.join("data/realm/realm-ca.pem")),
                 "--realm-spki-pin",
                 PIN,
                 "--mods-dir",
@@ -364,6 +379,25 @@ mod linux {
         let req = request(&install, &d2r, &prefix, Some(realm(|v| v["caCert"] = "client/realm/realm-ca.pem".into())));
         let cmd = plan_play_in(&env, &req).unwrap();
         let at = cmd.args.iter().position(|a| a == "--realm-ca-cert").unwrap();
-        assert_eq!(cmd.args[at + 1], r"C:\Games\Example\client\realm\realm-ca.pem");
+        assert_eq!(cmd.args[at + 1], r"C:\Games\Example\data\realm\realm-ca.pem");
+    }
+
+    #[test]
+    fn native_and_wine_online_without_a_staged_ca_copy_are_refused() {
+        let n = native();
+        let mut req = request(&n.install, &n.d2r, &n.prefix, Some(realm(|_| {})));
+        req.realm_ca = None;
+        assert!(matches!(plan_play_in(&n.env, &req), Err(Error::Launch(m)) if m.contains("realm CA copy")));
+
+        let tmp = tempfile::tempdir().unwrap();
+        let prefix = tmp.path().join("pfx");
+        make_prefix(&prefix);
+        let d2r = prefix.join("drive_c/D2R");
+        make_d2r(&d2r);
+        let install = tmp.path().join("install");
+        fs::create_dir_all(install.join("client")).unwrap();
+        let mut req = request(&install, &d2r, &prefix, Some(realm(|_| {})));
+        req.realm_ca = None;
+        assert!(matches!(plan_play_in(&host(tmp.path()), &req), Err(Error::Launch(m)) if m.contains("realm CA copy")));
     }
 }

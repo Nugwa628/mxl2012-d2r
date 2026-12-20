@@ -233,6 +233,7 @@ pub fn build_play_request(
         machine_guid: settings.machine_guid.clone(),
         volume_serial: settings.volume_serial.clone(),
         realm,
+        realm_ca: None,
         dry_run,
     })
 }
