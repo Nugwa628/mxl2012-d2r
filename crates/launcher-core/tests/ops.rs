@@ -130,6 +130,7 @@ fn plain_play(dry_run: bool) -> PlayRequest {
         cookie_path: None,
         machine_guid: None,
         volume_serial: None,
+        realm: None,
         dry_run,
     }
 }
@@ -1172,4 +1173,103 @@ fn detect_uses_native_auth_warnings_pre_install_and_wine_warnings_only_for_exe_i
     let native = launcher.detect();
     let native_codes: Vec<&str> = native.warnings.iter().map(|w| w.code.as_str()).collect();
     assert_eq!(native_codes, ["cookie-path-missing", "machine-guid-missing", "volume-serial-missing"]);
+}
+
+fn realm_brand_options(env: &Env, edit: impl FnOnce(&mut serde_json::Value)) -> Options {
+    let mut brand: serde_json::Value = serde_json::from_str(BRAND_JSON).unwrap();
+    edit(&mut brand);
+    let path = env.s.path("realm-brand.json");
+    fs::write(&path, brand.to_string()).unwrap();
+    Options { brand: Some(path), ..env.options() }
+}
+
+fn arg_after<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+    args.windows(2).find_map(|pair| (pair[0] == flag).then_some(pair[1].as_str()))
+}
+
+#[test]
+fn online_play_hands_off_to_the_brand_realm_and_offline_stays_the_default() {
+    let env = Env::new("realm-play");
+    env.site.publish(CHANNEL, &Release::new("0.0.1"));
+    let mut launcher = env.open();
+    install(&mut launcher, InstallMode::Install, TransportVia::Objects).unwrap();
+
+    assert_eq!(launcher.play_mode(), PlayMode::Offline);
+    let offline = launcher.play(launcher.play_request(true).unwrap(), &NullSink).unwrap().command;
+    assert!(offline.args.iter().any(|a| a == "--server-exe") && !offline.args.iter().any(|a| a == "--server"));
+    assert!(!offline.env_remove.iter().any(|k| k == "D2R_REALM_TRANSPORT"));
+
+    let settings = Settings { play_mode: Some(PlayMode::Online), ..launcher.settings() };
+    launcher.set_settings(settings).unwrap();
+    drop(launcher);
+    let mut launcher = env.open();
+    assert_eq!(launcher.play_mode(), PlayMode::Online, "the choice survives a restart");
+    assert_eq!(launcher.play_request(true).unwrap().realm.unwrap().server(), "realm.example.invalid:6112");
+
+    let missing = launcher.play(launcher.play_request(true).unwrap(), &NullSink).unwrap_err();
+    assert!(matches!(&missing, Error::Refused(m) if m.contains("client/realm/realm-ca.pem")), "{missing:?}");
+    let ca = env.client_file("client/realm/realm-ca.pem");
+    write_file(&ca, b"x");
+    let online = launcher.play(launcher.play_request(true).unwrap(), &NullSink).unwrap().command;
+    let args = &online.args;
+    for flag in ["--rust-gateway", "--d2r", "--quic-only"] {
+        assert!(args.iter().any(|a| a == flag), "{flag} missing in {args:?}");
+    }
+    assert_eq!(arg_after(args, "--server"), Some("realm.example.invalid:6112"));
+    assert!(arg_after(args, "--realm-ca-cert").is_some_and(|p| p.starts_with("Z:") && p.ends_with(r"client\realm\realm-ca.pem")), "{args:?}");
+    assert_eq!(arg_after(args, "--realm-spki-pin").map(str::len), Some(64));
+    assert!(!args.iter().any(|a| a == "--server-exe" || a == "--server-data-dir"), "{args:?}");
+    for key in ["D2R_REALM_TRANSPORT", "D2R_REALM_CA_CERT"] {
+        assert!(online.env_remove.iter().any(|k| k == key), "{key}");
+    }
+
+    let mut forced_offline = launcher.play_request(true).unwrap();
+    forced_offline.realm = launcher.realm_for(PlayMode::Offline).unwrap();
+    let command = launcher.play(forced_offline, &NullSink).unwrap().command;
+    assert!(command.args.iter().any(|a| a == "--server-exe"));
+    assert!(launcher.save_copies().unwrap().iter().all(|c| c.kind != BackupKind::Play), "plans make no backup");
+}
+
+#[test]
+fn a_linked_realm_ca_is_refused_before_play() {
+    let env = Env::new("realm-link");
+    env.site.publish(CHANNEL, &Release::new("0.0.1"));
+    let mut launcher = env.open();
+    install(&mut launcher, InstallMode::Install, TransportVia::Objects).unwrap();
+    let real = env.s.path("outside/realm-ca.pem");
+    write_file(&real, b"x");
+    fs::create_dir_all(env.client_file("client/realm")).unwrap();
+    std::os::unix::fs::symlink(&real, env.client_file("client/realm/realm-ca.pem")).unwrap();
+    let settings = Settings { play_mode: Some(PlayMode::Online), ..launcher.settings() };
+    launcher.set_settings(settings).unwrap();
+    let error = launcher.play(launcher.play_request(true).unwrap(), &NullSink).unwrap_err();
+    assert!(matches!(&error, Error::Refused(m) if m.contains("link")), "{error:?}");
+}
+
+#[test]
+fn online_mode_is_unavailable_without_a_brand_realm() {
+    let env = Env::new("realm-none");
+    let options = realm_brand_options(&env, |brand| {
+        brand.as_object_mut().unwrap().remove("realm");
+    });
+    let mut launcher = env.open_with(options);
+    assert_eq!(launcher.play_mode(), PlayMode::Offline);
+    assert!(matches!(launcher.realm_for(PlayMode::Online), Err(Error::Refused(_))));
+    assert_eq!(launcher.realm_for(PlayMode::Offline).unwrap(), None);
+    assert_eq!(launcher.play_request(true).unwrap().realm, None);
+    let refused = launcher.set_settings(Settings { play_mode: Some(PlayMode::Online), ..launcher.settings() });
+    assert!(matches!(refused, Err(Error::Refused(_))));
+    assert_eq!(launcher.settings().play_mode, None, "a refused choice is not kept");
+}
+
+#[test]
+fn the_brand_default_mode_applies_until_the_player_chooses() {
+    let env = Env::new("realm-default");
+    let options = realm_brand_options(&env, |brand| brand["realm"]["defaultMode"] = "online".into());
+    let mut launcher = env.open_with(options);
+    assert_eq!(launcher.play_mode(), PlayMode::Online);
+    assert!(launcher.play_request(true).unwrap().realm.is_some());
+    launcher.set_settings(Settings { play_mode: Some(PlayMode::Offline), ..launcher.settings() }).unwrap();
+    assert_eq!(launcher.play_mode(), PlayMode::Offline);
+    assert_eq!(launcher.play_request(true).unwrap().realm, None);
 }

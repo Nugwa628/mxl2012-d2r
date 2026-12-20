@@ -568,6 +568,7 @@ fn wired_modules_are_implemented() {
         cookie_path: None,
         machine_guid: None,
         volume_serial: None,
+        realm: None,
         dry_run: true,
     });
     assert!(!matches!(play_res, Err(Error::Unimplemented(_))));

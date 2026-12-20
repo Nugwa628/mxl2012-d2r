@@ -3,7 +3,8 @@
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::brand::Brand;
+use crate::auth::LoginAuthArgs;
+use crate::brand::{Brand, BrandRealm};
 use crate::detect;
 use crate::error::{Error, Result};
 use crate::launch::{self, ClientPaths, LaunchOptions};
@@ -34,29 +35,36 @@ fn client_paths(install_dir: &Path, d2r_dir: &Path) -> Result<ClientPaths> {
     Ok(paths)
 }
 
-fn command(program: &str, args: Vec<String>, paths: &ClientPaths) -> LaunchCommand {
+fn command(program: &str, args: Vec<String>, paths: &ClientPaths, realm: Option<&BrandRealm>) -> LaunchCommand {
     let client_dir = paths.client_exe.rsplit_once('\\').map_or(String::new(), |(dir, _)| dir.to_string());
     LaunchCommand {
         program: PathBuf::from(program),
         args,
         cwd: PathBuf::from(client_dir),
         env_set: launch::client_env(paths),
-        env_remove: launch::SCRUB_ENV.iter().map(|name| (*name).to_string()).collect(),
+        env_remove: launch::client_scrub_env(realm),
     }
 }
 
 /// `<install>\client\d2r-client.exe` with the verified realm arguments; pure, nothing is injected or copied.
 pub fn plan_play_command(req: &PlayRequest) -> Result<LaunchCommand> {
     let paths = client_paths(&req.install_dir, &req.d2r_dir)?;
-    let args = launch::client_args(&paths, &LaunchOptions { shared_stash: req.launch.shared_stash });
-    Ok(command(&paths.client_exe, args, &paths))
+    let options = LaunchOptions { shared_stash: req.launch.shared_stash };
+    let args = match &req.realm {
+        Some(realm) => {
+            let ca = realm.ca_cert.as_ref().map(|rel| format!(r"{}\{}", win_dir(&req.install_dir), rel.replace('/', "\\")));
+            launch::client_args_online(&paths, &options, &LoginAuthArgs::default(), realm, ca.as_deref())?
+        }
+        None => launch::client_args(&paths, &options),
+    };
+    Ok(command(&paths.client_exe, args, &paths, req.realm.as_ref()))
 }
 
 /// `<install>\client\d2-server.exe serve-control` over the same data; pure.
 pub fn plan_verify_data_command(req: &VerifyDataRequest) -> Result<LaunchCommand> {
     let paths = client_paths(&req.install_dir, &req.d2r_dir)?;
     let args = launch::verify_server_args(&paths, &LaunchOptions { shared_stash: req.launch.shared_stash });
-    Ok(command(&paths.server_exe, args, &paths))
+    Ok(command(&paths.server_exe, args, &paths, None))
 }
 
 impl Platform for WinPlatform {

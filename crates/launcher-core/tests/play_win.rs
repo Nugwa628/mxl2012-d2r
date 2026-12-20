@@ -24,6 +24,7 @@ fn play(install: &str, d2r: &str, shared_stash: bool) -> PlayRequest {
         cookie_path: None,
         machine_guid: None,
         volume_serial: None,
+        realm: None,
         dry_run: false,
     }
 }

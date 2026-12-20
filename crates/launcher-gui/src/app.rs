@@ -272,6 +272,11 @@ impl LauncherApp {
             Action::SetChannel(channel) => self.save_settings(|s| s.channel = Some(channel)),
             Action::SetVia(via) => self.save_settings(|s| s.via = via),
             Action::SetCloseAfterPlay(on) => self.save_settings(|s| s.close_after_play = on),
+            Action::SetPlayMode(mode) => {
+                if self.model.brand.realm.is_some() && self.model.play_mode() != mode {
+                    self.save_settings(|s| s.play_mode = Some(mode));
+                }
+            }
             Action::SetCookiePath(text) => {
                 let trimmed = text.trim();
                 let next = (!trimmed.is_empty()).then(|| PathBuf::from(trimmed));
@@ -641,6 +646,8 @@ mod tests {
         "links": { "homepage": "https://example.invalid/", "issues": "https://example.invalid/issues", "source": "" }
     }"#;
 
+    const REALM: &str = r#"{ "name": "Example Realm", "host": "realm.example.invalid", "port": 6112 }"#;
+
     struct Harness {
         app: LauncherApp,
         state: Arc<Mutex<FakeState>>,
@@ -653,9 +660,17 @@ mod tests {
         }
 
         fn with(tweak: impl FnOnce(&mut FakeState)) -> Harness {
+            Self::with_brand(BRAND, tweak)
+        }
+
+        fn with_realm() -> Harness {
+            Self::with_brand(&BRAND.replacen('{', &format!("{{ \"realm\": {REALM},"), 1), |_| {})
+        }
+
+        fn with_brand(brand: &str, tweak: impl FnOnce(&mut FakeState)) -> Harness {
             let (backend, state, started) = fake::new();
             tweak(&mut state.lock().unwrap());
-            let brand = Brand::from_str(BRAND).unwrap();
+            let brand = Brand::from_str(brand).unwrap();
             let mut h = Harness {
                 app: LauncherApp::with_backend(brand, Box::new(backend)),
                 state,
@@ -899,6 +914,35 @@ mod tests {
         assert_eq!(h.m().progress.as_ref().unwrap().fraction(), Some(0.5));
         h.app.apply(Action::Stop);
         h.settle();
+    }
+
+    #[test]
+    fn play_mode_is_offline_and_not_selectable_without_a_brand_realm() {
+        let mut h = Harness::new();
+        assert_eq!(h.m().play_mode(), PlayMode::Offline);
+        h.act(Action::SetPlayMode(PlayMode::Online));
+        assert_eq!(h.m().play_mode(), PlayMode::Offline);
+        assert_eq!(h.m().settings.play_mode, None);
+        assert!(!h.called("set_settings"));
+    }
+
+    #[test]
+    fn play_mode_is_saved_through_the_worker_and_follows_the_realm_default() {
+        let mut h = Harness::with_realm();
+        assert_eq!(h.m().play_mode(), PlayMode::Offline);
+        h.act(Action::SetPlayMode(PlayMode::Online));
+        assert_eq!(h.m().play_mode(), PlayMode::Online);
+        assert_eq!(h.m().settings.play_mode, Some(PlayMode::Online));
+        assert_eq!(h.state.lock().unwrap().saved_settings.last().unwrap().play_mode, Some(PlayMode::Online));
+
+        let saves = h.state.lock().unwrap().saved_settings.len();
+        h.act(Action::SetPlayMode(PlayMode::Online));
+        assert_eq!(h.state.lock().unwrap().saved_settings.len(), saves, "an unchanged choice is not saved again");
+
+        h.act(Action::SetPlayMode(PlayMode::Offline));
+        assert_eq!(h.m().settings.play_mode, Some(PlayMode::Offline));
+        h.act(Action::Play);
+        assert!(h.called("play dry_run=false"));
     }
 
     #[test]

@@ -489,13 +489,23 @@ pub fn plan_play_in(env: &HostEnv, req: &PlayRequest) -> Result<LaunchCommand> {
         let mods_dir = client_dir.join("mods");
         let paths = native_client_paths(&client_exe, &server_exe, &mods_dir, &req.d2r_dir)?;
         let options = LaunchOptions { shared_stash: req.launch.shared_stash };
-        let args = launch::client_args_with_auth(&paths, &options, &auth_args);
+        let args = match &req.realm {
+            Some(realm) => {
+                let ca = launch::realm_ca_path(&req.install_dir, realm)
+                    .map(|path| {
+                        path.to_str().map(str::to_string).ok_or_else(|| Error::Launch("realm CA path is not valid UTF-8".to_string()))
+                    })
+                    .transpose()?;
+                launch::client_args_online(&paths, &options, &auth_args, realm, ca.as_deref())?
+            }
+            None => launch::client_args_with_auth(&paths, &options, &auth_args),
+        };
         return Ok(LaunchCommand {
             program: client_exe,
             args,
             cwd: client_dir,
             env_set: launch::client_env(&paths),
-            env_remove: launch::SCRUB_ENV.iter().map(|s| (*s).to_string()).collect(),
+            env_remove: launch::client_scrub_env(req.realm.as_ref()),
         });
     }
     let plan = Plan::resolve(env, &req.install_dir, &req.d2r_dir, req.prefix.as_deref(), req.runner.as_ref())?;
@@ -504,7 +514,14 @@ pub fn plan_play_in(env: &HostEnv, req: &PlayRequest) -> Result<LaunchCommand> {
     if env.var("WINEDLLOVERRIDES").is_none() {
         extra_env.push(("WINEDLLOVERRIDES".to_string(), DEFAULT_DLL_OVERRIDES.to_string()));
     }
-    plan.wrap(env, &plan.client_exe, &launch::client_args(&plan.paths, &options), &extra_env)
+    let args = match &req.realm {
+        Some(realm) => {
+            let ca = launch::realm_ca_path(&req.install_dir, realm).map(|path| wine::to_windows_path(&plan.prefix, &path)).transpose()?;
+            launch::client_args_online(&plan.paths, &options, &LoginAuthArgs::default(), realm, ca.as_deref())?
+        }
+        None => launch::client_args(&plan.paths, &options),
+    };
+    plan.wrap(env, &plan.client_exe, &args, &extra_env, &launch::client_scrub_env(req.realm.as_ref()))
 }
 
 /// The piped `d2-server serve-control` command of `verify_data`, native on Linux when present else through Wine/Proton.
@@ -527,7 +544,7 @@ pub fn plan_verify_data_in(env: &HostEnv, req: &VerifyDataRequest) -> Result<Lau
     }
     let plan = Plan::resolve(env, &req.install_dir, &req.d2r_dir, req.prefix.as_deref(), req.runner.as_ref())?;
     let options = LaunchOptions { shared_stash: req.launch.shared_stash };
-    plan.wrap(env, &plan.server_exe, &launch::verify_server_args(&plan.paths, &options), &plan.base_env())
+    plan.wrap(env, &plan.server_exe, &launch::verify_server_args(&plan.paths, &options), &plan.base_env(), &launch::client_scrub_env(None))
 }
 
 fn native_client_paths(client_exe: &Path, server_exe: &Path, mods_dir: &Path, d2r_dir: &Path) -> Result<ClientPaths> {
@@ -591,9 +608,15 @@ impl Plan {
         env
     }
 
-    fn wrap(&self, env: &HostEnv, program: &Path, args: &[String], extra_env: &[(String, String)]) -> Result<LaunchCommand> {
-        let scrub: Vec<String> = launch::SCRUB_ENV.iter().map(|s| (*s).to_string()).collect();
-        env.wrap_command(&self.prefix, &self.runner, program, args, &self.client_dir, extra_env, &scrub)
+    fn wrap(
+        &self,
+        env: &HostEnv,
+        program: &Path,
+        args: &[String],
+        extra_env: &[(String, String)],
+        scrub: &[String],
+    ) -> Result<LaunchCommand> {
+        env.wrap_command(&self.prefix, &self.runner, program, args, &self.client_dir, extra_env, scrub)
     }
 }
 

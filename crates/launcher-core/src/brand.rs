@@ -5,6 +5,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
+use crate::types::PlayMode;
 
 pub const BRAND_SCHEMA_VERSION: u32 = 1;
 pub const BRAND_FILE_ENV: &str = "LAUNCHER_BRAND_FILE";
@@ -44,6 +45,104 @@ pub struct Brand {
     pub footer_credit: String,
     #[serde(default)]
     pub assets: BrandAssets,
+    /// Optional online realm; without it Play is offline only and no realm UI is shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub realm: Option<BrandRealm>,
+}
+
+/// The `realm` section of `brand.json`: where Play connects online and how the client trusts it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BrandRealm {
+    /// Shown in the launcher; the host when empty.
+    #[serde(default)]
+    pub name: String,
+    /// DNS name or IPv4 address, no port and no scheme.
+    pub host: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    /// `--rust-gateway`: the realm speaks the Rust gateway protocol.
+    #[serde(default = "yes")]
+    pub rust_gateway: bool,
+    /// `--d2r`: the realm runs D2R (3.4) rules; needs `rustGateway`.
+    #[serde(default = "yes")]
+    pub d2r: bool,
+    /// `--quic-only`: never fall back to TCP; needs `caCert`.
+    #[serde(default)]
+    pub quic_only: bool,
+    /// Realm CA root (PEM file) relative to the install folder; the client's `--realm-ca-cert`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca_cert: Option<String>,
+    /// SHA-256 of the gateway leaf SPKI (64 lower-case hex), the client's `--realm-spki-pin`; needs `caCert`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spki_pins: Vec<String>,
+    /// The mode used until the player picks one.
+    #[serde(default)]
+    pub default_mode: PlayMode,
+}
+
+fn yes() -> bool {
+    true
+}
+
+pub const MAX_SPKI_PINS: usize = 4;
+
+impl BrandRealm {
+    /// The label shown to the player.
+    pub fn display_name(&self) -> &str {
+        if self.name.trim().is_empty() {
+            &self.host
+        } else {
+            &self.name
+        }
+    }
+
+    /// The client's `--server` value: `host` or `host:port`.
+    pub fn server(&self) -> String {
+        match self.port {
+            Some(port) => format!("{}:{port}", self.host),
+            None => self.host.clone(),
+        }
+    }
+
+    fn validate(&self) -> Result<()> {
+        let bad = |m: String| Err(Error::Brand(m));
+        if self.name.chars().any(char::is_control) {
+            return bad("realm.name must not contain control characters".to_string());
+        }
+        if !is_realm_host(&self.host) {
+            return bad(format!("realm.host '{}' must be a DNS name or IPv4 address without port or scheme", self.host));
+        }
+        if self.port == Some(0) {
+            return bad("realm.port must be 1-65535".to_string());
+        }
+        if self.d2r && !self.rust_gateway {
+            return bad("realm.d2r requires realm.rustGateway".to_string());
+        }
+        if let Some(path) = &self.ca_cert {
+            if !is_safe_rel_path(path) || !has_cert_extension(path) {
+                return bad(format!("realm.caCert '{path}' must be a safe relative path to a .pem or .crt file"));
+            }
+        }
+        if self.quic_only && self.ca_cert.is_none() {
+            return bad("realm.quicOnly requires realm.caCert (the client fails closed without a realm CA root)".to_string());
+        }
+        if !self.quic_only && (self.ca_cert.is_some() || !self.spki_pins.is_empty()) {
+            return bad("realm.caCert and realm.spkiPins only apply with realm.quicOnly".to_string());
+        }
+        if self.spki_pins.len() > MAX_SPKI_PINS {
+            return bad(format!("realm.spkiPins allows at most {MAX_SPKI_PINS} pins"));
+        }
+        for (i, pin) in self.spki_pins.iter().enumerate() {
+            if !is_sha256_hex(pin) {
+                return bad(format!("realm.spkiPins entry '{pin}' must be 64 lower-case hex characters"));
+            }
+            if self.spki_pins[..i].contains(pin) {
+                return bad(format!("realm.spkiPins entry '{pin}' is listed twice"));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// A retired site host, stored as the sha256 of its name, and its replacement host.
@@ -132,6 +231,11 @@ impl Brand {
         Self::embedded()
     }
 
+    /// The mode Play uses given the player's saved choice: the choice, else the realm default; offline without a realm.
+    pub fn play_mode(&self, saved: Option<PlayMode>) -> PlayMode {
+        self.realm.as_ref().map_or(PlayMode::Offline, |realm| saved.unwrap_or(realm.default_mode))
+    }
+
     pub fn validate(&self) -> Result<()> {
         let bad = |m: String| Err(Error::Brand(m));
         if self.schema_version != BRAND_SCHEMA_VERSION {
@@ -217,6 +321,9 @@ impl Brand {
                 }
             }
         }
+        if let Some(realm) = &self.realm {
+            realm.validate()?;
+        }
         Ok(())
     }
 }
@@ -263,6 +370,27 @@ fn is_client_path(s: &str) -> bool {
         let rest: Vec<&str> = parts.collect();
         !rest.is_empty() && rest.iter().all(|p| is_safe_segment(p))
     }
+}
+
+fn has_cert_extension(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    [".pem", ".crt"].iter().any(|ext| lower.ends_with(ext))
+}
+
+/// An RFC 1123 host name (labels of letters, digits and inner hyphens) or a dotted IPv4 address.
+fn is_realm_host(host: &str) -> bool {
+    if host.is_empty() || host.len() > 253 {
+        return false;
+    }
+    if host.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        return host.parse::<std::net::Ipv4Addr>().is_ok();
+    }
+    host.split('.').all(|label| {
+        (1..=63).contains(&label.len())
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    })
 }
 
 fn is_safe_rel_path(s: &str) -> bool {

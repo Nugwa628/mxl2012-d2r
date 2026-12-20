@@ -11,7 +11,7 @@ use launcher_core::manifest;
 use launcher_core::ops::{self, Launcher};
 use launcher_core::platform::platform_key;
 use launcher_core::prefix_setup;
-use launcher_core::types::{BackupReason, InstallMode, InstallRequest, Options, PrefixSetupRequest};
+use launcher_core::types::{BackupReason, InstallMode, InstallRequest, Options, PlayMode, PrefixSetupRequest};
 use serde_json::json;
 
 use crate::args::{Cli, Command, ConfigCommand, PrefixCommand, SavesCommand, ViaArg};
@@ -88,9 +88,12 @@ fn with_launcher(command: Command, mut options: Options) -> Result<Output> {
             let report = launcher.self_update(&sink, &cancel)?;
             Ok(Output::new(serde_json::to_value(&report)?, render::self_update(&report)))
         }
-        Command::Play { dry_run, print_command } => {
+        Command::Play { dry_run, print_command, online, offline } => {
             let plan_only = dry_run || print_command;
-            let request = launcher.play_request(plan_only)?;
+            let mut request = launcher.play_request(plan_only)?;
+            if let Some(mode) = [(online, PlayMode::Online), (offline, PlayMode::Offline)].into_iter().find_map(|(on, mode)| on.then_some(mode)) {
+                request.realm = launcher.realm_for(mode)?;
+            }
             let mut report = launcher.play(request, &sink)?;
             if print_command {
                 return Ok(Output::new(serde_json::to_value(&report.command)?, render::shell_command(&report.command)));
@@ -162,16 +165,8 @@ fn prefix_command(launcher: &mut Launcher, command: PrefixCommand, sink: &CliSin
 
 fn config_command(launcher: &mut Launcher, command: ConfigCommand, overrides: AuthOverrides) -> Result<Output> {
     match command {
-        ConfigCommand::Show => {
-            let settings = launcher.settings();
-            let summary = launcher.linux_auth_summary();
-            let effective_cookie = launcher.effective_cookie_path();
-            Ok(Output::new(
-                render::config_json(&settings, &summary),
-                render::config(&settings, &summary, effective_cookie.as_deref()),
-            ))
-        }
-        ConfigCommand::Set { clear_cookie_path, clear_machine_guid, clear_volume_serial } => {
+        ConfigCommand::Show => config_output(launcher),
+        ConfigCommand::Set { clear_cookie_path, clear_machine_guid, clear_volume_serial, play_mode } => {
             if overrides.cookie_path.is_some() && clear_cookie_path {
                 return Err(Error::InvalidArgs("cannot combine --cookie-path with --clear-cookie-path".to_string()));
             }
@@ -186,10 +181,11 @@ fn config_command(launcher: &mut Launcher, command: ConfigCommand, overrides: Au
                 || overrides.volume_serial.is_some()
                 || clear_cookie_path
                 || clear_machine_guid
-                || clear_volume_serial;
+                || clear_volume_serial
+                || play_mode.is_some();
             if !any_change {
                 return Err(Error::InvalidArgs(
-                    "specify at least one setting to update (--cookie-path, --machine-guid, --volume-serial, or --clear-*)"
+                    "specify at least one setting to update (--cookie-path, --machine-guid, --volume-serial, --play-mode, or --clear-*)"
                         .to_string(),
                 ));
             }
@@ -209,16 +205,24 @@ fn config_command(launcher: &mut Launcher, command: ConfigCommand, overrides: Au
             } else if clear_volume_serial {
                 settings.volume_serial = None;
             }
+            if play_mode.is_some() {
+                settings.play_mode = play_mode;
+            }
             launcher.set_settings(settings)?;
-            let settings = launcher.settings();
-            let summary = launcher.linux_auth_summary();
-            let effective_cookie = launcher.effective_cookie_path();
-            Ok(Output::new(
-                render::config_json(&settings, &summary),
-                render::config(&settings, &summary, effective_cookie.as_deref()),
-            ))
+            config_output(launcher)
         }
     }
+}
+
+fn config_output(launcher: &Launcher) -> Result<Output> {
+    let settings = launcher.settings();
+    let summary = launcher.linux_auth_summary();
+    let effective_cookie = launcher.effective_cookie_path();
+    let realm = launcher.brand().realm.as_ref().map(|realm| (realm, launcher.play_mode()));
+    Ok(Output::new(
+        render::config_json(&settings, &summary, realm),
+        render::config(&settings, &summary, effective_cookie.as_deref(), realm),
+    ))
 }
 
 fn version(options: &Options) -> Result<Output> {

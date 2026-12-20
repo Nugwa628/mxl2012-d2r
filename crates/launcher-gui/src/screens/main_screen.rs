@@ -2,6 +2,8 @@
 
 use egui::{Align2, Color32, CursorIcon, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui};
 
+use launcher_core::types::PlayMode;
+
 use super::{Action, Model, Progress, Tab};
 use crate::assets::BrandTextures;
 use crate::theme::{self, Tone};
@@ -273,7 +275,8 @@ fn paint_primary_cta(ui: &mut Ui, canvas: Rect, m: &Model, actions: &mut Vec<Act
         ("UPDATE", true, None, Action::Install)
     } else {
         let blocked = m.play_blocked();
-        ("PLAY", blocked.is_none(), blocked, Action::Play)
+        let label = if m.play_mode() == PlayMode::Online { "PLAY ONLINE" } else { "PLAY" };
+        (label, blocked.is_none(), blocked, Action::Play)
     };
 
     let cta_rect = rel_rect(canvas, 360.0, 444.0, 240.0, 60.0);

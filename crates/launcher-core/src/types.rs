@@ -7,6 +7,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
+use crate::brand::BrandRealm;
 use crate::error::Error;
 
 // ---------------------------------------------------------------- manifest v3 and channel file (spec 5)
@@ -221,6 +222,36 @@ impl fmt::Display for TransportVia {
     }
 }
 
+/// Where Play connects: the local offline game, or the brand's online realm.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PlayMode {
+    #[default]
+    Offline,
+    Online,
+}
+
+impl FromStr for PlayMode {
+    type Err = Error;
+
+    fn from_str(s: &str) -> Result<Self, Error> {
+        match s {
+            "offline" => Ok(Self::Offline),
+            "online" => Ok(Self::Online),
+            other => Err(Error::InvalidArgs(format!("unknown play mode '{other}' (offline or online)"))),
+        }
+    }
+}
+
+impl fmt::Display for PlayMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Offline => "offline",
+            Self::Online => "online",
+        })
+    }
+}
+
 /// `remove`, `foreign` and `empty_dirs` hold install-relative paths.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstallPlan {
@@ -309,6 +340,9 @@ pub struct Settings {
     pub close_after_play: bool,
     #[serde(default)]
     pub via: TransportVia,
+    /// The player's choice between offline and the brand's online realm; unset follows the brand default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub play_mode: Option<PlayMode>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
 }
@@ -327,6 +361,7 @@ impl fmt::Debug for Settings {
             .field("volume_serial", &crate::auth::redacted_opt(&self.volume_serial))
             .field("close_after_play", &self.close_after_play)
             .field("via", &self.via)
+            .field("play_mode", &self.play_mode)
             .field("extra", &self.extra)
             .finish()
     }
@@ -536,6 +571,9 @@ pub struct PlayRequest {
     pub machine_guid: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volume_serial: Option<String>,
+    /// The brand's online realm to hand off to; `None` starts the local offline game.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub realm: Option<BrandRealm>,
     pub dry_run: bool,
 }
 
@@ -551,6 +589,7 @@ impl fmt::Debug for PlayRequest {
             .field("cookie_path", &self.cookie_path)
             .field("machine_guid", &crate::auth::redacted_opt(&self.machine_guid))
             .field("volume_serial", &crate::auth::redacted_opt(&self.volume_serial))
+            .field("realm", &self.realm)
             .field("dry_run", &self.dry_run)
             .finish()
     }

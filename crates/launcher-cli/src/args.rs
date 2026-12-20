@@ -4,7 +4,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand};
-use launcher_core::types::{RunnerChoice, TransportVia};
+use launcher_core::types::{PlayMode, RunnerChoice, TransportVia};
 
 #[derive(Parser)]
 #[command(name = "d2r-mod-launcher-cli", about = "Install, update and start the mod from a terminal", disable_version_flag = true)]
@@ -120,6 +120,12 @@ pub enum Command {
         /// Print only the command that would start the game
         #[arg(long)]
         print_command: bool,
+        /// Connect to the brand's online realm for this start
+        #[arg(long, conflicts_with = "offline_play")]
+        online: bool,
+        /// Start the local offline game for this start
+        #[arg(long = "offline", id = "offline_play")]
+        offline: bool,
     },
     /// Read the D2R data headless with the server (not a game run)
     VerifyData,
@@ -187,6 +193,9 @@ pub enum ConfigCommand {
         /// Clear the saved Windows drive volume serial
         #[arg(long)]
         clear_volume_serial: bool,
+        /// Save the play mode: offline or online (online needs a realm in the brand)
+        #[arg(long, value_name = "offline|online", value_parser = parse_play_mode)]
+        play_mode: Option<PlayMode>,
     },
 }
 
@@ -195,5 +204,9 @@ fn parse_runner(text: &str) -> Result<RunnerChoice, String> {
 }
 
 fn parse_via(text: &str) -> Result<TransportVia, String> {
+    text.parse().map_err(|e: launcher_core::error::Error| e.to_string())
+}
+
+fn parse_play_mode(text: &str) -> Result<PlayMode, String> {
     text.parse().map_err(|e: launcher_core::error::Error| e.to_string())
 }

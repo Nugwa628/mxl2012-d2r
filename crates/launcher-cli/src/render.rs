@@ -4,9 +4,10 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use launcher_core::auth::{redact_launch_args, AuthValueSource, LinuxAuthSummary};
+use launcher_core::brand::BrandRealm;
 use launcher_core::error::Error;
 use launcher_core::types::{
-    CleanupReport, Detection, InstallMode, InstallReport, LaunchCommand, PlayReport, PrefixReport, SaveCopy,
+    CleanupReport, Detection, InstallMode, InstallReport, LaunchCommand, PlayMode, PlayReport, PrefixReport, SaveCopy,
     SelfUpdateReport, Settings, SignInVerdict, Status, VerifyManifestReport, VerifyReport,
 };
 use serde_json::{json, Value};
@@ -139,7 +140,12 @@ fn config_auth_label(source: AuthValueSource) -> &'static str {
     }
 }
 
-pub fn config(settings: &Settings, auth: &LinuxAuthSummary, effective_cookie_path: Option<&Path>) -> String {
+pub fn config(
+    settings: &Settings,
+    auth: &LinuxAuthSummary,
+    effective_cookie_path: Option<&Path>,
+    realm: Option<(&BrandRealm, PlayMode)>,
+) -> String {
     let mut t = String::new();
     let shown_cookie = match auth.cookie_path {
         AuthValueSource::Override => effective_cookie_path,
@@ -156,16 +162,24 @@ pub fn config(settings: &Settings, auth: &LinuxAuthSummary, effective_cookie_pat
     }
     let _ = writeln!(t, "MachineGuid: {}", config_auth_label(auth.machine_guid));
     let _ = writeln!(t, "Volume serial: {}", config_auth_label(auth.volume_serial));
+    if let Some((realm, mode)) = realm {
+        let _ = writeln!(t, "Play mode: {mode} (realm {} at {})", realm.display_name(), realm.server());
+    }
     t
 }
 
-pub fn config_json(settings: &Settings, auth: &LinuxAuthSummary) -> Value {
-    json!({
+pub fn config_json(settings: &Settings, auth: &LinuxAuthSummary, realm: Option<(&BrandRealm, PlayMode)>) -> Value {
+    let mut value = json!({
         "cookiePath": settings.cookie_path,
         "machineGuidSet": settings.machine_guid.is_some(),
         "volumeSerialSet": settings.volume_serial.is_some(),
         "linuxAuth": auth,
-    })
+    });
+    if let Some((realm, mode)) = realm {
+        value["playMode"] = json!(mode);
+        value["realm"] = json!({ "name": realm.display_name(), "server": realm.server() });
+    }
+    value
 }
 
 fn section(out: &mut String, title: &str, lines: impl Iterator<Item = String>) {

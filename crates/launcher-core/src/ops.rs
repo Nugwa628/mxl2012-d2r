@@ -11,7 +11,7 @@ use std::time::SystemTime;
 use sha2::{Digest, Sha256};
 
 use crate::auth;
-use crate::brand::{is_safe_segment, Brand, BRAND_FILE_ENV};
+use crate::brand::{is_safe_segment, Brand, BrandRealm, BRAND_FILE_ENV};
 use crate::channel;
 use crate::confine;
 use crate::datadir::{self, DATA_DIR_ENV};
@@ -19,6 +19,7 @@ use crate::detect;
 use crate::error::{Error, Result};
 use crate::events::{Cancel, Event, Sink};
 use crate::http::Http;
+use crate::launch;
 use crate::platform::{self, platform_key};
 use crate::play_linux;
 use crate::prefix_setup;
@@ -28,7 +29,7 @@ use crate::selfupdate;
 use crate::state;
 use crate::types::{
     AvailableRelease, BackupReason, CleanupReport, D2rInstall, Detection, InstallReport, InstallRequest,
-    LauncherEntry, LauncherState, LaunchConfig, Options, PlayReport, PlayRequest, PrefixReport, PrefixSetupRequest,
+    LauncherEntry, LauncherState, LaunchConfig, Options, PlayMode, PlayReport, PlayRequest, PrefixReport, PrefixSetupRequest,
     PreflightWarning, Runner, RunnerChoice, SaveCopy, SelfUpdateReport, Settings, Status, VerifyDataRequest,
     VerifyReport,
 };
@@ -390,6 +391,7 @@ impl Launcher {
             cookie_path: self.effective_cookie_path(),
             machine_guid: self.effective_machine_guid(),
             volume_serial: self.effective_volume_serial(),
+            realm: None,
             dry_run: true,
         };
         Status {
@@ -425,6 +427,22 @@ impl Launcher {
         self.install_impl(req, sink, cancel)
     }
 
+    /// The mode Play uses: the saved choice, else the brand's default; offline whenever the brand has no realm.
+    pub fn play_mode(&self) -> PlayMode {
+        self.brand.play_mode(self.state.settings.play_mode)
+    }
+
+    /// The realm Play hands off to in `mode`: `None` offline, an error online when the brand defines no realm.
+    pub fn realm_for(&self, mode: PlayMode) -> Result<Option<BrandRealm>> {
+        match mode {
+            PlayMode::Offline => Ok(None),
+            PlayMode::Online => match &self.brand.realm {
+                Some(realm) => Ok(Some(realm.clone())),
+                None => Err(Error::Refused("this launcher has no online realm configured".to_string())),
+            },
+        }
+    }
+
     /// A request filled from the effective settings; the folder checks happen in `play`.
     pub fn play_request(&self, dry_run: bool) -> Result<PlayRequest> {
         let blank = PlayRequest {
@@ -437,6 +455,7 @@ impl Launcher {
             cookie_path: None,
             machine_guid: None,
             volume_serial: None,
+            realm: self.realm_for(self.play_mode())?,
             dry_run,
         };
         self.fill_play_request(blank)
@@ -490,6 +509,9 @@ impl Launcher {
         let status = self.base_status(&req.install_dir, Some(d2r));
         if let Some(reason) = play_blocked(&status) {
             return Err(Error::Refused(reason));
+        }
+        if let Some(realm) = &req.realm {
+            launch::check_realm_files(&req.install_dir, realm)?;
         }
         let platform = platform::current();
         let command = platform.plan_play(&req)?;
@@ -681,6 +703,9 @@ impl Launcher {
             Some(serial) => Some(auth::normalize_volume_serial(&serial)?),
             None => None,
         };
+        if let Some(mode) = settings.play_mode {
+            self.realm_for(mode)?;
+        }
         self.state.settings = settings;
         state::save_state(&self.data_dir, &self.state)
     }

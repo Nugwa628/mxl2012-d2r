@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use egui::{ComboBox, RichText, ScrollArea, TextEdit, Ui};
 use launcher_core::auth::AuthValueSource;
-use launcher_core::types::{RunnerChoice, TransportVia, WinePrefix};
+use launcher_core::types::{PlayMode, RunnerChoice, TransportVia, WinePrefix};
 
 use super::model::linux_auth_status_label;
 use super::{card, gated, Action, Model};
@@ -381,6 +381,22 @@ fn game_and_install_card(ui: &mut Ui, m: &mut Model, busy: bool, out: &mut Vec<A
     });
 }
 
+fn realm_card(ui: &mut Ui, m: &Model, busy: bool, out: &mut Vec<Action>) {
+    let Some(realm) = m.brand.realm.as_ref() else { return };
+    card(ui, "Online realm", |ui| {
+        ui.label(format!("{} ({})", realm.display_name(), realm.server()));
+        ui.add_space(4.0);
+        let current = m.play_mode();
+        ui.add_enabled_ui(!busy, |ui| {
+            for (mode, label) in [(PlayMode::Offline, "Play offline"), (PlayMode::Online, "Play online")] {
+                if ui.radio(current == mode, label).clicked() && current != mode {
+                    out.push(Action::SetPlayMode(mode));
+                }
+            }
+        });
+    });
+}
+
 fn download_card(ui: &mut Ui, m: &mut Model, busy: bool, out: &mut Vec<Action>) {
     card(ui, "Download", |ui| {
         egui::Grid::new("settings_grid")
@@ -547,6 +563,10 @@ pub fn show(ui: &mut Ui, m: &mut Model, out: &mut Vec<Action>) {
             }
             game_and_install_card(ui, m, busy.is_some(), out);
             ui.add_space(10.0);
+            if m.brand.realm.is_some() {
+                realm_card(ui, m, busy.is_some(), out);
+                ui.add_space(10.0);
+            }
             download_card(ui, m, busy.is_some(), out);
             ui.add_space(10.0);
             maintenance_card(ui, busy.as_deref(), out);
@@ -672,6 +692,30 @@ mod tests {
 
     fn has_text(texts: &[String], needle: &str) -> bool {
         texts.iter().any(|t| t.contains(needle))
+    }
+
+    fn realm_brand() -> Brand {
+        let mut value: serde_json::Value = serde_json::to_value(test_brand()).unwrap();
+        value["realm"] = serde_json::json!({ "name": "Example Realm", "host": "realm.example.invalid", "port": 6112 });
+        Brand::from_str(&value.to_string()).unwrap()
+    }
+
+    #[test]
+    fn the_online_realm_card_exists_only_for_a_brand_with_a_realm() {
+        let mut plain = Model::new(test_brand(), PathBuf::from("/data"), Instant::now());
+        plain.sync_edits();
+        let (texts, _) = render_settings(&mut plain);
+        assert!(!has_text(&texts, "Online realm") && !has_text(&texts, "Play online"), "{texts:?}");
+
+        let mut model = Model::new(realm_brand(), PathBuf::from("/data"), Instant::now());
+        model.sync_edits();
+        let (texts, _) = render_settings(&mut model);
+        for expected in ["Online realm", "Example Realm (realm.example.invalid:6112)", "Play offline"] {
+            assert!(has_text(&texts, expected), "{expected} missing in {texts:?}");
+        }
+        assert_eq!(model.play_mode(), PlayMode::Offline);
+        model.settings.play_mode = Some(PlayMode::Online);
+        assert_eq!(model.play_mode(), PlayMode::Online);
     }
 
     #[test]

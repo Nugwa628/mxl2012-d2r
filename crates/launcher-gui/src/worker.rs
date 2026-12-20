@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use launcher_core::brand::BrandRealm;
 use launcher_core::datadir;
 use launcher_core::error::{Error, Result};
 use launcher_core::events::{Cancel, Event, Sink};
@@ -206,6 +207,7 @@ pub fn build_play_request(
     detection: &Detection,
     settings: &Settings,
     data_dir: &Path,
+    realm: Option<BrandRealm>,
     dry_run: bool,
 ) -> Result<PlayRequest> {
     if let Some(reason) = ops::play_blocked(status) {
@@ -230,6 +232,7 @@ pub fn build_play_request(
         cookie_path: settings.cookie_path.clone(),
         machine_guid: settings.machine_guid.clone(),
         volume_serial: settings.volume_serial.clone(),
+        realm,
         dry_run,
     })
 }
@@ -1140,9 +1143,11 @@ mod tests {
             &detection,
             &Settings::default(),
             Path::new("/data"),
+            None,
             true,
         )
         .unwrap();
+        assert_eq!(req.realm, None);
         assert_eq!(req.install_dir, PathBuf::from("/games/example"));
         assert_eq!(req.d2r_dir, PathBuf::from("/d2r"));
         assert_eq!(req.data_dir, PathBuf::from("/data"));
@@ -1159,7 +1164,8 @@ mod tests {
             ..Default::default()
         };
         let req =
-            build_play_request(&status, &detection, &settings, Path::new("/data"), false).unwrap();
+            build_play_request(&status, &detection, &settings, Path::new("/data"), None, false)
+                .unwrap();
         assert_eq!(req.prefix, Some(PathBuf::from("/mine")));
         assert_eq!(req.cookie_path, Some(PathBuf::from("/opt/pfx/cookie.bin")));
         assert_eq!(
@@ -1178,6 +1184,7 @@ mod tests {
             &Detection::default(),
             &Settings::default(),
             Path::new("/d"),
+            None,
             false,
         )
         .unwrap_err();

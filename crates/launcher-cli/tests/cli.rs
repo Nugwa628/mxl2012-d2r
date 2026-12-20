@@ -710,3 +710,104 @@ impl Fx {
         self.cli_with(&["--game-dir", "--prefix"], &[], args)
     }
 }
+
+fn json_args(value: &Value) -> Vec<String> {
+    value["args"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_string()).collect()
+}
+
+fn installed_with_realm_ca(tag: &str) -> Fx {
+    let fx = Fx::new(tag);
+    fx.site.publish(CHANNEL, &Release::new("0.0.1"));
+    fx.ok(&["install"]);
+    write_file(&fx.client("client/realm/realm-ca.pem"), b"x");
+    fx
+}
+
+#[test]
+fn play_online_and_offline_flags_pick_the_start_without_saving_it() {
+    let fx = installed_with_realm_ca("play-online");
+    let plan = |extra: &[&str]| {
+        let mut args = vec!["play", "--print-command"];
+        args.extend_from_slice(extra);
+        json_args(&fx.json(&args))
+    };
+
+    let default = plan(&[]);
+    assert!(default.iter().any(|a| a == "--server-exe") && !default.iter().any(|a| a == "--server"), "{default:?}");
+
+    let online = plan(&["--online"]);
+    for flag in ["--rust-gateway", "--d2r", "--quic-only", "--realm-ca-cert", "--realm-spki-pin"] {
+        assert!(online.iter().any(|a| a == flag), "{flag} missing in {online:?}");
+    }
+    assert_eq!(flag_value(&online, "--server"), Some("realm.example.invalid:6112"));
+    assert!(flag_value(&online, "--realm-ca-cert").is_some_and(|p| p.ends_with(r"client\realm\realm-ca.pem")), "{online:?}");
+    assert!(!online.iter().any(|a| a == "--server-exe"), "{online:?}");
+
+    assert_eq!(plan(&["--offline"]), default);
+    assert_eq!(plan(&[]), default, "--online is not saved");
+    let both = fx.cli(&["play", "--dry-run", "--online", "--offline"]);
+    assert_eq!(both.code, 2, "{}", both.stderr);
+
+    let line = fx.ok(&["play", "--print-command", "--online"]).stdout;
+    assert!(line.contains("-u D2R_REALM_TRANSPORT") && line.contains("-u D2R_REALM_CA_CERT"), "{line}");
+}
+
+#[test]
+fn online_play_is_refused_while_the_realm_ca_is_missing() {
+    let fx = Fx::new("play-online-missing-ca");
+    fx.site.publish(CHANNEL, &Release::new("0.0.1"));
+    fx.ok(&["install"]);
+    let out = fx.cli(&["play", "--dry-run", "--online"]);
+    assert_eq!(out.code, 3, "{}", out.stderr);
+    assert!(out.stderr.contains("client/realm/realm-ca.pem"), "{}", out.stderr);
+    fx.ok(&["play", "--dry-run", "--offline"]);
+}
+
+#[test]
+fn config_set_play_mode_persists_and_changes_the_default_start() {
+    let fx = installed_with_realm_ca("config-play-mode");
+    let shown = fx.json(&["config", "show"]);
+    assert_eq!(shown["playMode"], "offline");
+    assert_eq!(shown["realm"]["server"], "realm.example.invalid:6112");
+    assert_eq!(shown["realm"]["name"], "Example Realm");
+
+    let set = fx.json(&["config", "set", "--play-mode", "online"]);
+    assert_eq!(set["playMode"], "online");
+    assert!(fx.ok(&["config", "show"]).stdout.contains("Play mode: online (realm Example Realm at realm.example.invalid:6112)"));
+    let saved = fs::read_to_string(fx.data().join("launcher.json")).unwrap();
+    assert!(saved.contains(r#""playMode": "online""#), "{saved}");
+
+    let args = json_args(&fx.json(&["play", "--print-command"]));
+    assert_eq!(flag_value(&args, "--server"), Some("realm.example.invalid:6112"));
+    let offline = json_args(&fx.json(&["play", "--print-command", "--offline"]));
+    assert!(offline.iter().any(|a| a == "--server-exe"));
+
+    assert_eq!(fx.json(&["config", "set", "--play-mode", "offline"])["playMode"], "offline");
+    let args = json_args(&fx.json(&["play", "--print-command"]));
+    assert!(args.iter().any(|a| a == "--server-exe"));
+
+    let bad = fx.cli(&["config", "set", "--play-mode", "sometimes"]);
+    assert_eq!(bad.code, 2, "{}", bad.stderr);
+}
+
+#[test]
+fn a_brand_without_realm_has_no_online_mode() {
+    let fx = Fx::new("no-realm");
+    let mut brand: Value = serde_json::from_str(BRAND_JSON).unwrap();
+    brand.as_object_mut().unwrap().remove("realm");
+    fs::write(fx.s.path("brand.json"), brand.to_string()).unwrap();
+    fx.site.publish(CHANNEL, &Release::new("0.0.1"));
+    fx.ok(&["install"]);
+
+    let shown = fx.json(&["config", "show"]);
+    assert!(shown.get("playMode").is_none() && shown.get("realm").is_none(), "{shown}");
+    assert!(!fx.ok(&["config", "show"]).stdout.contains("Play mode"));
+    for args in [&["play", "--dry-run", "--online"][..], &["config", "set", "--play-mode", "online"][..]] {
+        let out = fx.cli(args);
+        assert_eq!(out.code, 3, "{args:?}: {}", out.stderr);
+        assert!(out.stderr.contains("no online realm"), "{}", out.stderr);
+    }
+    let args = json_args(&fx.json(&["play", "--print-command", "--offline"]));
+    assert!(args.iter().any(|a| a == "--server-exe"));
+    assert!(fx.data().join("launcher.json").exists() && !fs::read_to_string(fx.data().join("launcher.json")).unwrap().contains("playMode"));
+}

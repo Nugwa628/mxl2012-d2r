@@ -1,7 +1,10 @@
 //! The verified client and server command line (spec 6); identical tokens on both operating systems.
 
+use std::path::{Path, PathBuf};
+
 use crate::auth::LoginAuthArgs;
-use crate::brand::Brand;
+use crate::brand::{Brand, BrandRealm};
+use crate::confine;
 use crate::error::{Error, Result};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,6 +30,15 @@ pub const SCRUB_ENV: &[&str] = &[
     "D2R_GAME_FILES",
 ];
 
+/// Removed as well for an online start, so the brand's realm settings are the only transport and trust the client sees.
+pub const REALM_SCRUB_ENV: &[&str] = &["D2R_REALM_TRANSPORT", "D2R_REALM_CA_CERT"];
+
+/// The variables removed from the client process: [`SCRUB_ENV`], plus [`REALM_SCRUB_ENV`] when `realm` is set.
+pub fn client_scrub_env(realm: Option<&BrandRealm>) -> Vec<String> {
+    let realm_vars = if realm.is_some() { REALM_SCRUB_ENV } else { &[] };
+    SCRUB_ENV.iter().chain(realm_vars).map(|name| (*name).to_string()).collect()
+}
+
 const RESERVED: &[&str] = &[
     "--d2r",
     "--shared-stash",
@@ -35,6 +47,10 @@ const RESERVED: &[&str] = &[
     "--volume-serial",
     "--rust-gateway",
     "--realm-terror-zones",
+    "--quic-only",
+    "--realm-ca-cert",
+    "--realm-spki-pin",
+    "--server",
     "--mods-dir",
     "--no-mods",
     "--server-exe",
@@ -58,18 +74,7 @@ pub fn client_args_with_auth(p: &ClientPaths, o: &LaunchOptions, auth: &LoginAut
     if o.shared_stash {
         args.push("--shared-stash".to_string());
     }
-    if let Some(path) = &auth.cookie_path {
-        args.push("--cookie-path".to_string());
-        args.push(path.clone());
-    }
-    if let Some(guid) = &auth.machine_guid {
-        args.push("--machine-guid".to_string());
-        args.push(guid.clone());
-    }
-    if let Some(serial) = &auth.volume_serial {
-        args.push("--volume-serial".to_string());
-        args.push(serial.clone());
-    }
+    push_auth(&mut args, auth);
     args.extend([
         "--mods-dir".to_string(),
         p.mods_dir.clone(),
@@ -82,6 +87,59 @@ pub fn client_args_with_auth(p: &ClientPaths, o: &LaunchOptions, auth: &LoginAut
         p.d2r_dir.clone(),
     ]);
     args
+}
+
+/// Online realm argv (rules, auth, QUIC trust, `--mods-dir`, `realm --server`); `ca_cert` is the resolved path the client opens.
+pub fn client_args_online(
+    p: &ClientPaths,
+    o: &LaunchOptions,
+    auth: &LoginAuthArgs,
+    realm: &BrandRealm,
+    ca_cert: Option<&str>,
+) -> Result<Vec<String>> {
+    if let Some(ca) = ca_cert {
+        validate_realm_ca(ca)?;
+    }
+    let mut args = Vec::new();
+    if realm.rust_gateway {
+        args.push("--rust-gateway".to_string());
+    }
+    if realm.d2r {
+        args.push("--d2r".to_string());
+        if o.shared_stash {
+            args.push("--shared-stash".to_string());
+        }
+    }
+    push_auth(&mut args, auth);
+    if realm.quic_only {
+        args.push("--quic-only".to_string());
+        if let Some(ca) = ca_cert {
+            args.extend(["--realm-ca-cert".to_string(), ca.to_string()]);
+        }
+        for pin in &realm.spki_pins {
+            args.extend(["--realm-spki-pin".to_string(), pin.clone()]);
+        }
+    }
+    args.extend([
+        "--mods-dir".to_string(),
+        p.mods_dir.clone(),
+        "realm".to_string(),
+        "--server".to_string(),
+        realm.server(),
+    ]);
+    Ok(args)
+}
+
+fn push_auth(args: &mut Vec<String>, auth: &LoginAuthArgs) {
+    for (flag, value) in [
+        ("--cookie-path", &auth.cookie_path),
+        ("--machine-guid", &auth.machine_guid),
+        ("--volume-serial", &auth.volume_serial),
+    ] {
+        if let Some(value) = value {
+            args.extend([flag.to_string(), value.clone()]);
+        }
+    }
 }
 
 /// `d2-server --mods-dir <mods> serve-control --data-dir <d2r> --data d2r --d2r [--shared-stash]`; the global flag precedes the mode.
@@ -105,6 +163,36 @@ pub fn verify_server_args(p: &ClientPaths, o: &LaunchOptions) -> Vec<String> {
 /// Variables the client needs; `D2R_GAME` lets its asset source find a non-default D2R install.
 pub fn client_env(p: &ClientPaths) -> Vec<(String, String)> {
     vec![("D2R_GAME".to_string(), p.d2r_dir.clone())]
+}
+
+/// The realm CA root inside the install folder, `None` when the realm has none.
+pub fn realm_ca_path(install_dir: &Path, realm: &BrandRealm) -> Option<PathBuf> {
+    realm.ca_cert.as_ref().map(|rel| install_dir.join(rel))
+}
+
+/// The realm CA root must be a plain file below the install folder, reached without a link.
+pub fn check_realm_files(install_dir: &Path, realm: &BrandRealm) -> Result<()> {
+    let Some(rel) = &realm.ca_cert else { return Ok(()) };
+    confine::check_no_links(install_dir, rel)?;
+    match std::fs::symlink_metadata(install_dir.join(rel)) {
+        Ok(meta) if meta.is_file() => Ok(()),
+        _ => Err(Error::Refused(format!("realm CA certificate {rel} is missing from the install; run Repair"))),
+    }
+}
+
+/// The resolved realm CA path obeys the same rules as the other client paths.
+pub fn validate_realm_ca(path: &str) -> Result<()> {
+    let bad = |why: &str| Err(Error::Launch(format!("realm CA path {why}")));
+    if path.is_empty() {
+        return bad("is empty");
+    }
+    if path.contains(['\0', '\r', '\n']) {
+        return bad("contains a NUL or line break");
+    }
+    if path.starts_with('-') || RESERVED.contains(&path) {
+        return bad("looks like a command-line flag");
+    }
+    Ok(())
 }
 
 /// Every value must be non-empty, free of NUL/CR/LF, not option-like and not a reserved flag or command word.

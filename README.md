@@ -43,6 +43,42 @@ At run time the brand is chosen in this order: `--brand FILE`, the `LAUNCHER_BRA
 `brand.json` beside the executable, the embedded brand. A named file that cannot be read is an error, never a
 silent fallback.
 
+### Online realm (optional)
+
+A brand may add a `realm` section; without it Play is offline only and no realm control is shown.
+
+```json
+"realm": {
+  "name": "Example Realm",
+  "host": "realm.example.invalid",
+  "port": 6112,
+  "rustGateway": true,
+  "d2r": true,
+  "quicOnly": true,
+  "caCert": "client/realm/realm-ca.pem",
+  "spkiPins": ["<64 lower-case hex: SHA-256 of the gateway leaf SPKI>"],
+  "defaultMode": "offline"
+}
+```
+
+| Field | Rule |
+| --- | --- |
+| `host` | Required. DNS name or IPv4 address, no scheme and no port. |
+| `port` | Optional, 1-65535; sent as `--server host:port`. |
+| `name` | Optional label; the host when empty. |
+| `rustGateway` | Default `true`; emits `--rust-gateway`. |
+| `d2r` | Default `true`; emits `--d2r` (and `--shared-stash` when the release asks for it). Needs `rustGateway`. |
+| `quicOnly` | Default `false`; emits `--quic-only`. Needs `caCert`. |
+| `caCert` | Safe path to a `.pem` or `.crt` file relative to the install folder (shipped with the release); emits `--realm-ca-cert <path>`. Only with `quicOnly`. Refused at Play when it is missing or reached through a link. |
+| `spkiPins` | Up to 4 unique lower-case SHA-256 hex strings; each emits `--realm-spki-pin <hex>`. Needs `caCert`. |
+| `defaultMode` | `offline` (default) or `online`; used until the player chooses. |
+
+The player's choice is saved as `settings.playMode` in `launcher.json`: the GUI offers it on the Settings screen
+(the main button reads PLAY ONLINE), the CLI as `config set --play-mode offline|online` and, for a single start,
+`play --online` / `play --offline`. An online start runs
+`d2r-client [--rust-gateway] [--d2r [--shared-stash]] [login flags] [--quic-only [--realm-ca-cert P] [--realm-spki-pin H]...] --mods-dir M realm --server HOST[:PORT]`
+and removes `D2R_REALM_TRANSPORT` and `D2R_REALM_CA_CERT` from the client's environment; no local server flags are passed.
+
 ## Manifest format
 
 See [docs/manifest-v3.md](docs/manifest-v3.md).

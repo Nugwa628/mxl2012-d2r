@@ -7,7 +7,7 @@ use std::time::Instant;
 use launcher_core::auth::AuthValueSource;
 use launcher_core::brand::Brand;
 use launcher_core::ops;
-use launcher_core::types::{Detection, RunnerChoice, SaveCopy, Settings, Status, TransportVia};
+use launcher_core::types::{Detection, PlayMode, RunnerChoice, SaveCopy, Settings, Status, TransportVia};
 
 use crate::theme::Tone;
 use crate::worker::Op;
@@ -93,6 +93,7 @@ pub enum Action {
     SetChannel(String),
     SetVia(TransportVia),
     SetCloseAfterPlay(bool),
+    SetPlayMode(PlayMode),
     SetCookiePath(String),
     BrowseCookiePath,
     ClearCookiePath,
@@ -138,6 +139,7 @@ impl std::fmt::Debug for Action {
             Self::SetChannel(v) => f.debug_tuple("SetChannel").field(v).finish(),
             Self::SetVia(v) => f.debug_tuple("SetVia").field(v).finish(),
             Self::SetCloseAfterPlay(v) => f.debug_tuple("SetCloseAfterPlay").field(v).finish(),
+            Self::SetPlayMode(v) => f.debug_tuple("SetPlayMode").field(v).finish(),
             Self::SetCookiePath(v) => f.debug_tuple("SetCookiePath").field(v).finish(),
             Self::BrowseCookiePath => f.write_str("BrowseCookiePath"),
             Self::ClearCookiePath => f.write_str("ClearCookiePath"),
@@ -333,6 +335,11 @@ impl Model {
             Some(s) if s.d2r.is_none() => Some("no Diablo II: Resurrected folder selected".into()),
             _ => None,
         })
+    }
+
+    /// Offline unless the brand defines an online realm and the player (or the brand default) picked it.
+    pub fn play_mode(&self) -> PlayMode {
+        self.brand.play_mode(self.settings.play_mode)
     }
 
     /// Port of `PlayBlocked`: the core's reason, or a busy / loading reason.

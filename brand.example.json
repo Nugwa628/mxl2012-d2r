@@ -33,5 +33,16 @@
     "source": ""
   },
   "footerCredit": "",
-  "assets": {}
+  "assets": {},
+  "realm": {
+    "name": "Example Realm",
+    "host": "realm.example.invalid",
+    "port": 6112,
+    "rustGateway": true,
+    "d2r": true,
+    "quicOnly": true,
+    "caCert": "client/realm/realm-ca.pem",
+    "spkiPins": ["3333333333333333333333333333333333333333333333333333333333333333"],
+    "defaultMode": "offline"
+  }
 }
