@@ -1,0 +1,27 @@
+{
+  "settings": {
+    "site": "https://example.invalid/example-mod/",
+    "channel": "test",
+    "gameDir": "/opt/example/d2r",
+    "runner": "umu-run",
+    "closeAfterPlay": true,
+    "autoUpdateLauncher": false,
+    "via": "7z",
+    "futureSetting": { "keep": [1, 2, 3] }
+  },
+  "installed": {
+    "version": "0.3.0",
+    "markerId": "marker-1",
+    "launch": { "rules": "d2r", "sharedStash": false },
+    "files": [
+      {
+        "path": "client/d2r-client.exe",
+        "size": 10,
+        "mtime": 1767225600,
+        "sha256": "6666666666666666666666666666666666666666666666666666666666666666"
+      }
+    ]
+  },
+  "siteMovesApplied": ["old.example.invalid"],
+  "futureTopLevel": "kept"
+}

@@ -1,0 +1,49 @@
+[workspace]
+resolver = "2"
+members = ["crates/launcher-core", "crates/launcher-cli", "crates/launcher-gui"]
+
+# Crates are declared at the seam before the lanes that use them exist.
+[workspace.lints.cargo]
+unused_dependencies = "allow"
+
+[workspace.package]
+version = "1.0.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[workspace.dependencies]
+launcher-core = { path = "crates/launcher-core" }
+launcher-cli = { path = "crates/launcher-cli" }
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.154"
+sha2 = "=0.10.9"
+hex = "=0.4.3"
+thiserror = "=2.0.21"
+ureq = { version = "=3.4.2", default-features = false, features = ["rustls"] }
+lzma-rust2 = { version = "=0.25.0", default-features = false, features = ["std"] }
+semver = "=1.0.28"
+url = "=2.5.8"
+walkdir = "=2.5.0"
+filetime = "=0.2.29"
+dirs = "=6.0.0"
+clap = { version = "=4.6.10", features = ["derive"] }
+egui = "=0.36.2"
+winit = { version = "=0.30.13", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
+wgpu = { version = "=30.0.1", default-features = false, features = ["std", "wgsl", "parking_lot"] }
+rfd = { version = "=0.17.2", default-features = false, features = ["xdg-portal"] }
+pollster = "=0.4.0"
+bytemuck = { version = "=1.25.2", features = ["derive"] }
+png = "=0.18.1"
+windows-registry = "=0.6.1"
+windows-sys = { version = "=0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_System_Threading",
+    "Win32_System_Console",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_Storage_FileSystem",
+    "Win32_UI_Shell",
+    "Win32_System_Com",
+] }
+libc = "=0.2.191"
+tempfile = "=3.27.0"

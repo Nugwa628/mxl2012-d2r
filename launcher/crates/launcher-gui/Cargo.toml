@@ -1,0 +1,38 @@
+[package]
+name = "launcher-gui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "launcher_gui"
+
+[[bin]]
+name = "d2r-mod-launcher"
+path = "src/main.rs"
+
+[dependencies]
+launcher-core.workspace = true
+launcher-cli.workspace = true
+egui.workspace = true
+winit.workspace = true
+wgpu.workspace = true
+rfd.workspace = true
+pollster.workspace = true
+bytemuck.workspace = true
+png.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[build-dependencies]
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+wgpu = { workspace = true, features = ["dx12"] }
+
+[target.'cfg(not(windows))'.dependencies]
+wgpu = { workspace = true, features = ["vulkan", "gles"] }

@@ -1,0 +1,7 @@
+WINE REGISTRY Version 2
+
+[Software\\Blizzard Entertainment\\Battle.net\\Launch Options\\OSI] 1700000000
+"WEB_TOKEN"="not-a-real-token"
+
+[Software\\Microsoft\\Windows] 1700000000
+"ACCOUNT_TS"="1700000000"

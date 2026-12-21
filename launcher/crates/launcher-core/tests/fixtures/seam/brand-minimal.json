@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "productId": "other-product",
+  "displayName": "Other Product",
+  "launcherName": "Other Product Launcher",
+  "exeBaseName": "Other-Launcher",
+  "userAgent": "Other-Launcher",
+  "site": "file:///tmp/example/site/",
+  "defaultChannel": "stable",
+  "channels": ["stable"],
+  "dataFolder": "other-launcher",
+  "installFolder": "Other Product",
+  "archiveBase": "other-product"
+}

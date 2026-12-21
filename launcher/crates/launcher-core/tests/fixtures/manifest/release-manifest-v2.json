@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 2,
+  "product": "example-mod",
+  "version": "0.2.0",
+  "launcher": {
+    "windows-x64": {
+      "version": "0.2.0",
+      "path": "launcher/0.2.0/Example-Mod-Launcher.exe",
+      "size": 4096,
+      "sha256": "abababababababababababababababababababababababababababababababab"
+    },
+    "linux-x64": {
+      "version": "0.2.0",
+      "path": "launcher/0.2.0/Example-Mod-Launcher",
+      "size": 2048,
+      "sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+    }
+  },
+  "files": ["old-layout/a.txt"]
+}

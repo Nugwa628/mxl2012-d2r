@@ -1,0 +1,6 @@
+/target
+*.orig
+*.rej
+*.swp
+*~
+.DS_Store

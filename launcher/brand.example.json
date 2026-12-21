@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "productId": "example-mod",
+  "displayName": "Example Mod",
+  "launcherName": "Example Mod Launcher",
+  "exeBaseName": "Example-Mod-Launcher",
+  "userAgent": "Example-Mod-Launcher",
+  "site": "https://example.invalid/example-mod/",
+  "backupSites": [],
+  "siteMoves": [
+    {
+      "hostSha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "to": "new.example.invalid"
+    }
+  ],
+  "defaultChannel": "stable",
+  "channels": ["stable", "test"],
+  "dataFolder": "example-mod-launcher",
+  "installFolder": "Example Mod",
+  "archiveBase": "example-mod",
+  "requiredMods": ["example-mod"],
+  "playerData": [],
+  "allowedDlls": [
+    {
+      "path": "client/dxcompiler.dll",
+      "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+    }
+  ],
+  "protectedPaths": [],
+  "links": {
+    "homepage": "https://example.invalid/example-mod/",
+    "issues": "",
+    "source": ""
+  },
+  "footerCredit": "",
+  "assets": {},
+  "realm": {
+    "name": "Example Realm",
+    "host": "realm.example.invalid",
+    "port": 6112,
+    "rustGateway": true,
+    "d2r": true,
+    "quicOnly": true,
+    "caCert": "client/realm/realm-ca.pem",
+    "spkiPins": ["3333333333333333333333333333333333333333333333333333333333333333"],
+    "defaultMode": "offline"
+  }
+}
