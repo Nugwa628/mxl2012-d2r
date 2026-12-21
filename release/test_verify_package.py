@@ -149,7 +149,59 @@ class Verify(Workspace):
                 package_release._write_sha256sums(self.release)
                 self.assertIn("channel-preview.json", self.problems())
         path.write_text(json.dumps({k: v for k, v in channel.items() if k != "publishedAt"}))
-        self.assertIn("must hold exactly", self.problems())
+        package_release._write_sha256sums(self.release)
+        self.assertIn("channel-preview.json: missing field 'publishedAt'", self.problems())
+        path.write_text(json.dumps({**channel, "extra": 1}))
+        package_release._write_sha256sums(self.release)
+        self.assertIn("channel-preview.json: unknown field 'extra'", self.problems())
+        path.write_text("[]")
+        package_release._write_sha256sums(self.release)
+        self.assertIn("channel-preview.json: must be a JSON object", self.problems())
+
+    def test_channel_preview_unexpected_launcher_without_manifest_launcher(self):
+        path = self.release / "channel-preview.json"
+        channel = json.loads(path.read_text())
+        for value in ({"windows-x64": {"version": "1.0.0", "path": "launcher/1.0.0/Test-Mod-Launcher.exe",
+                                      "size": 3, "sha256": "a" * 64}}, {}):
+            with self.subTest(value=value):
+                path.write_text(json.dumps({**channel, "launcher": value}))
+                package_release._write_sha256sums(self.release)
+                self.assertIn("channel-preview.json: unexpected launcher entry", self.problems())
+
+    def test_channel_preview_launcher_must_match_manifest(self):
+        win, linux = self.tmp / "l.exe", self.tmp / "l"
+        win.write_bytes(b"win")
+        linux.write_bytes(b"linux")
+        release = self.package(version="beta-1.0.0", launcher_win=win, launcher_linux=linux,
+                               launcher_version="1.0.0", out=self.tmp / "beta-launcher")
+        self.assertEqual(self.verify(release), [])
+        path = release / "channel-preview.json"
+        original = json.loads(path.read_text())
+        self.assertEqual(original["version"], "beta-1.0.0")
+        self.assertEqual(original["launcher"]["windows-x64"]["version"], "1.0.0")
+
+        dropped = {k: v for k, v in original.items() if k != "launcher"}
+        path.write_text(json.dumps(dropped))
+        package_release._write_sha256sums(release)
+        self.assertIn("channel-preview.json: missing launcher entry", "\n".join(self.verify(release)))
+
+        tamper_cases = {
+            "version": lambda l: l["windows-x64"].update({"version": "2.0.0"}),
+            "path": lambda l: l["windows-x64"].update({"path": "launcher/1.0.0/Other.exe"}),
+            "size": lambda l: l["windows-x64"].update({"size": 999}),
+            "size_float": lambda l: l["windows-x64"].update({"size": 3.0}),
+            "sha256": lambda l: l["windows-x64"].update({"sha256": "0" * 64}),
+            "missing_platform": lambda l: l.pop("linux-x64"),
+            "extra_platform": lambda l: l.update({"macos-arm64": l["linux-x64"]}),
+        }
+        for label, mutate_launcher in tamper_cases.items():
+            with self.subTest(case=label):
+                tampered = copy.deepcopy(original)
+                mutate_launcher(tampered["launcher"])
+                path.write_text(json.dumps(tampered))
+                package_release._write_sha256sums(release)
+                self.assertIn("channel-preview.json: launcher does not match release-manifest.json",
+                              "\n".join(self.verify(release)))
 
     def test_manifest_header_rules(self):
         cases = {

@@ -505,14 +505,17 @@ def package_release(brand, version, out, *, client_zip=None, client_dir=None, mo
         manifest["totalSize"] = sum(f["size"] for f in files)
         manifest["files"] = files
         manifest_bytes = _write_json(partial / "release-manifest.json", manifest)
-        _write_json(partial / "channel-preview.json", {
+        channel_preview = {
             "schemaVersion": common.SCHEMA_VERSION,
             "product": brand["productId"],
             "version": version,
             "manifest": f"releases/{version}/release-manifest.json",
             "manifestSha256": common.sha256_bytes(manifest_bytes),
             "publishedAt": published_at or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        })
+        }
+        if launcher:
+            channel_preview["launcher"] = launcher
+        _write_json(partial / "channel-preview.json", channel_preview)
         _write_sha256sums(partial)
         os.chmod(partial, 0o755)
         os.rename(partial, final)

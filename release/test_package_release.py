@@ -146,12 +146,47 @@ class HappyPath(Workspace):
         win.write_bytes(b"win")
         linux.write_bytes(b"linux")
         release = self.package(launcher_win=win, launcher_linux=linux, launcher_version="0.1.0")
-        launcher = manifest_of(release)["launcher"]
+        manifest = manifest_of(release)
+        launcher = manifest["launcher"]
         self.assertEqual(launcher["windows-x64"], {
             "version": "0.1.0", "path": "launcher/0.1.0/Test-Mod-Launcher.exe", "size": 3,
             "sha256": common.sha256_bytes(b"win")})
         self.assertEqual(launcher["linux-x64"]["path"], "launcher/0.1.0/Test-Mod-Launcher")
         self.assertTrue(os.access(release / "launcher/0.1.0/Test-Mod-Launcher", os.X_OK))
+        channel = json.loads((release / "channel-preview.json").read_text())
+        self.assertEqual(channel["launcher"], launcher)
+        self.assertEqual(self.verify(release), [])
+
+    def test_channel_preview_includes_launcher_with_distinct_release_version(self):
+        win, linux = self.tmp / "l.exe", self.tmp / "l"
+        win.write_bytes(b"win-binary")
+        linux.write_bytes(b"linux-binary")
+        code, _, stderr = self.cli([
+            "--brand", str(self.brand_file), "--version", "beta-1.0.0", "--client-dir", str(self.client),
+            "--mods-root", str(self.mods), "--launcher-win", str(win), "--launcher-linux", str(linux),
+            "--launcher-version", "1.0.0", "--no-archive", "--out", str(self.out),
+        ])
+        self.assertEqual(code, 0, stderr)
+        release = self.out / "beta-1.0.0"
+        manifest = manifest_of(release)
+        channel = json.loads((release / "channel-preview.json").read_text())
+        self.assertEqual(channel["version"], "beta-1.0.0")
+        self.assertEqual(channel["manifest"], "releases/beta-1.0.0/release-manifest.json")
+        self.assertEqual(channel["launcher"], manifest["launcher"])
+        self.assertEqual(channel["launcher"]["windows-x64"], {
+            "version": "1.0.0", "path": "launcher/1.0.0/Test-Mod-Launcher.exe", "size": len(b"win-binary"),
+            "sha256": common.sha256_bytes(b"win-binary")})
+        self.assertEqual(channel["launcher"]["linux-x64"], {
+            "version": "1.0.0", "path": "launcher/1.0.0/Test-Mod-Launcher", "size": len(b"linux-binary"),
+            "sha256": common.sha256_bytes(b"linux-binary")})
+        self.assertEqual(self.verify(release), [])
+
+    def test_channel_preview_omits_launcher_when_no_launcher_binaries(self):
+        release = self.package(version="beta-1.0.0")
+        manifest = manifest_of(release)
+        channel = json.loads((release / "channel-preview.json").read_text())
+        self.assertNotIn("launcher", manifest)
+        self.assertNotIn("launcher", channel)
         self.assertEqual(self.verify(release), [])
 
     def test_launcher_needs_a_version(self):

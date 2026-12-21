@@ -39,6 +39,8 @@ KNOWN_ASSET_SETS = {
 }
 MANIFEST_REQUIRED = {"schemaVersion", "product", "name", "version", "complete", "objectsBase", "components", "launch",
                      "fileCount", "totalSize", "files"}
+CHANNEL_REQUIRED = {"schemaVersion", "product", "version", "manifest", "manifestSha256", "publishedAt"}
+CHANNEL_KEYS = CHANNEL_REQUIRED | {"launcher"}
 
 
 _MEMBER_TYPES = {"l": "symlink", "h": "hardlink", "p": "FIFO", "c": "character device", "b": "block device",
@@ -695,9 +697,14 @@ def _check_channel(release_dir, brand, manifest, manifest_bytes, problems):
     channel, _ = _read_json(release_dir, "channel-preview.json", "channel-preview.json", problems)
     if channel is None:
         return
-    keys = {"schemaVersion", "product", "version", "manifest", "manifestSha256", "publishedAt"}
-    if not isinstance(channel, dict) or set(channel) != keys:
-        problems.append(f"channel-preview.json: must hold exactly {sorted(keys)}")
+    if not isinstance(channel, dict):
+        problems.append("channel-preview.json: must be a JSON object")
+        return
+    unknown = sorted(set(channel) - CHANNEL_KEYS)
+    missing = sorted(CHANNEL_REQUIRED - set(channel))
+    if unknown or missing:
+        problems += [f"channel-preview.json: unknown field '{k}'" for k in unknown]
+        problems += [f"channel-preview.json: missing field '{k}'" for k in missing]
         return
     if channel["schemaVersion"] != common.SCHEMA_VERSION:
         problems.append(f"channel-preview.json: schemaVersion must be {common.SCHEMA_VERSION}")
@@ -711,6 +718,14 @@ def _check_channel(release_dir, brand, manifest, manifest_bytes, problems):
         problems.append("channel-preview.json: manifestSha256 does not match release-manifest.json")
     if not isinstance(channel["publishedAt"], str) or not common.PUBLISHED_AT_RE.fullmatch(channel["publishedAt"]):
         problems.append("channel-preview.json: publishedAt must look like 2026-01-01T00:00:00Z")
+    manifest_launcher = manifest.get("launcher")
+    if isinstance(manifest_launcher, dict) and manifest_launcher:
+        if "launcher" not in channel:
+            problems.append("channel-preview.json: missing launcher entry matching release-manifest.json")
+        elif json.dumps(channel["launcher"], sort_keys=True) != json.dumps(manifest_launcher, sort_keys=True):
+            problems.append("channel-preview.json: launcher does not match release-manifest.json")
+    elif not manifest_launcher and "launcher" in channel:
+        problems.append("channel-preview.json: unexpected launcher entry (release-manifest.json has no launcher)")
 
 
 def verify_release(release_dir: Path, brand: dict, sevenzip: Path | None = None, allow_incomplete: bool = False, *,
