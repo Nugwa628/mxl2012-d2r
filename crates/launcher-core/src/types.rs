@@ -128,11 +128,17 @@ pub struct LauncherEntry {
     pub sha256: String,
 }
 
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ManifestFile {
     pub path: String,
     pub size: u64,
     pub sha256: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub executable: bool,
 }
 
 /// Result of `check-manifest`; empty `problems` means valid.

@@ -18,6 +18,52 @@ use crate::types::{
 
 pub const MARKER_FILE: &str = ".launcher-install.json";
 const WORK_DIR: &str = ".download";
+#[cfg(unix)]
+const NATIVE_UNIX_EXECUTABLES: [&str; 3] = [
+    "client/d2r-client",
+    "client/d2-server",
+    "client/dxbc-shader-translator",
+];
+
+/// Ensure installed native Unix client/server binaries are executable (`0755`),
+/// healing pre-existing installs extracted without execute bits. Refuses symlinks.
+#[cfg(unix)]
+pub fn ensure_native_executables(install_dir: &Path) -> Result<()> {
+    for rel in NATIVE_UNIX_EXECUTABLES {
+        set_unix_executable_if_present(install_dir, rel)?;
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+pub fn ensure_native_executables(_install_dir: &Path) -> Result<()> {
+    Ok(())
+}
+
+#[cfg(unix)]
+fn needs_unix_executable(rel: &str, file: &ManifestFile) -> bool {
+    file.executable || NATIVE_UNIX_EXECUTABLES.contains(&rel)
+}
+
+#[cfg(unix)]
+fn set_unix_executable_if_present(install_dir: &Path, rel: &str) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    check_no_links(install_dir, rel)?;
+    let full = install_dir.join(rel);
+    match fs::symlink_metadata(&full) {
+        Ok(meta) if is_link(&meta) => return Err(link_error(rel)),
+        Ok(meta) if meta.is_file() => {
+            if meta.permissions().mode() & 0o111 != 0o111 {
+                fs::set_permissions(&full, fs::Permissions::from_mode(0o755))?;
+            }
+            Ok(())
+        }
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.into()),
+    }
+}
 
 pub fn read_marker(install_dir: &Path) -> Result<Option<InstallMarker>> {
     let path = install_dir.join(MARKER_FILE);
@@ -245,6 +291,10 @@ impl<'a> Job<'a> {
 
         let mut files = BTreeMap::new();
         for (rel, file) in self.fetch.iter().chain(&self.keep) {
+            #[cfg(unix)]
+            if needs_unix_executable(rel, file) {
+                set_unix_executable_if_present(self.install, rel)?;
+            }
             let meta = fs::metadata(self.install.join(rel))?;
             files.insert(
                 rel.clone(),

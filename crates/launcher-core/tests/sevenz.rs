@@ -28,6 +28,7 @@ fn expected_files() -> Vec<ManifestFile> {
             path,
             size: i.size,
             sha256: i.sha256,
+            executable: false,
         })
         .collect()
 }
@@ -175,6 +176,7 @@ fn want(path: &str, data: &[u8]) -> ManifestFile {
         path: path.into(),
         size: data.len() as u64,
         sha256: sha_hex(data),
+        executable: false,
     }
 }
 
@@ -325,6 +327,7 @@ fn bcj_filter_is_unsupported() {
         path: "client/prog.exe".into(),
         size: 1,
         sha256: "00".repeat(32),
+        executable: false,
     }];
     let (_dir, result) = extract(&fixture("bcj.7z"), &wanted);
     match result {
@@ -433,6 +436,7 @@ fn unsafe_wanted_paths_are_rejected_and_missing_files_fail() {
         path: "client/../x".into(),
         size: 0,
         sha256: sha_hex(b""),
+        executable: false,
     }];
     let (_d, result) = extract(&fixture("good.7z"), &bad);
     assert!(matches!(result, Err(Error::UnsafePath(_))), "{result:?}");
@@ -445,6 +449,7 @@ fn unsafe_wanted_paths_are_rejected_and_missing_files_fail() {
         path: "client/mods".into(),
         size: 0,
         sha256: sha_hex(b""),
+        executable: false,
     }];
     let (_d, result) = extract(&fixture("good.7z"), &dir_entry);
     assert!(matches!(result, Err(Error::Io(_))), "{result:?}");
