@@ -144,6 +144,8 @@ fn status_rows(m: &Model) -> Vec<(String, Color32)> {
 
     if let Some(err) = active_error(m) {
         rows.push((err.to_owned(), theme::ERR));
+    } else if let Some(notice) = &m.host.notice {
+        rows.push((notice.clone(), theme::GOLD));
     } else if m.status.as_ref().is_some_and(|s| s.game_running) {
         rows.push(("Game is currently running".to_owned(), theme::GOLD));
     } else if m.status.as_ref().is_some_and(|s| s.foreign_install) {
@@ -295,10 +297,10 @@ fn paint_secondary_row(ui: &mut Ui, canvas: Rect, m: &Model, actions: &mut Vec<A
         .is_some_and(|s| s.installed_version.is_some());
     let update_available = has_update_available(m);
 
-    let btn_w = 110.0;
+    let btn_w = 100.0;
     let btn_h = 34.0;
-    let gap = 10.0;
-    let count = 6.0;
+    let gap = 8.0;
+    let count = 7.0;
     let total_w = count * btn_w + (count - 1.0) * gap;
     let start_x = (CANVAS_W - total_w) * 0.5;
     let y = 516.0;
@@ -317,7 +319,7 @@ fn paint_secondary_row(ui: &mut Ui, canvas: Rect, m: &Model, actions: &mut Vec<A
         let blocked = m.install_blocked();
         (blocked.is_none(), true, Action::Install, blocked)
     } else {
-        let blocked = m.busy.map(|op| format!("{} is in progress", op.label()));
+        let blocked = m.busy_reason();
         let tip = blocked
             .clone()
             .or_else(|| Some("Check for updates".to_owned()));
@@ -348,12 +350,24 @@ fn paint_secondary_row(ui: &mut Ui, canvas: Rect, m: &Model, actions: &mut Vec<A
         show_tooltip(resp, &reason);
     }
 
-    let resp = theme::gothic_small_button(ui, slot(3), "Saves", true, false);
+    let host_active = m.host.status.state.is_active();
+    let host_label = if host_active { "Host (Live)" } else { "Host" };
+    let resp = theme::gothic_small_button(ui, slot(3), host_label, true, host_active);
+    if resp.clicked() {
+        actions.push(Action::SelectTab(Tab::Host));
+    } else if host_active {
+        show_tooltip(
+            resp,
+            &format!("Game node is {}", m.host.status.state.label()),
+        );
+    }
+
+    let resp = theme::gothic_small_button(ui, slot(4), "Saves", true, false);
     if resp.clicked() {
         actions.push(Action::SelectTab(Tab::Saves));
     }
 
-    let resp = theme::gothic_small_button(ui, slot(4), "Settings", true, false);
+    let resp = theme::gothic_small_button(ui, slot(5), "Settings", true, false);
     if resp.clicked() {
         actions.push(Action::SelectTab(Tab::Settings));
     }
@@ -364,7 +378,7 @@ fn paint_secondary_row(ui: &mut Ui, canvas: Rect, m: &Model, actions: &mut Vec<A
         format!("Log ({})", m.log.len())
     };
     let log_highlight = m.log_open || active_error(m).is_some();
-    let resp = theme::gothic_small_button(ui, slot(5), &log_label, true, log_highlight);
+    let resp = theme::gothic_small_button(ui, slot(6), &log_label, true, log_highlight);
     if resp.clicked() {
         actions.push(Action::ToggleLog);
     }

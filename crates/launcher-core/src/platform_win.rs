@@ -20,6 +20,8 @@ pub const DEFAULT_INSTALL_DIRS: &[&str] =
     &[r"C:\Program Files (x86)\Diablo II Resurrected", r"C:\Program Files\Diablo II Resurrected"];
 /// Image names of the game client and its server, the only processes `game_running` considers.
 pub const GAME_EXE_NAMES: &[&str] = &["d2r-client.exe", "d2-server.exe"];
+/// Folder segment holding a launcher-managed game-server node binary (`...\node\d2-server.exe`).
+pub const MANAGED_NODE_DIR_SEGMENT: &str = "node";
 
 // ------------------------------------------------------------------ pure path matching
 
@@ -68,6 +70,13 @@ pub fn is_game_exe(image: &str) -> bool {
     GAME_EXE_NAMES.contains(&name)
 }
 
+/// True when `image` ends in `...\node\d2-server.exe`, identifying a launcher-managed game-server node.
+pub fn is_managed_node_image(image: &str) -> bool {
+    let norm = normalize_win_path(image);
+    let mut parts = norm.rsplit('\\');
+    matches!((parts.next(), parts.next()), (Some("d2-server.exe"), Some(MANAGED_NODE_DIR_SEGMENT)))
+}
+
 /// The per-user stable-path folder the client relaunches itself from, with the folder it resolves to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Junction {
@@ -88,7 +97,7 @@ pub struct GameDirs {
 /// An image under the junction folder only counts when the junction resolves into `client_dir`, so another install's
 /// client started through the same stable path is not mistaken for this one.
 pub fn image_belongs_to_game(image: &str, dirs: &GameDirs) -> bool {
-    if !is_game_exe(image) {
+    if is_managed_node_image(image) || !is_game_exe(image) {
         return false;
     }
     if path_is_under(image, &dirs.client_dir) {

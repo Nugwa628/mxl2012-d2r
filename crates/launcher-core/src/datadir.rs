@@ -18,10 +18,12 @@ pub const LOG_ROTATE_BYTES: u64 = 4 * 1024 * 1024;
 /// Client run logs kept in `logs/`.
 pub const CLIENT_LOGS_KEPT: usize = 10;
 
+pub const NODE_DIR: &str = "node";
+
 const SAVE_COPIES: &str = "save-copies";
 const LOCK_NAME: &str = "launcher.lock";
 const KNOWN_ENTRIES: &[&str] =
-    &[STATE_FILE, LOCK_NAME, "launcher.log", "launcher.log.old", "download", "logs", SAVE_COPIES];
+    &[STATE_FILE, LOCK_NAME, "launcher.log", "launcher.log.old", "download", "logs", SAVE_COPIES, NODE_DIR];
 
 /// `--data-dir` > `LAUNCHER_DATA_DIR` > `%LOCALAPPDATA%\<dataFolder>` / `$XDG_DATA_HOME/<dataFolder>`.
 pub fn resolve_data_dir(brand: &Brand, override_dir: Option<&Path>) -> Result<PathBuf> {
@@ -83,6 +85,10 @@ pub const DOWNLOAD_DIR: &str = "download";
 
 pub fn download_dir(data_dir: &Path) -> PathBuf {
     data_dir.join(DOWNLOAD_DIR)
+}
+
+pub fn node_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join(NODE_DIR)
 }
 
 pub fn logs_dir(data_dir: &Path) -> PathBuf {

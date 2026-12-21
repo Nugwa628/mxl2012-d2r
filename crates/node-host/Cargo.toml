@@ -1,0 +1,39 @@
+[package]
+name = "node-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[lints]
+workspace = true
+
+[lib]
+name = "node_host"
+path = "src/lib.rs"
+
+[[bin]]
+name = "node-host"
+path = "src/main.rs"
+
+[dependencies]
+launcher-core.workspace = true
+node-supervisor = { path = "../node-supervisor" }
+launcher-gui = { path = "../launcher-gui" }
+clap.workspace = true
+egui.workspace = true
+rfd.workspace = true
+winit.workspace = true
+
+[build-dependencies]
+serde_json.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

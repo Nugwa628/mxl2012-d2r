@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/launcher-core", "crates/launcher-cli", "crates/launcher-gui"]
+members = ["crates/launcher-core", "crates/launcher-cli", "crates/launcher-gui", "crates/node-supervisor", "crates/node-host"]
 
 # Crates are declared at the seam before the lanes that use them exist.
 [workspace.lints.cargo]
