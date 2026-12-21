@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "login": {
+    "serviceName": "Median XL Online",
+    "backdrop": {
+      "sprite": "assets/backdrop.sprite",
+      "frame": 0,
+      "fit": "cover"
+    },
+    "logo": {
+      "sprite": "assets/logo.sprite",
+      "frame": 0,
+      "anchor": [0.5, 0.0],
+      "pivot": [0.5, 0.0],
+      "offset": [0.0, 34.0],
+      "scale": 1.08
+    }
+  }
+}
