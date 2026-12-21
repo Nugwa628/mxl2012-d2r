@@ -178,6 +178,7 @@ pub struct Model {
     pub log: VecDeque<LogLine>,
     pub log_open: bool,
     pub dialog: Option<Dialog>,
+    pub game_dir_error: Option<String>,
     /// Text field buffers, synced from the backend and committed on focus loss.
     pub install_dir_edit: String,
     pub site_edit: String,
@@ -210,6 +211,7 @@ impl Model {
             log: VecDeque::new(),
             log_open: false,
             dialog: None,
+            game_dir_error: None,
             install_dir_edit: String::new(),
             site_edit: String::new(),
             cookie_path_edit: String::new(),
@@ -399,31 +401,38 @@ impl Model {
         }
     }
 
+    /// Validation error from the last D2R folder pick or explicit/saved `game_dir`.
+    pub fn d2r_error(&self) -> Option<&str> {
+        self.game_dir_error
+            .as_deref()
+            .or_else(|| self.status.as_ref().and_then(|s| s.d2r_error.as_deref()))
+    }
+
     pub fn main_sign_in_line(&self) -> (String, Tone) {
         use launcher_core::types::SignInVerdict::*;
         let Some(info) = self.status.as_ref().and_then(|s| s.sign_in.as_ref()) else {
-            return ("Battle.net sign-in: not checked".into(), Tone::Muted);
+            return ("D2R ownership: not checked".into(), Tone::Muted);
         };
         match info.verdict {
-            Valid => ("Battle.net sign-in: Ready".into(), Tone::Ok),
+            Valid => ("D2R ownership: Verified".into(), Tone::Ok),
             Expired | ClockSkew | Missing => {
-                (format!("Battle.net sign-in: {}", info.message), Tone::Warn)
+                (format!("D2R ownership: {}", info.message), Tone::Warn)
             }
-            Unknown => (format!("Battle.net sign-in: {}", info.message), Tone::Muted),
+            Unknown => (format!("D2R ownership: {}", info.message), Tone::Muted),
         }
     }
 
     pub fn sign_in_line(&self) -> (String, Tone) {
         use launcher_core::types::SignInVerdict::*;
         let Some(info) = self.status.as_ref().and_then(|s| s.sign_in.as_ref()) else {
-            return ("Battle.net sign-in: not checked".into(), Tone::Muted);
+            return ("D2R ownership: not checked".into(), Tone::Muted);
         };
         let tone = match info.verdict {
             Valid => Tone::Ok,
             Expired | ClockSkew | Missing => Tone::Warn,
             Unknown => Tone::Muted,
         };
-        (format!("Battle.net sign-in: {}", info.message), tone)
+        (format!("D2R ownership: {}", info.message), tone)
     }
 
     pub fn selected_runner(&self) -> RunnerChoice {
@@ -653,7 +662,7 @@ mod tests {
 
         assert_eq!(
             model.sign_in_line(),
-            ("Battle.net sign-in: not checked".into(), Tone::Muted)
+            ("D2R ownership: not checked".into(), Tone::Muted)
         );
 
         let base_status = Status {
@@ -671,11 +680,12 @@ mod tests {
             d2r: None,
             sign_in: None,
             game_running: false,
+            d2r_error: None,
         };
         model.status = Some(base_status);
         assert_eq!(
             model.sign_in_line(),
-            ("Battle.net sign-in: not checked".into(), Tone::Muted)
+            ("D2R ownership: not checked".into(), Tone::Muted)
         );
 
         let cases = [
@@ -693,7 +703,7 @@ mod tests {
                 message: message.into(),
             });
             let (line, tone) = model.sign_in_line();
-            assert_eq!(line, format!("Battle.net sign-in: {message}"));
+            assert_eq!(line, format!("D2R ownership: {message}"));
             assert_eq!(tone, expected_tone, "{verdict:?}");
         }
     }
@@ -728,6 +738,7 @@ mod tests {
             d2r: None,
             sign_in: None,
             game_running: false,
+            d2r_error: None,
         }
     }
 
@@ -859,13 +870,13 @@ mod tests {
         let mut model = Model::new(test_brand(), PathBuf::from("/data"), Instant::now());
         assert_eq!(
             model.main_sign_in_line(),
-            ("Battle.net sign-in: not checked".into(), Tone::Muted)
+            ("D2R ownership: not checked".into(), Tone::Muted)
         );
 
         model.status = Some(test_status(PathBuf::from("/install")));
         assert_eq!(
             model.main_sign_in_line(),
-            ("Battle.net sign-in: not checked".into(), Tone::Muted)
+            ("D2R ownership: not checked".into(), Tone::Muted)
         );
 
         for message in ["Signed in to Battle.net today.", "Ready", "signed in (2 days old)"] {
@@ -877,7 +888,7 @@ mod tests {
             });
             assert_eq!(
                 model.main_sign_in_line(),
-                ("Battle.net sign-in: Ready".into(), Tone::Ok),
+                ("D2R ownership: Verified".into(), Tone::Ok),
                 "{message}"
             );
         }
@@ -897,9 +908,26 @@ mod tests {
             });
             assert_eq!(
                 model.main_sign_in_line(),
-                (format!("Battle.net sign-in: {message}"), expected_tone),
+                (format!("D2R ownership: {message}"), expected_tone),
                 "{verdict:?}"
             );
         }
+    }
+
+    #[test]
+    fn d2r_error_prefers_game_dir_error_over_status_error() {
+        let mut model = Model::new(test_brand(), PathBuf::from("/data"), Instant::now());
+        assert_eq!(model.d2r_error(), None);
+
+        let mut status = test_status(PathBuf::from("/install"));
+        status.d2r_error = Some("status refusal".into());
+        model.status = Some(status);
+        assert_eq!(model.d2r_error(), Some("status refusal"));
+
+        model.game_dir_error = Some("pick refusal".into());
+        assert_eq!(model.d2r_error(), Some("pick refusal"));
+
+        model.game_dir_error = None;
+        assert_eq!(model.d2r_error(), Some("status refusal"));
     }
 }

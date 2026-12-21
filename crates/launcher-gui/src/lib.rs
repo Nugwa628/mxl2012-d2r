@@ -30,4 +30,10 @@ pub trait UiApp {
     fn window_icon(&self) -> Option<(Vec<u8>, u32, u32)> {
         None
     }
+
+    /// Runs any native file/folder picker queued during `update`, outside `ctx.run_ui`, with the host window as parent.
+    /// Returns `true` if a picker ran so the host can schedule an immediate redraw.
+    fn run_pending_pick(&mut self, _parent: Option<&winit::window::Window>) -> bool {
+        false
+    }
 }

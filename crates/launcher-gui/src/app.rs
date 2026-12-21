@@ -26,13 +26,26 @@ pub const GAME_POLL_INTERVAL: Duration = Duration::from_secs(3);
 type FolderPicker = Box<dyn FnMut(&str) -> Option<PathBuf>>;
 type FilePicker = Box<dyn FnMut(&str) -> Option<PathBuf>>;
 
+enum PickTarget {
+    GameDir,
+    InstallDir,
+    CookiePath,
+}
+
+struct PendingPick {
+    target: PickTarget,
+    title: &'static str,
+}
+
 static NEXT_CTX_TOKEN: AtomicU64 = AtomicU64::new(1);
 
 pub struct LauncherApp {
     model: Model,
     worker: Worker,
-    picker: FolderPicker,
-    file_picker: FilePicker,
+    picker: Option<FolderPicker>,
+    file_picker: Option<FilePicker>,
+    pending_pick: Option<PendingPick>,
+    saving_game_dir: bool,
     brand_assets: EmbeddedBrandAssets,
     textures: BrandTextures,
     ctx_token: u64,
@@ -49,12 +62,20 @@ pub fn make_app(options: Options) -> Result<Box<dyn UiApp>> {
     )))
 }
 
-fn native_folder_picker(title: &str) -> Option<PathBuf> {
-    rfd::FileDialog::new().set_title(title).pick_folder()
+fn native_folder_picker(title: &str, parent: Option<&winit::window::Window>) -> Option<PathBuf> {
+    let mut dialog = rfd::FileDialog::new().set_title(title);
+    if let Some(parent) = parent {
+        dialog = dialog.set_parent(parent);
+    }
+    dialog.pick_folder()
 }
 
-fn native_file_picker(title: &str) -> Option<PathBuf> {
-    rfd::FileDialog::new().set_title(title).pick_file()
+fn native_file_picker(title: &str, parent: Option<&winit::window::Window>) -> Option<PathBuf> {
+    let mut dialog = rfd::FileDialog::new().set_title(title);
+    if let Some(parent) = parent {
+        dialog = dialog.set_parent(parent);
+    }
+    dialog.pick_file()
 }
 
 impl LauncherApp {
@@ -65,8 +86,10 @@ impl LauncherApp {
         let mut app = LauncherApp {
             model,
             worker: Worker::spawn(backend),
-            picker: Box::new(native_folder_picker),
-            file_picker: Box::new(native_file_picker),
+            picker: None,
+            file_picker: None,
+            pending_pick: None,
+            saving_game_dir: false,
             brand_assets,
             textures: BrandTextures::new(),
             ctx_token: NEXT_CTX_TOKEN.fetch_add(1, Ordering::Relaxed),
@@ -85,11 +108,11 @@ impl LauncherApp {
     }
 
     pub fn set_folder_picker(&mut self, picker: impl FnMut(&str) -> Option<PathBuf> + 'static) {
-        self.picker = Box::new(picker);
+        self.picker = Some(Box::new(picker));
     }
 
     pub fn set_file_picker(&mut self, picker: impl FnMut(&str) -> Option<PathBuf> + 'static) {
-        self.file_picker = Box::new(picker);
+        self.file_picker = Some(Box::new(picker));
     }
 
     /// Submit a command; an operation is refused while another one runs.
@@ -144,9 +167,9 @@ impl LauncherApp {
         settings
     }
 
-    fn save_settings(&mut self, change: impl FnOnce(&mut Settings)) {
+    fn save_settings(&mut self, change: impl FnOnce(&mut Settings)) -> bool {
         let settings = self.settings_with(change);
-        self.start(Command::SaveSettings(settings));
+        self.start(Command::SaveSettings(settings))
     }
 
     fn install_with(&mut self, mode: InstallMode) {
@@ -158,12 +181,42 @@ impl LauncherApp {
         self.start(Command::Install(req));
     }
 
-    fn pick(&mut self, title: &str) -> Option<PathBuf> {
-        (self.picker)(title)
+    fn queue_pick(&mut self, target: PickTarget, title: &'static str) {
+        if self.pending_pick.is_none() {
+            self.pending_pick = Some(PendingPick { target, title });
+        }
     }
 
-    fn pick_file(&mut self, title: &str) -> Option<PathBuf> {
-        (self.file_picker)(title)
+    /// Runs the picker queued by `apply` outside `ctx.run_ui`, with the host window as parent; true if one ran.
+    pub fn run_pending_pick(&mut self, parent: Option<&winit::window::Window>) -> bool {
+        let Some(req) = self.pending_pick.take() else {
+            return false;
+        };
+        match req.target {
+            PickTarget::GameDir | PickTarget::InstallDir => {
+                let picked = match self.picker.as_mut() {
+                    Some(picker) => picker(req.title),
+                    None => native_folder_picker(req.title, parent),
+                };
+                if let Some(path) = picked {
+                    self.apply(match req.target {
+                        PickTarget::GameDir => Action::SelectGameDir(path),
+                        _ => Action::SetInstallDir(path),
+                    });
+                }
+            }
+            PickTarget::CookiePath => {
+                let picked = match self.file_picker.as_mut() {
+                    Some(picker) => picker(req.title),
+                    None => native_file_picker(req.title, parent),
+                };
+                if let Some(path) = picked {
+                    self.model.cookie_path_edit = path.display().to_string();
+                    self.save_settings(|s| s.cookie_path = Some(path));
+                }
+            }
+        }
+        true
     }
 
     /// One user action; blocked actions are ignored exactly like their disabled buttons.
@@ -171,21 +224,28 @@ impl LauncherApp {
         match action {
             Action::SelectTab(tab) => self.model.tab = tab,
             Action::Refresh => {
-                self.start(Command::Refresh);
+                if self.start(Command::Refresh) {
+                    self.model.game_dir_error = None;
+                }
             }
-            Action::SelectGameDir(path) => self.save_settings(|s| s.game_dir = Some(path)),
+            Action::SelectGameDir(path) => {
+                if self.save_settings(|s| s.game_dir = Some(path)) {
+                    self.model.game_dir_error = None;
+                    self.saving_game_dir = true;
+                }
+            }
             Action::BrowseGameDir => {
-                if let Some(path) = self.pick("Choose the Diablo II: Resurrected folder") {
-                    self.apply(Action::SelectGameDir(path));
-                }
+                self.queue_pick(PickTarget::GameDir, "Choose the Diablo II: Resurrected folder");
             }
-            Action::SetInstallDir(path) => self.save_settings(|s| s.install_dir = Some(path)),
+            Action::SetInstallDir(path) => {
+                self.save_settings(|s| s.install_dir = Some(path));
+            }
             Action::BrowseInstallDir => {
-                if let Some(path) = self.pick("Choose the install folder") {
-                    self.apply(Action::SetInstallDir(path));
-                }
+                self.queue_pick(PickTarget::InstallDir, "Choose the install folder");
             }
-            Action::SelectPrefix(prefix) => self.save_settings(|s| s.prefix = prefix),
+            Action::SelectPrefix(prefix) => {
+                self.save_settings(|s| s.prefix = prefix);
+            }
             Action::SelectRunner(choice) => {
                 self.save_settings(|s| s.runner = (choice != RunnerChoice::Auto).then_some(choice));
             }
@@ -268,10 +328,18 @@ impl LauncherApp {
                 let dir = datadir::save_copies_dir(&self.model.data_dir);
                 self.start(Command::OpenFolder(dir));
             }
-            Action::SetSite(site) => self.save_settings(|s| s.site = Some(site)),
-            Action::SetChannel(channel) => self.save_settings(|s| s.channel = Some(channel)),
-            Action::SetVia(via) => self.save_settings(|s| s.via = via),
-            Action::SetCloseAfterPlay(on) => self.save_settings(|s| s.close_after_play = on),
+            Action::SetSite(site) => {
+                self.save_settings(|s| s.site = Some(site));
+            }
+            Action::SetChannel(channel) => {
+                self.save_settings(|s| s.channel = Some(channel));
+            }
+            Action::SetVia(via) => {
+                self.save_settings(|s| s.via = via);
+            }
+            Action::SetCloseAfterPlay(on) => {
+                self.save_settings(|s| s.close_after_play = on);
+            }
             Action::SetPlayMode(mode) => {
                 if self.model.brand.realm.is_some() && self.model.play_mode() != mode {
                     self.save_settings(|s| s.play_mode = Some(mode));
@@ -285,10 +353,7 @@ impl LauncherApp {
                 }
             }
             Action::BrowseCookiePath => {
-                if let Some(path) = self.pick_file("Choose Battle.net cookie.bin") {
-                    self.model.cookie_path_edit = path.display().to_string();
-                    self.save_settings(|s| s.cookie_path = Some(path));
-                }
+                self.queue_pick(PickTarget::CookiePath, "Choose Battle.net cookie.bin");
             }
             Action::ClearCookiePath => {
                 self.model.cookie_path_edit.clear();
@@ -417,12 +482,22 @@ impl LauncherApp {
     }
 
     fn finished(&mut self, op: Op, outcome: Outcome) {
+        let was_game_dir = op == Op::SaveSettings && std::mem::take(&mut self.saving_game_dir);
         let m = &mut self.model;
         if m.busy == Some(op) {
             m.busy = None;
         }
         m.stage.clear();
         m.progress = None;
+        if was_game_dir {
+            match &outcome {
+                Outcome::Failed(error) => m.game_dir_error = Some(error.clone()),
+                Outcome::Done(done) if matches!(**done, Done::SettingsSaved) => {
+                    m.game_dir_error = None;
+                }
+                _ => {}
+            }
+        }
         match outcome {
             Outcome::Cancelled => m.push_log(Tone::Warn, format!("{} was cancelled.", op.label())),
             Outcome::Failed(error) => {
@@ -611,6 +686,10 @@ impl UiApp for LauncherApp {
         self.model.busy.is_some() || self.worker.in_flight() > 0
     }
 
+    fn run_pending_pick(&mut self, parent: Option<&winit::window::Window>) -> bool {
+        LauncherApp::run_pending_pick(self, parent)
+    }
+
     fn wants_close(&self) -> bool {
         self.model.wants_close
     }
@@ -694,6 +773,7 @@ mod tests {
 
         fn act(&mut self, action: Action) {
             self.app.apply(action);
+            self.app.run_pending_pick(None);
             self.settle();
         }
 
@@ -1152,6 +1232,66 @@ mod tests {
         h.app.set_folder_picker(|_| None);
         h.act(Action::BrowseGameDir);
         assert!(h.state.lock().unwrap().saved_settings.is_empty());
+    }
+
+    #[test]
+    fn browse_queues_the_picker_and_runs_it_only_from_run_pending_pick() {
+        let mut h = Harness::new();
+        let calls = Arc::new(Mutex::new(0usize));
+        let seen = Arc::clone(&calls);
+        h.app.set_folder_picker(move |_| {
+            *seen.lock().unwrap() += 1;
+            Some(PathBuf::from("/picked"))
+        });
+        h.app.apply(Action::BrowseGameDir);
+        h.app.apply(Action::BrowseInstallDir);
+        assert_eq!(*calls.lock().unwrap(), 0, "apply never opens a dialog");
+        assert!(h.app.run_pending_pick(None));
+        h.settle();
+        assert_eq!(*calls.lock().unwrap(), 1, "a second click in the same frame is dropped");
+        assert_eq!(h.m().settings.game_dir, Some(PathBuf::from("/picked")));
+        assert!(!h.app.run_pending_pick(None));
+    }
+
+    #[test]
+    fn game_dir_refusal_is_kept_on_the_model_until_a_valid_pick() {
+        let mut h = Harness::new();
+        h.state.lock().unwrap().fail = Some("set_settings");
+        h.act(Action::SelectGameDir(PathBuf::from("/not-d2r")));
+        assert_eq!(
+            h.m().game_dir_error.as_deref(),
+            Some("refused: set_settings refused")
+        );
+        h.state.lock().unwrap().fail = None;
+        h.act(Action::SelectGameDir(PathBuf::from("/d2r")));
+        assert_eq!(h.m().game_dir_error, None);
+        assert_eq!(h.m().settings.game_dir, Some(PathBuf::from("/d2r")));
+
+        h.state.lock().unwrap().fail = Some("set_settings");
+        h.act(Action::SelectGameDir(PathBuf::from("/not-d2r")));
+        assert!(h.m().game_dir_error.is_some());
+        h.act(Action::SetInstallDir(PathBuf::from("/other")));
+        assert!(h.m().game_dir_error.is_some(), "other saves keep the game folder error");
+        h.state.lock().unwrap().fail = None;
+        h.act(Action::Refresh);
+        assert_eq!(h.m().game_dir_error, None);
+    }
+
+    #[test]
+    fn overlapping_actions_while_saving_game_dir_preserve_the_inline_error() {
+        let mut h = Harness::new();
+        h.state.lock().unwrap().fail = Some("set_settings");
+        h.app.apply(Action::SelectGameDir(PathBuf::from("/not-d2r")));
+        assert!(h.m().busy.is_some());
+        // While the first SaveSettings is still running, overlapping actions are refused and must not
+        // clobber `saving_game_dir` or drop the inline error.
+        h.app.apply(Action::SelectGameDir(PathBuf::from("/second")));
+        h.app.apply(Action::Refresh);
+        h.settle();
+        assert_eq!(
+            h.m().game_dir_error.as_deref(),
+            Some("refused: set_settings refused")
+        );
     }
 
     #[test]

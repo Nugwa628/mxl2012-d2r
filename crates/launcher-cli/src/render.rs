@@ -76,19 +76,24 @@ pub fn status(s: &Status) -> String {
                 .map_or(String::new(), |b| format!(" (version {}, build {})", b.version, b.build));
             let _ = writeln!(t, "Diablo II: Resurrected: {}{build}", d.path.display());
         }
-        None => {
-            let _ = writeln!(t, "Diablo II: Resurrected: not found");
-        }
+        None => match &s.d2r_error {
+            Some(error) => {
+                let _ = writeln!(t, "Diablo II: Resurrected: invalid ({error})");
+            }
+            None => {
+                let _ = writeln!(t, "Diablo II: Resurrected: not found");
+            }
+        },
     }
     if let Some(sign_in) = &s.sign_in {
         let verdict = match sign_in.verdict {
-            SignInVerdict::Valid => "valid",
+            SignInVerdict::Valid => "verified",
             SignInVerdict::Expired => "expired",
             SignInVerdict::ClockSkew => "clock skew",
             SignInVerdict::Missing => "missing",
             SignInVerdict::Unknown => "unknown",
         };
-        let _ = writeln!(t, "Battle.net sign-in: {verdict} ({})", sign_in.message);
+        let _ = writeln!(t, "D2R ownership: {verdict} ({})", sign_in.message);
     }
     let _ = writeln!(t, "Game running: {}", if s.game_running { "yes" } else { "no" });
     if let Some(reason) = launcher_core::ops::play_blocked(s) {
@@ -321,4 +326,54 @@ pub fn manifest_check(r: &VerifyManifestReport) -> String {
         let _ = writeln!(t, "  {problem}");
     }
     t
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use launcher_core::types::SignInInfo;
+
+    fn base_status() -> Status {
+        Status {
+            launcher_version: "0.1.0".into(),
+            product_id: "example-mod".into(),
+            display_name: "Example Mod".into(),
+            site: "https://example.invalid/".into(),
+            channel: "stable".into(),
+            install_dir: "/opt/example/inst".into(),
+            installed_version: None,
+            foreign_install: false,
+            available: None,
+            offline_reason: None,
+            launcher_update: None,
+            d2r: None,
+            d2r_error: None,
+            sign_in: None,
+            game_running: false,
+        }
+    }
+
+    fn sign_in(verdict: SignInVerdict, message: &str) -> Option<SignInInfo> {
+        Some(SignInInfo { verdict, account_ts: None, age_days: None, message: message.into() })
+    }
+
+    #[test]
+    fn valid_sign_in_renders_as_verified_d2r_ownership() {
+        let s = Status { sign_in: sign_in(SignInVerdict::Valid, "signed in 2 days ago"), ..base_status() };
+        assert!(status(&s).contains("D2R ownership: verified (signed in 2 days ago)"));
+    }
+
+    #[test]
+    fn missing_sign_in_renders_as_missing_d2r_ownership() {
+        let s = Status { sign_in: sign_in(SignInVerdict::Missing, "no cookie"), ..base_status() };
+        let text = status(&s);
+        assert!(text.contains("D2R ownership: missing (no cookie)") && !text.contains("Battle.net sign-in"), "{text}");
+    }
+
+    #[test]
+    fn rejected_d2r_folder_renders_the_refusal_reason() {
+        let s = Status { d2r_error: Some("/x is not a Diablo II: Resurrected folder".into()), ..base_status() };
+        assert!(status(&s).contains("Diablo II: Resurrected: invalid (/x is not a Diablo II: Resurrected folder)"));
+        assert!(status(&base_status()).contains("Diablo II: Resurrected: not found"));
+    }
 }

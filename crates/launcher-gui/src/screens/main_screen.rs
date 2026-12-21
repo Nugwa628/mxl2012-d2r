@@ -596,6 +596,7 @@ mod tests {
             d2r: None,
             sign_in: None,
             game_running: false,
+            d2r_error: None,
         });
         model
     }
@@ -648,7 +649,7 @@ mod tests {
                 rows,
                 vec![
                     ("Diablo II: Resurrected 3.4.95032".into(), theme::PARCHMENT),
-                    ("Battle.net sign-in: Ready".into(), theme::OK),
+                    ("D2R ownership: Verified".into(), theme::OK),
                     (
                         "Installed: 1.2.0  \u{00b7}  Native Linux".into(),
                         theme::PARCHMENT
@@ -671,7 +672,7 @@ mod tests {
             online_rows,
             vec![
                 ("Diablo II: Resurrected 3.4.95032".into(), theme::PARCHMENT),
-                ("Battle.net sign-in: Ready".into(), theme::OK),
+                ("D2R ownership: Verified".into(), theme::OK),
                 (
                     "Installed: 1.2.0  \u{00b7}  Up to date".into(),
                     theme::PARCHMENT
@@ -684,7 +685,7 @@ mod tests {
             offline_rows,
             vec![
                 ("Diablo II: Resurrected 3.4.95032".into(), theme::PARCHMENT),
-                ("Battle.net sign-in: Ready".into(), theme::OK),
+                ("D2R ownership: Verified".into(), theme::OK),
                 ("Installed: 1.2.0".into(), theme::PARCHMENT),
             ]
         );
@@ -717,7 +718,7 @@ mod tests {
             vec![
                 ("Diablo II: Resurrected 3.4.95032".into(), theme::PARCHMENT),
                 (
-                    "Battle.net sign-in: no cookie found (open Settings)".into(),
+                    "D2R ownership: no cookie found (open Settings)".into(),
                     theme::WARN
                 ),
                 (

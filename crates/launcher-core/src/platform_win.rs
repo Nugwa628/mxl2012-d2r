@@ -13,6 +13,8 @@ use crate::types::{D2rInstall, LaunchCommand};
 
 /// `DisplayName` of the Battle.net uninstall entry of the game.
 pub const D2R_DISPLAY_NAME: &str = "Diablo II Resurrected";
+/// The same name with the colon, as other launchers and stores write it.
+pub const D2R_DISPLAY_NAME_COLON: &str = "Diablo II: Resurrected";
 /// Default install folders probed after the registry and Steam.
 pub const DEFAULT_INSTALL_DIRS: &[&str] =
     &[r"C:\Program Files (x86)\Diablo II Resurrected", r"C:\Program Files\Diablo II Resurrected"];
@@ -126,11 +128,134 @@ pub fn game_dirs_for(install_dir: &Path, local_app_data: Option<&Path>) -> Vec<G
 
 /// Value of an uninstall entry: its install folder when `display_name` is the game's, trimmed of quotes and separators.
 pub fn uninstall_install_location(display_name: &str, install_location: &str) -> Option<PathBuf> {
-    if !display_name.trim().eq_ignore_ascii_case(D2R_DISPLAY_NAME) {
+    let name = display_name.trim();
+    if !name.eq_ignore_ascii_case(D2R_DISPLAY_NAME) && !name.eq_ignore_ascii_case(D2R_DISPLAY_NAME_COLON) {
         return None;
     }
     let location = install_location.trim().trim_matches('"').trim_end_matches(['\\', '/']);
     (!location.is_empty()).then(|| PathBuf::from(location))
+}
+
+/// Pushes `path` unless an entry equal ignoring case and separator style is already there.
+fn push_unique(out: &mut Vec<PathBuf>, path: PathBuf) {
+    let key = normalize_win_path(&path.to_string_lossy());
+    if !out.iter().any(|p| normalize_win_path(&p.to_string_lossy()) == key) {
+        out.push(path);
+    }
+}
+
+/// Returns the upper-case drive letter of a plain absolute local Windows path (`C:\...` or `C:/...`).
+fn plain_drive_letter(s: &str) -> Option<char> {
+    let mut chars = s.chars();
+    let drive = chars.next()?;
+    let colon = chars.next()?;
+    let sep = chars.next()?;
+    (drive.is_ascii_alphabetic() && colon == ':' && (sep == '\\' || sep == '/')).then(|| drive.to_ascii_uppercase())
+}
+
+/// Returns the upper-case drive letter of an absolute local Windows path (`C:\...`, `C:/...`, or `\\?\C:\...`).
+fn local_drive_letter(path_text: &str) -> Option<char> {
+    let s = path_text.strip_prefix(r"\\?\").or_else(|| path_text.strip_prefix("//?/")).unwrap_or(path_text);
+    plain_drive_letter(s)
+}
+
+/// True when `path` is an absolute local Windows path whose drive letter is in `fixed_drives`.
+pub fn is_on_fixed_drive(path: &Path, fixed_drives: &[char]) -> bool {
+    let Some(drive) = local_drive_letter(&path.to_string_lossy()) else {
+        return false;
+    };
+    fixed_drives.iter().any(|d| d.to_ascii_uppercase() == drive)
+}
+
+/// Cleaned absolute local Windows directory path from Battle.net config.
+///
+/// Rejects empty strings, UNC paths, relative / drive-relative paths, and `..` traversal, and preserves drive roots (`D:\`).
+fn clean_local_win_dir(value: &str) -> Option<String> {
+    let cleaned = value.trim().trim_matches('"').trim();
+    let stripped = cleaned.strip_prefix(r"\\?\").or_else(|| cleaned.strip_prefix("//?/")).unwrap_or(cleaned);
+    if plain_drive_letter(stripped).is_none() {
+        return None;
+    }
+    let rest = &stripped[3..];
+    if rest.split(['\\', '/']).any(|seg| seg == "..") {
+        return None;
+    }
+    let trimmed = stripped.trim_end_matches(['\\', '/']);
+    if trimmed.len() == 2 {
+        Some(format!(r"{trimmed}\"))
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+/// The game folder under a Battle.net `DefaultInstallPath`: the path itself when it already names the game.
+fn bnet_default_install_dir(base: &str) -> Option<PathBuf> {
+    let base = clean_local_win_dir(base)?;
+    if base.ends_with('\\') {
+        return Some(PathBuf::from(format!("{base}{D2R_DISPLAY_NAME}")));
+    }
+    let last = base.rsplit(['\\', '/']).next().unwrap_or(&base).trim();
+    if last.eq_ignore_ascii_case(D2R_DISPLAY_NAME) || last.eq_ignore_ascii_case(D2R_DISPLAY_NAME_COLON) {
+        Some(PathBuf::from(base))
+    } else {
+        Some(PathBuf::from(format!(r"{base}\{D2R_DISPLAY_NAME}")))
+    }
+}
+
+/// Install folders named by the text of `%APPDATA%\Battle.net\Battle.net.config`; empty on invalid JSON or missing keys.
+///
+/// Reads `Client.Install.DefaultInstallPath` (and a top-level `DefaultInstallPath`) as a library folder that holds
+/// `Diablo II Resurrected`, and `Games.osi.InstallPath` as the game folder itself.
+pub fn parse_bnet_config_install_dirs(json: &str) -> Vec<PathBuf> {
+    let Ok(root) = serde_json::from_str::<serde_json::Value>(json.trim_start_matches('\u{feff}')) else {
+        return Vec::new();
+    };
+    let text = |v: Option<&serde_json::Value>| v.and_then(|v| v.as_str()).map(str::to_owned);
+    let mut out = Vec::new();
+    let defaults = [
+        text(root.pointer("/Client/Install/DefaultInstallPath")),
+        text(root.get("DefaultInstallPath")),
+    ];
+    for base in defaults.into_iter().flatten() {
+        if let Some(dir) = bnet_default_install_dir(&base) {
+            push_unique(&mut out, dir);
+        }
+    }
+    if let Some(dir) = text(root.pointer("/Games/osi/InstallPath")).as_deref().and_then(clean_local_win_dir) {
+        push_unique(&mut out, PathBuf::from(dir));
+    }
+    out
+}
+
+/// Upper-cased `A`-`Z` drive letters without duplicates, in order.
+fn drive_letters(drives: &[char]) -> Vec<char> {
+    let mut out: Vec<char> = Vec::new();
+    for letter in drives.iter().map(char::to_ascii_uppercase).filter(char::is_ascii_uppercase) {
+        if !out.contains(&letter) {
+            out.push(letter);
+        }
+    }
+    out
+}
+
+/// Common D2R install folders on each given drive letter.
+pub fn drive_candidate_dirs(drives: &[char]) -> Vec<PathBuf> {
+    const TAILS: &[&str] = &[
+        r"Program Files (x86)\Diablo II Resurrected",
+        r"Program Files\Diablo II Resurrected",
+        r"Games\Diablo II Resurrected",
+        r"Battle.net\Diablo II Resurrected",
+        r"Blizzard\Diablo II Resurrected",
+        r"Diablo II Resurrected",
+    ];
+    drive_letters(drives).into_iter().flat_map(|d| TAILS.iter().map(move |t| PathBuf::from(format!(r"{d}:\{t}")))).collect()
+}
+
+/// Common Steam root folders on each given drive letter.
+pub fn drive_steam_roots(drives: &[char]) -> Vec<PathBuf> {
+    const TAILS: &[&str] =
+        &[r"Program Files (x86)\Steam", "Steam", "SteamLibrary", r"Games\Steam", r"Games\SteamLibrary"];
+    drive_letters(drives).into_iter().flat_map(|d| TAILS.iter().map(move |t| PathBuf::from(format!(r"{d}:\{t}")))).collect()
 }
 
 /// `(folder, source)` candidates in priority order from per-source folder lists; the defaults come last.
@@ -141,6 +266,26 @@ pub fn candidate_roots(registry: Vec<PathBuf>, steam: Vec<PathBuf>) -> Vec<(Path
         .chain(steam.into_iter().map(|p| (p, "steam")))
         .chain(DEFAULT_INSTALL_DIRS.iter().map(|d| (PathBuf::from(d), "default")))
         .collect()
+}
+
+/// [`candidate_roots`] with the Battle.net config folders after the registry and the per-drive defaults after the built-in ones.
+///
+/// Duplicates (ignoring case and separator style) are dropped; the first source of a folder wins.
+pub fn candidate_roots_with_extras(
+    registry: Vec<PathBuf>,
+    bnet_config: Vec<PathBuf>,
+    steam: Vec<PathBuf>,
+    drives: &[char],
+) -> Vec<(PathBuf, &'static str)> {
+    let defaults = DEFAULT_INSTALL_DIRS.iter().map(PathBuf::from).chain(drive_candidate_dirs(drives));
+    let all = registry
+        .into_iter()
+        .map(|p| (p, "registry"))
+        .chain(bnet_config.into_iter().map(|p| (p, "battle.net")))
+        .chain(steam.into_iter().map(|p| (p, "steam")))
+        .chain(defaults.map(|p| (p, "default")));
+    let mut seen = std::collections::HashSet::new();
+    all.filter(|(p, _)| seen.insert(normalize_win_path(&p.to_string_lossy()))).collect()
 }
 
 /// `ACCOUNT_TS` from the registry value forms Battle.net uses: a decimal string or a 32/64-bit number.
@@ -191,6 +336,7 @@ mod sys {
 
     use windows_registry::{Key, Type, CURRENT_USER, LOCAL_MACHINE};
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
     use windows_sys::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
@@ -198,8 +344,8 @@ mod sys {
     use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION};
 
     use super::{
-        candidate_roots, game_dirs_for, image_belongs_to_game, is_game_exe, parse_account_ts_string,
-        uninstall_install_location,
+        candidate_roots_with_extras, drive_steam_roots, game_dirs_for, image_belongs_to_game, is_game_exe, is_on_fixed_drive,
+        parse_account_ts_string, parse_bnet_config_install_dirs, uninstall_install_location,
     };
     use crate::error::{Error, Result};
     use crate::steam;
@@ -211,6 +357,7 @@ mod sys {
     const UNINSTALL_KEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
     const OSI_KEY: &str = r"Software\Blizzard Entertainment\Battle.net\Launch Options\OSI";
     const SW_SHOWNORMAL: i32 = 1;
+    const DRIVE_FIXED: u32 = 3;
 
     // Declared here because windows-sys gates it behind a feature the workspace does not request for this crate.
     #[link(name = "shell32")]
@@ -245,14 +392,53 @@ mod sys {
         found
     }
 
-    pub fn steam_paths() -> Vec<PathBuf> {
-        let Some(key) = open_view(CURRENT_USER, r"Software\Valve\Steam", 0) else { return Vec::new() };
-        let Ok(root) = key.get_string("SteamPath") else { return Vec::new() };
-        steam::find_d2r_in_steam_root(Path::new(root.trim()))
+    /// Letters of the local fixed drives only; removable, optical and network drives are never probed.
+    pub fn fixed_drives() -> Vec<char> {
+        // SAFETY: plain call without arguments.
+        let mask = unsafe { GetLogicalDrives() };
+        ('A'..='Z')
+            .enumerate()
+            .filter(|(bit, _)| mask & (1 << bit) != 0)
+            .map(|(_, letter)| letter)
+            .filter(|letter| {
+                let root: Vec<u16> = format!(r"{letter}:\").encode_utf16().chain(std::iter::once(0)).collect();
+                // SAFETY: `root` is NUL-terminated and outlives the call.
+                unsafe { GetDriveTypeW(root.as_ptr()) == DRIVE_FIXED }
+            })
+            .collect()
+    }
+
+    pub fn bnet_config_paths() -> Vec<PathBuf> {
+        let Some(appdata) = std::env::var_os("APPDATA") else { return Vec::new() };
+        let config = Path::new(&appdata).join("Battle.net").join("Battle.net.config");
+        std::fs::read(config).map_or_else(|_| Vec::new(), |bytes| parse_bnet_config_install_dirs(&String::from_utf8_lossy(&bytes)))
+    }
+
+    pub fn steam_paths(drives: &[char]) -> Vec<PathBuf> {
+        let mut roots = Vec::new();
+        if let Some(key) = open_view(CURRENT_USER, r"Software\Valve\Steam", 0) {
+            if let Ok(root) = key.get_string("SteamPath") {
+                roots.push(PathBuf::from(root.trim()));
+            }
+        }
+        roots.extend(drive_steam_roots(drives));
+        let mut found = Vec::new();
+        for root in roots.iter().filter(|r| is_on_fixed_drive(r, drives) && r.is_dir()) {
+            for dir in steam::find_d2r_in_steam_root_filtered(root, |lib| is_on_fixed_drive(lib, drives)) {
+                if is_on_fixed_drive(&dir, drives) && !found.contains(&dir) {
+                    found.push(dir);
+                }
+            }
+        }
+        found
     }
 
     pub fn candidates() -> Vec<(PathBuf, &'static str)> {
-        candidate_roots(registry_paths(), steam_paths())
+        let drives = fixed_drives();
+        candidate_roots_with_extras(registry_paths(), bnet_config_paths(), steam_paths(&drives), &drives)
+            .into_iter()
+            .filter(|(path, _)| is_on_fixed_drive(path, &drives))
+            .collect()
     }
 
     pub fn account_ts() -> Option<i64> {

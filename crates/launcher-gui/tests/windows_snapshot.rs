@@ -72,6 +72,7 @@ impl WindowsPreviewBackend {
                 message: "Signed in to Battle.net today.".into(),
             }),
             game_running: false,
+            d2r_error: None,
         };
         let detection = Detection {
             installs: vec![d2r],

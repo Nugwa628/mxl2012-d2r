@@ -218,6 +218,12 @@ fn linux_auth_card(ui: &mut Ui, m: &mut Model, busy: bool, out: &mut Vec<Action>
     });
 }
 
+const NO_D2R_FOLDER_HINT: &str = "No D2R folder detected \u{2014} use Browse...";
+
+fn d2r_choices_hint(ui: &mut Ui) {
+    ui.add_enabled(false, egui::Label::new(NO_D2R_FOLDER_HINT));
+}
+
 fn game_and_install_card(ui: &mut Ui, m: &mut Model, busy: bool, out: &mut Vec<Action>) {
     let show_legacy_wine = m.show_legacy_wine_controls();
     card(ui, "Game & Installation", |ui| {
@@ -258,6 +264,9 @@ fn game_and_install_card(ui: &mut Ui, m: &mut Model, busy: bool, out: &mut Vec<A
                                 .width(440.0)
                                 .selected_text(selected)
                                 .show_ui(ui, |ui| {
+                                    if choices.is_empty() {
+                                        d2r_choices_hint(ui);
+                                    }
                                     for (path, label) in &choices {
                                         if ui
                                             .selectable_label(current.as_ref() == Some(path), label)
@@ -273,12 +282,16 @@ fn game_and_install_card(ui: &mut Ui, m: &mut Model, busy: bool, out: &mut Vec<A
                             }
                         });
                     });
-                    let info_tone = if current.is_some() {
-                        Tone::Muted
+                    if let Some(err) = m.d2r_error() {
+                        theme::status_line(ui, err, Tone::Error);
                     } else {
-                        Tone::Warn
-                    };
-                    theme::status_line(ui, &m.d2r_info(), info_tone);
+                        let info_tone = if current.is_some() {
+                            Tone::Muted
+                        } else {
+                            Tone::Warn
+                        };
+                        theme::status_line(ui, &m.d2r_info(), info_tone);
+                    }
                 });
                 ui.end_row();
 
@@ -636,6 +649,7 @@ mod tests {
             d2r: None,
             sign_in: None,
             game_running: false,
+            d2r_error: None,
         }
     }
 
@@ -716,6 +730,58 @@ mod tests {
         assert_eq!(model.play_mode(), PlayMode::Offline);
         model.settings.play_mode = Some(PlayMode::Online);
         assert_eq!(model.play_mode(), PlayMode::Online);
+    }
+
+    #[test]
+    fn game_dir_error_renders_under_the_d2r_folder_and_beats_the_generic_line() {
+        let mut model = Model::new(test_brand(), PathBuf::from("/data"), Instant::now());
+        model.sync_edits();
+        let (texts, _) = render_settings(&mut model);
+        assert!(has_text(&texts, "No Diablo II: Resurrected folder found yet"), "{texts:?}");
+
+        model.game_dir_error = Some("That folder does not own Diablo II: Resurrected.".into());
+        let (texts, _) = render_settings(&mut model);
+        assert!(has_text(&texts, "That folder does not own Diablo II: Resurrected."), "{texts:?}");
+        assert!(!has_text(&texts, "No Diablo II: Resurrected folder found yet"), "{texts:?}");
+    }
+
+    #[test]
+    fn status_d2r_error_renders_when_there_is_no_game_dir_error() {
+        let mut model = Model::new(test_brand(), PathBuf::from("/data"), Instant::now());
+        let mut status = test_status(PathBuf::from("/install"));
+        status.d2r_error = Some("Saved D2R folder refused: ownership not verified.".into());
+        model.status = Some(status);
+        model.sync_edits();
+
+        let (texts, _) = render_settings(&mut model);
+        assert!(has_text(&texts, "Saved D2R folder refused: ownership not verified."), "{texts:?}");
+        assert!(!has_text(&texts, "No Diablo II: Resurrected folder found yet"), "{texts:?}");
+
+        model.game_dir_error = Some("Picked folder refused.".into());
+        let (texts, _) = render_settings(&mut model);
+        assert!(has_text(&texts, "Picked folder refused."), "{texts:?}");
+        assert!(!has_text(&texts, "Saved D2R folder refused"), "{texts:?}");
+    }
+
+    #[test]
+    fn empty_d2r_choices_show_a_disabled_browse_hint() {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(400.0, 200.0))),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(raw, |ui| {
+            d2r_choices_hint(ui);
+        });
+        output.textures_delta.clear();
+        let mut texts = Vec::new();
+        let mut max_right = 0.0_f32;
+        for clipped in &output.shapes {
+            collect_shape_texts(&clipped.shape, &mut texts, &mut max_right);
+        }
+        assert!(has_text(&texts, "No D2R folder detected"), "{texts:?}");
+        assert!(has_text(&texts, "use Browse..."), "{texts:?}");
     }
 
     #[test]

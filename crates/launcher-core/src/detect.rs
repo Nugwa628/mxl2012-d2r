@@ -47,15 +47,15 @@ fn looks_classic(dir: &Path) -> bool {
     CLASSIC_EXES.iter().any(|n| has_file(dir, n)) && CLASSIC_DATA.iter().any(|n| has_file(dir, n))
 }
 
-/// Accepts a folder holding `D2R.exe`, `Data/` and `.build.info`; returns its `.build.info` data when readable.
+/// Accepts a folder holding `D2R.exe` and `Data/`; `.build.info` is read opportunistically and never required.
 ///
 /// Refuses a classic Diablo II folder. Use [`validate_d2r_dir_for_brand`] to also refuse the brand's protected paths.
 pub fn validate_d2r_dir(dir: &Path) -> Result<Option<D2rBuildInfo>> {
     if !dir.is_dir() {
         return Err(Error::Refused(format!("{} is not a folder", dir.display())));
     }
-    let (exe, data, info) = (has_file(dir, "D2R.exe"), has_dir(dir, "Data"), has_file(dir, ".build.info"));
-    if exe && data && info {
+    let (exe, data) = (has_file(dir, "D2R.exe"), has_dir(dir, "Data"));
+    if exe && data {
         return Ok(read_build_info(dir));
     }
     if !exe && looks_classic(dir) {
@@ -64,11 +64,7 @@ pub fn validate_d2r_dir(dir: &Path) -> Result<Option<D2rBuildInfo>> {
             dir.display()
         )));
     }
-    let missing: Vec<&str> = [(exe, "D2R.exe"), (data, "Data/"), (info, ".build.info")]
-        .iter()
-        .filter(|(ok, _)| !ok)
-        .map(|(_, n)| *n)
-        .collect();
+    let missing: Vec<&str> = [(exe, "D2R.exe"), (data, "Data/")].iter().filter(|(ok, _)| !ok).map(|(_, n)| *n).collect();
     Err(Error::Refused(format!(
         "{} is not a Diablo II: Resurrected folder (missing {})",
         dir.display(),
@@ -76,9 +72,9 @@ pub fn validate_d2r_dir(dir: &Path) -> Result<Option<D2rBuildInfo>> {
     )))
 }
 
-/// [`validate_d2r_dir`] that first refuses any folder matching `brand.protected_paths`.
+/// [`validate_d2r_dir`] that first refuses a folder the brand protects (see [`is_protected_d2r_dir`]).
 pub fn validate_d2r_dir_for_brand(dir: &Path, brand: &Brand) -> Result<Option<D2rBuildInfo>> {
-    if is_protected(dir, brand) {
+    if is_protected_d2r_dir(dir, brand) {
         return Err(Error::Refused(format!("{} is a protected folder", dir.display())));
     }
     validate_d2r_dir(dir)
@@ -93,17 +89,64 @@ fn norm_path_text(s: &str) -> String {
     t.trim_end_matches('/').to_string()
 }
 
-/// True when `dir`, or the target it resolves to, is or lies inside one of `brand.protectedPaths` (case-insensitive).
-///
-/// An entry matches as a run of whole path components anywhere in the path, so both absolute folders and bare names work.
-pub fn is_protected(dir: &Path, brand: &Brand) -> bool {
+/// Normalised texts of `dir` as given (dot segments resolved) and of the target it resolves to.
+fn path_texts(dir: &Path) -> Vec<String> {
     let mut texts = vec![norm_path_text(&lexical_normalize(dir).to_string_lossy())];
     if let Ok(real) = dir.canonicalize() {
         texts.push(norm_path_text(&real.to_string_lossy()));
     }
-    brand.protected_paths.iter().map(|p| norm_path_text(p)).filter(|p| !p.is_empty()).any(|p| {
-        let needle = format!("/{}/", p.trim_start_matches('/'));
-        texts.iter().any(|t| format!("/{}/", t.trim_start_matches('/')).contains(&needle))
+    texts
+}
+
+/// True for an entry that names more than one folder level, a root or an environment variable.
+fn is_path_entry(entry: &str) -> bool {
+    entry.contains(['/', '\\', '%'])
+}
+
+/// Normalised forms of a protected entry: the literal text and, for a leading `%VAR%`, its expansion when `VAR` is set.
+fn entry_forms(entry: &str) -> Vec<String> {
+    let mut forms = vec![norm_path_text(entry)];
+    let trimmed = entry.trim();
+    if let Some((var, rest)) = trimmed.strip_prefix('%').and_then(|r| r.split_once('%')) {
+        if let Some(value) = std::env::var(var).ok().filter(|v| !v.trim().is_empty()) {
+            let base = value.trim().trim_end_matches(['\\', '/']);
+            let tail = rest.trim_start_matches(['\\', '/']);
+            let joined = if tail.is_empty() { base.to_string() } else { format!("{base}/{tail}") };
+            forms.push(norm_path_text(&joined));
+        }
+    }
+    forms.retain(|f| !f.is_empty());
+    forms
+}
+
+/// True when the whole-component run `entry` (normalised) occurs anywhere in one of `texts`.
+fn run_matches(texts: &[String], entry: &str) -> bool {
+    let needle = format!("/{}/", entry.trim_start_matches('/'));
+    texts.iter().any(|t| format!("/{}/", t.trim_start_matches('/')).contains(&needle))
+}
+
+/// True when `dir`, or the target it resolves to, is or lies inside one of `brand.protectedPaths` (case-insensitive).
+///
+/// An entry matches as a run of whole path components anywhere in the path, so both absolute folders and bare names work.
+pub fn is_protected(dir: &Path, brand: &Brand) -> bool {
+    let texts = path_texts(dir);
+    brand.protected_paths.iter().flat_map(|p| entry_forms(p)).any(|p| run_matches(&texts, &p))
+}
+
+/// Like [`is_protected`], but a bare single-folder-name entry only counts when it is the folder's own name.
+///
+/// Entries with a separator, a root or `%VAR%` still match anywhere in the path, so folders below them stay refused.
+/// A game folder merely inside a folder named like a bare entry (`Diablo II\Diablo II Resurrected`) is not protected.
+pub fn is_protected_d2r_dir(dir: &Path, brand: &Brand) -> bool {
+    let texts = path_texts(dir);
+    let leaves: Vec<&str> = texts.iter().filter_map(|t| t.rsplit('/').next()).collect();
+    brand.protected_paths.iter().any(|entry| {
+        if is_path_entry(entry) {
+            entry_forms(entry).iter().any(|f| run_matches(&texts, f))
+        } else {
+            let name = norm_path_text(entry);
+            !name.is_empty() && leaves.iter().any(|leaf| *leaf == name)
+        }
     })
 }
 

@@ -253,10 +253,26 @@ impl Launcher {
         }
     }
 
-    fn explicit_install(&self) -> Option<D2rInstall> {
+    fn explicit_install_result(&self) -> Option<Result<D2rInstall>> {
         let (path, source) = self.game_dir_setting()?;
-        let build_info = detect::validate_d2r_dir_for_brand(&path, &self.brand).ok()?;
-        Some(D2rInstall { path, source: source.to_string(), build_info })
+        Some(detect::validate_d2r_dir_for_brand(&path, &self.brand).map(|build_info| D2rInstall {
+            path,
+            source: source.to_string(),
+            build_info,
+        }))
+    }
+
+    fn explicit_install(&self) -> Option<D2rInstall> {
+        self.explicit_install_result().and_then(Result::ok)
+    }
+
+    /// The chosen D2R folder plus why an explicit one was rejected; a rejected one is never replaced by detection.
+    fn d2r_selection(&self) -> (Option<D2rInstall>, Option<String>) {
+        match self.explicit_install_result() {
+            Some(Ok(install)) => (Some(install), None),
+            Some(Err(error)) => (None, Some(error.to_string())),
+            None => (self.detect_installs().into_iter().next(), None),
+        }
     }
 
     fn detect_installs(&self) -> Vec<D2rInstall> {
@@ -274,10 +290,7 @@ impl Launcher {
 
     /// The chosen D2R folder: an explicit setting wins and is never replaced by a detected one.
     fn effective_d2r(&self) -> Option<D2rInstall> {
-        if self.game_dir_setting().is_some() {
-            return self.explicit_install();
-        }
-        self.detect_installs().into_iter().next()
+        self.d2r_selection().0
     }
 
     pub fn detect(&self) -> Detection {
@@ -353,7 +366,8 @@ impl Launcher {
 
     /// `net` asks the site for the channel; failures land in `Status::offline_reason`.
     pub fn status(&self, net: bool) -> Result<Status> {
-        let mut status = self.base_status(&self.install_dir(), self.effective_d2r());
+        let (d2r, d2r_error) = self.d2r_selection();
+        let mut status = self.base_status(&self.install_dir(), d2r, d2r_error);
         if !net {
             return Ok(status);
         }
@@ -380,7 +394,7 @@ impl Launcher {
     }
 
     /// Everything of `Status` that needs no network.
-    fn base_status(&self, install_dir: &Path, d2r: Option<D2rInstall>) -> Status {
+    fn base_status(&self, install_dir: &Path, d2r: Option<D2rInstall>, d2r_error: Option<String>) -> Status {
         let platform = platform::current();
         let marker = state::read_marker(install_dir).ok().flatten();
         let ours = marker.filter(|m| m.made_by == self.brand.product_id);
@@ -413,6 +427,7 @@ impl Launcher {
             launcher_update: None,
             sign_in: platform.sign_in_info(&sign_in_request),
             d2r,
+            d2r_error,
             game_running: platform.game_running(install_dir),
         }
     }
@@ -523,7 +538,7 @@ impl Launcher {
         }
         let build_info = detect::validate_d2r_dir_for_brand(&req.d2r_dir, &self.brand)?;
         let d2r = D2rInstall { path: req.d2r_dir.clone(), source: "request".to_string(), build_info };
-        let status = self.base_status(&req.install_dir, Some(d2r));
+        let status = self.base_status(&req.install_dir, Some(d2r), None);
         if let Some(reason) = play_blocked(&status) {
             return Err(Error::Refused(reason));
         }
@@ -577,7 +592,7 @@ impl Launcher {
             return Err(Error::Refused("no Diablo II: Resurrected folder selected".to_string()));
         }
         detect::validate_d2r_dir_for_brand(&req.d2r_dir, &self.brand)?;
-        let status = self.base_status(&req.install_dir, None);
+        let status = self.base_status(&req.install_dir, None, None);
         if status.foreign_install {
             return Err(Error::Refused("the install folder belongs to another product".to_string()));
         }
@@ -743,6 +758,11 @@ impl Launcher {
         };
         if let Some(mode) = settings.play_mode {
             self.realm_for(mode)?;
+        }
+        if let Some(path) = &settings.game_dir {
+            if settings.game_dir != self.state.settings.game_dir {
+                detect::validate_d2r_dir_for_brand(path, &self.brand)?;
+            }
         }
         self.state.settings = settings;
         state::save_state(&self.data_dir, &self.state)

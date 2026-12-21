@@ -692,6 +692,9 @@ pub struct Status {
     pub offline_reason: Option<String>,
     pub launcher_update: Option<LauncherEntry>,
     pub d2r: Option<D2rInstall>,
+    /// Validation error when an explicit or saved `game_dir` was rejected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub d2r_error: Option<String>,
     pub sign_in: Option<SignInInfo>,
     pub game_running: bool,
 }

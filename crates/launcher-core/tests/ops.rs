@@ -692,6 +692,57 @@ fn settings_persist_and_are_validated() {
 }
 
 #[test]
+fn set_settings_refuses_a_new_invalid_game_dir_and_keeps_the_saved_one() {
+    let env = Env::new("settings-game-dir");
+    let mut launcher = env.open_with(Options { game_dir: None, ..env.options() });
+    launcher.set_settings(Settings { game_dir: Some(env.d2r.clone()), ..launcher.settings() }).unwrap();
+
+    let wrong = env.s.path("not-d2r");
+    fs::create_dir_all(&wrong).unwrap();
+    let error = launcher.set_settings(Settings { game_dir: Some(wrong), ..launcher.settings() }).unwrap_err();
+    assert!(matches!(&error, Error::Refused(m) if m.contains("not a Diablo II")), "{error:?}");
+    assert_eq!(launcher.settings().game_dir, Some(env.d2r.clone()), "a rejected folder leaves the saved one alone");
+    launcher.set_settings(Settings { game_dir: None, ..launcher.settings() }).unwrap();
+    assert_eq!(launcher.settings().game_dir, None, "clearing the folder is never blocked");
+}
+
+#[test]
+fn a_saved_game_dir_that_went_stale_does_not_block_unrelated_settings() {
+    let env = Env::new("settings-stale-game-dir");
+    let mut launcher = env.open_with(Options { game_dir: None, ..env.options() });
+    launcher.set_settings(Settings { game_dir: Some(env.d2r.clone()), ..launcher.settings() }).unwrap();
+    assert!(launcher.status(false).unwrap().d2r.is_some());
+
+    fs::remove_dir_all(&env.d2r).unwrap();
+    launcher.set_settings(Settings { close_after_play: true, ..launcher.settings() }).unwrap();
+    assert!(launcher.settings().close_after_play && launcher.settings().game_dir.is_some());
+
+    let status = launcher.status(false).unwrap();
+    assert!(status.d2r.is_none(), "a stale saved folder is not replaced by detection");
+    assert!(status.d2r_error.as_deref().is_some_and(|m| m.contains("is not a folder")), "{status:?}");
+}
+
+#[test]
+fn status_reports_why_an_explicit_game_dir_was_rejected() {
+    let env = Env::new("status-d2r-error");
+    let launcher = env.open();
+    let status = launcher.status(false).unwrap();
+    assert!(status.d2r.is_some() && status.d2r_error.is_none(), "{status:?}");
+    drop(launcher);
+
+    let unset = env.open_with(Options { game_dir: None, ..env.options() });
+    assert!(unset.status(false).unwrap().d2r_error.is_none());
+    drop(unset);
+
+    let wrong = env.s.path("not-d2r");
+    fs::create_dir_all(&wrong).unwrap();
+    let launcher = env.open_with(Options { game_dir: Some(wrong), ..env.options() });
+    let status = launcher.status(false).unwrap();
+    assert!(status.d2r.is_none());
+    assert!(status.d2r_error.as_deref().is_some_and(|m| m.contains("not a Diablo II")), "{status:?}");
+}
+
+#[test]
 fn self_update_reports_when_no_launcher_is_published() {
     let env = Env::new("self-update");
     env.site.publish(CHANNEL, &Release::new("0.0.1"));

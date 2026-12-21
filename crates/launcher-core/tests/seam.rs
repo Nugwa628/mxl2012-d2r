@@ -593,6 +593,7 @@ fn play_blocked_reports_reasons_in_order() {
         offline_reason: None,
         launcher_update: None,
         d2r: Some(D2rInstall { path: "/opt/example/d2r".into(), source: "settings".into(), build_info: None }),
+        d2r_error: None,
         sign_in: None,
         game_running: false,
     };

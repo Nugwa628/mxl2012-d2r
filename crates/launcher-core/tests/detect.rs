@@ -75,6 +75,17 @@ fn accepts_a_tree_with_unreadable_build_info_content() {
 }
 
 #[test]
+fn accepts_a_d2r_tree_without_build_info() {
+    let dir = tempfile::tempdir().unwrap();
+    fake_d2r(dir.path());
+    fs::remove_file(dir.path().join(".build.info")).unwrap();
+    assert_eq!(detect::validate_d2r_dir(dir.path()).unwrap(), None);
+    let found = detect::detect_from_roots(&[(dir.path(), "default")], &example_brand());
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].build_info, None);
+}
+
+#[test]
 fn file_names_match_case_insensitively() {
     let dir = tempfile::tempdir().unwrap();
     touch(&dir.path().join("d2r.EXE"));
@@ -86,7 +97,7 @@ fn file_names_match_case_insensitively() {
 
 #[test]
 fn each_missing_piece_is_named_in_the_refusal() {
-    for (skip, needle) in [("D2R.exe", "D2R.exe"), ("Data", "Data/"), (".build.info", ".build.info")] {
+    for (skip, needle) in [("D2R.exe", "D2R.exe"), ("Data", "Data/")] {
         let dir = tempfile::tempdir().unwrap();
         fake_d2r(dir.path());
         let target = dir.path().join(skip);
@@ -97,6 +108,7 @@ fn each_missing_piece_is_named_in_the_refusal() {
         }
         let msg = refused(detect::validate_d2r_dir(dir.path()));
         assert!(msg.contains(needle), "'{msg}' lacks '{needle}'");
+        assert!(!msg.contains(".build.info"), "'{msg}' must not demand .build.info");
     }
 }
 
@@ -138,18 +150,54 @@ fn a_d2r_folder_with_classic_leftovers_is_still_accepted() {
 }
 
 #[test]
-fn protected_paths_are_refused_whole_or_by_component_case_insensitively() {
+fn is_protected_matches_any_component_run_case_insensitively() {
     let dir = tempfile::tempdir().unwrap();
     let game = dir.path().join("Official Launcher").join("Saves").join("Diablo II Resurrected");
     fake_d2r(&game);
-    let by_name = brand_with_protected(&["official launcher"]);
-    let msg = refused(detect::validate_d2r_dir_for_brand(&game, &by_name));
-    assert!(msg.contains("protected"), "{msg}");
-    let by_absolute = brand_with_protected(&[&dir.path().join("OFFICIAL LAUNCHER").to_string_lossy()]);
-    assert!(detect::is_protected(&game, &by_absolute));
-    let by_nested = brand_with_protected(&["Official Launcher\\Saves"]);
-    assert!(detect::is_protected(&game, &by_nested));
+    assert!(detect::is_protected(&game, &brand_with_protected(&["official launcher"])));
+    assert!(detect::is_protected(&game, &brand_with_protected(&["diablo ii resurrected"])));
+    assert!(detect::is_protected(&game, &brand_with_protected(&[&dir.path().join("OFFICIAL LAUNCHER").to_string_lossy()])));
+    assert!(detect::is_protected(&game, &brand_with_protected(&["Official Launcher\\Saves"])));
+    assert!(!detect::is_protected(&game, &example_brand()));
+}
+
+#[test]
+fn multi_component_and_rooted_entries_refuse_the_folder_and_everything_below() {
+    let dir = tempfile::tempdir().unwrap();
+    let game = dir.path().join("Official Launcher").join("Saves").join("Diablo II Resurrected");
+    fake_d2r(&game);
+    let rooted = dir.path().join("OFFICIAL LAUNCHER").to_string_lossy().into_owned();
+    for entry in ["Official Launcher\\Saves", "official launcher/saves", rooted.as_str()] {
+        let brand = brand_with_protected(&[entry]);
+        let msg = refused(detect::validate_d2r_dir_for_brand(&game, &brand));
+        assert!(msg.contains("protected"), "{entry}: {msg}");
+        assert!(detect::detect_from_roots(&[(&game, "default")], &brand).is_empty(), "{entry}");
+    }
     assert!(detect::validate_d2r_dir_for_brand(&game, &example_brand()).is_ok());
+}
+
+#[test]
+fn a_bare_entry_refuses_only_a_folder_of_that_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let blocked = dir.path().join("Diablo II");
+    fake_d2r(&blocked);
+    let brand = brand_with_protected(&["diablo ii"]);
+    let msg = refused(detect::validate_d2r_dir_for_brand(&blocked, &brand));
+    assert!(msg.contains("protected"), "{msg}");
+    assert!(detect::detect_from_roots(&[(&blocked, "default")], &brand).is_empty());
+}
+
+#[test]
+fn a_bare_entry_as_parent_does_not_refuse_a_d2r_folder_inside_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let game = dir.path().join("Diablo II").join("Diablo II Resurrected");
+    fake_d2r(&game);
+    let brand = brand_with_protected(&["Diablo II"]);
+    assert!(detect::is_protected(&game, &brand), "is_protected stays strict");
+    assert!(!detect::is_protected_d2r_dir(&game, &brand));
+    assert!(detect::validate_d2r_dir_for_brand(&game, &brand).is_ok());
+    let found = detect::detect_from_roots(&[(&game, "default")], &brand);
+    assert_eq!(found.len(), 1);
 }
 
 #[test]
@@ -158,18 +206,57 @@ fn protection_matches_whole_components_only() {
     let game = dir.path().join("Official Launcher Extras");
     fake_d2r(&game);
     assert!(!detect::is_protected(&game, &brand_with_protected(&["official launcher"])));
+    assert!(!detect::is_protected_d2r_dir(&game, &brand_with_protected(&["official launcher"])));
+}
+
+#[test]
+fn an_env_prefixed_entry_matches_literally_and_after_expansion() {
+    let dir = tempfile::tempdir().unwrap();
+    let game = dir.path().join("ProtectedApp").join("Diablo II Resurrected");
+    fake_d2r(&game);
+    std::env::set_var("LAUNCHER_TEST_PROTECTED_BASE", dir.path());
+    let brand = brand_with_protected(&["%LAUNCHER_TEST_PROTECTED_BASE%\\ProtectedApp"]);
+    assert!(detect::is_protected(&game, &brand));
+    assert!(detect::is_protected_d2r_dir(&game, &brand));
+    assert!(detect::detect_from_roots(&[(&game, "default")], &brand).is_empty());
+
+    std::env::set_var("LAUNCHER_TEST_PROTECTED_TRAILING", format!("{}/", dir.path().display()));
+    let trailing = brand_with_protected(&["%LAUNCHER_TEST_PROTECTED_TRAILING%\\ProtectedApp"]);
+    assert!(detect::is_protected(&game, &trailing));
+    assert!(detect::is_protected_d2r_dir(&game, &trailing));
+
+    let literal = brand_with_protected(&["%LOCALAPPDATA%\\ProtectedApp"]);
+    let literal_game = dir.path().join("%LOCALAPPDATA%").join("ProtectedApp").join("Diablo II Resurrected");
+    fake_d2r(&literal_game);
+    assert!(detect::is_protected_d2r_dir(&literal_game, &literal));
 }
 
 #[cfg(unix)]
 #[test]
 fn a_symlink_into_a_protected_folder_is_refused() {
     let dir = tempfile::tempdir().unwrap();
-    let real = dir.path().join("Protected Folder").join("game");
+    let real = dir.path().join("Protected Folder").join("sub").join("game");
     fake_d2r(&real);
     let link = dir.path().join("innocent");
     std::os::unix::fs::symlink(&real, &link).unwrap();
-    let brand = brand_with_protected(&["protected folder"]);
-    assert!(detect::is_protected(&link, &brand));
+    let bare = brand_with_protected(&["protected folder"]);
+    assert!(detect::is_protected(&link, &bare));
+    let nested = brand_with_protected(&["Protected Folder\\sub"]);
+    assert!(detect::is_protected(&link, &nested));
+    assert!(detect::is_protected_d2r_dir(&link, &nested), "path-run entries refuse symlinks under them");
+    assert!(detect::detect_from_roots(&[(&link, "default")], &nested).is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlink_to_a_folder_with_a_protected_leaf_name_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("Diablo II");
+    fake_d2r(&real);
+    let link = dir.path().join("innocent");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let brand = brand_with_protected(&["Diablo II"]);
+    assert!(detect::is_protected_d2r_dir(&link, &brand));
     assert!(detect::detect_from_roots(&[(&link, "default")], &brand).is_empty());
 }
 
@@ -218,8 +305,10 @@ fn detect_from_roots_skips_classic_and_protected_roots() {
     touch(&classic.join("d2data.mpq"));
     let blocked = dir.path().join("Blocked").join("game");
     fake_d2r(&blocked);
-    let found =
-        detect::detect_from_roots(&[(&classic, "default"), (&blocked, "default")], &brand_with_protected(&["blocked"]));
+    let found = detect::detect_from_roots(
+        &[(&classic, "default"), (&blocked, "default")],
+        &brand_with_protected(&["blocked/game"]),
+    );
     assert!(found.is_empty());
 }
 

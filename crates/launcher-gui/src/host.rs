@@ -284,9 +284,14 @@ impl Host {
             }
         }
         gfx.painter.free_textures(&mut output.textures_delta);
+        let window = Arc::clone(&gfx.window);
 
         if self.title != gfx.window.title() {
             gfx.window.set_title(&self.title);
+        }
+        if self.app.run_pending_pick(Some(&*window)) {
+            window.request_redraw();
+            self.schedule(Duration::ZERO);
         }
         if close || self.app.wants_close() || self.failure.is_some() {
             event_loop.exit();

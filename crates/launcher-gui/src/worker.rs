@@ -687,6 +687,7 @@ pub(crate) mod fake {
             }),
             sign_in: None,
             game_running: false,
+            d2r_error: None,
         }
     }
 

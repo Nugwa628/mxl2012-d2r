@@ -196,6 +196,15 @@ pub fn find_d2r_in_library(library: &Path) -> Option<PathBuf> {
 
 /// D2R folders of every library of one Steam root (the root itself plus those in `libraryfolders.vdf`); unvalidated.
 pub fn find_d2r_in_steam_root(steam_root: &Path) -> Vec<PathBuf> {
+    find_d2r_in_steam_root_filtered(steam_root, |_| true)
+}
+
+/// Like [`find_d2r_in_steam_root`], skipping `steam_root` or any library from `libraryfolders.vdf`
+/// for which `allow_library` returns `false` before touching the filesystem.
+pub fn find_d2r_in_steam_root_filtered(steam_root: &Path, mut allow_library: impl FnMut(&Path) -> bool) -> Vec<PathBuf> {
+    if !allow_library(steam_root) {
+        return Vec::new();
+    }
     let mut libraries = vec![steam_root.to_path_buf()];
     let lists = [
         find_child_ci(steam_root, "steamapps").and_then(|d| find_child_ci(&d, "libraryfolders.vdf")),
@@ -204,7 +213,7 @@ pub fn find_d2r_in_steam_root(steam_root: &Path) -> Vec<PathBuf> {
     for list in lists.into_iter().flatten() {
         let Ok(bytes) = std::fs::read(list) else { continue };
         for library in parse_library_folders(&String::from_utf8_lossy(&bytes)) {
-            if !libraries.contains(&library) {
+            if allow_library(&library) && !libraries.contains(&library) {
                 libraries.push(library);
             }
         }

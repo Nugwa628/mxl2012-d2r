@@ -266,7 +266,7 @@ fn rejects_invalid_classic_and_protected_sources() {
     let protected = tmp.path().join("shared-library/D2R");
     make_d2r(&protected);
     let mut guarded = brand();
-    guarded.protected_paths.push("shared-library".to_string());
+    guarded.protected_paths.push("shared-library/D2R".to_string());
     assert!(matches!(link_or_copy_existing_d2r(&protected, &prefix, false, &guarded), Err(Error::Refused(_))));
     assert!(!prefix_d2r_dir(&prefix).exists());
 }

@@ -4,8 +4,9 @@ use launcher_core::error::Error;
 use launcher_core::launch::SCRUB_ENV;
 use launcher_core::platform::Platform;
 use launcher_core::platform_win::{
-    self, candidate_roots, client_dir_of, image_belongs_to_game, is_game_exe, normalize_win_path, parse_account_ts_string,
-    path_is_under, uninstall_install_location, validate_open_url, GameDirs, Junction,
+    self, candidate_roots, candidate_roots_with_extras, client_dir_of, drive_candidate_dirs, drive_steam_roots,
+    image_belongs_to_game, is_game_exe, is_on_fixed_drive, normalize_win_path, parse_account_ts_string,
+    parse_bnet_config_install_dirs, path_is_under, uninstall_install_location, validate_open_url, GameDirs, Junction,
 };
 use launcher_core::play_win::WinPlatform;
 use launcher_core::types::{LaunchCommand, LaunchConfig, PlayRequest, VerifyDataRequest};
@@ -277,6 +278,180 @@ fn uninstall_entries_match_the_display_name_and_trim_the_location() {
     assert_eq!(loc("Diablo II Resurrected", "  \\ "), None);
     assert_eq!(loc("Diablo II", r"C:\Games\D2"), None);
     assert_eq!(loc("Diablo III", r"C:\Games\D3"), None);
+}
+
+#[test]
+fn uninstall_entries_accept_the_colon_spelling() {
+    let loc = |name: &str, dir: &str| uninstall_install_location(name, dir);
+    assert_eq!(loc("Diablo II: Resurrected", r"C:\Games\D2R"), Some(PathBuf::from(r"C:\Games\D2R")));
+    assert_eq!(loc("  DIABLO II: RESURRECTED ", r#" "D:\Blizzard\D2R\" "#), Some(PathBuf::from(r"D:\Blizzard\D2R")));
+    assert_eq!(loc("Diablo II: Resurrected", "  "), None);
+    assert_eq!(loc("Diablo II: Resurrected Beta", r"C:\Games\D2R"), None);
+}
+
+fn lossy(paths: &[PathBuf]) -> Vec<String> {
+    paths.iter().map(|p| p.to_string_lossy().into_owned()).collect()
+}
+
+#[test]
+fn bnet_config_default_install_path_gets_the_game_folder_appended() {
+    let json = r#"{"Client":{"Install":{"DefaultInstallPath":"D:\\Games\\Battle.net\\","Other":1}},"Games":{"d3":{}}}"#;
+    assert_eq!(lossy(&parse_bnet_config_install_dirs(json)), [r"D:\Games\Battle.net\Diablo II Resurrected"]);
+}
+
+#[test]
+fn bnet_config_reads_the_osi_install_path_and_a_top_level_default() {
+    let json = r#"{"DefaultInstallPath":"E:\\Blizzard","Games":{"osi":{"InstallPath":"F:\\Games\\D2R\\"}}}"#;
+    assert_eq!(
+        lossy(&parse_bnet_config_install_dirs(json)),
+        [r"E:\Blizzard\Diablo II Resurrected", r"F:\Games\D2R"]
+    );
+}
+
+#[test]
+fn bnet_config_path_that_already_names_the_game_is_not_doubled_and_duplicates_collapse() {
+    let json = r#"{"DefaultInstallPath":"\"D:\\Games\\diablo ii: resurrected\"","Client":{"Install":{"DefaultInstallPath":"D:\\Games\\Diablo II: Resurrected"}},"Games":{"osi":{"InstallPath":"D:\\Games\\Diablo II: Resurrected\\"}}}"#;
+    let found = lossy(&parse_bnet_config_install_dirs(json));
+    assert_eq!(found, [r"D:\Games\Diablo II: Resurrected"]);
+    let same = r#"{"Client":{"Install":{"DefaultInstallPath":"D:\\Games"}},"DefaultInstallPath":"d:/games"}"#;
+    assert_eq!(parse_bnet_config_install_dirs(same).len(), 1);
+}
+
+#[test]
+fn bnet_config_bad_input_gives_nothing() {
+    for json in ["", "not json", "{", "{}", r#"{"Client":{}}"#, r#"{"Client":{"Install":{"DefaultInstallPath":""}}}"#,
+        r#"{"Client":{"Install":{"DefaultInstallPath":7}},"Games":{"osi":{"InstallPath":"  "}}}"#, "[1,2]"]
+    {
+        assert!(parse_bnet_config_install_dirs(json).is_empty(), "{json}");
+    }
+}
+
+#[test]
+fn bnet_config_rejects_unsafe_paths_and_preserves_drive_roots() {
+    for json in [
+        r#"{"Client":{"Install":{"DefaultInstallPath":"relative\\games"}}}"#,
+        r#"{"Client":{"Install":{"DefaultInstallPath":"C:Games"}}}"#,
+        r#"{"Client":{"Install":{"DefaultInstallPath":"\\Games"}}}"#,
+        r#"{"Client":{"Install":{"DefaultInstallPath":"\\\\nas\\share\\Games"}}}"#,
+        r#"{"Client":{"Install":{"DefaultInstallPath":"D:\\Games\\..\\Other"}}}"#,
+        r#"{"Games":{"osi":{"InstallPath":"\\\\server\\share\\D2R"}}}"#,
+        r#"{"Games":{"osi":{"InstallPath":"D:\\Games\\..\\D2R"}}}"#,
+        r#"{"Games":{"osi":{"InstallPath":"D:relative"}}}"#,
+    ] {
+        assert!(parse_bnet_config_install_dirs(json).is_empty(), "{json}");
+    }
+    let root = r#"{"Client":{"Install":{"DefaultInstallPath":"D:\\"}},"Games":{"osi":{"InstallPath":"E:\\"}}}"#;
+    assert_eq!(lossy(&parse_bnet_config_install_dirs(root)), [r"D:\Diablo II Resurrected", r"E:\"]);
+}
+
+#[test]
+fn fixed_drive_filter_only_allows_listed_local_drive_paths() {
+    let drives = ['C', 'd'];
+    assert!(is_on_fixed_drive(Path::new(r"C:\Program Files\D2R"), &drives));
+    assert!(is_on_fixed_drive(Path::new(r"d:/Games/D2R"), &drives));
+    assert!(is_on_fixed_drive(Path::new(r"\\?\D:\Games\D2R"), &drives));
+    assert!(!is_on_fixed_drive(Path::new(r"Z:\Network\D2R"), &drives));
+    assert!(!is_on_fixed_drive(Path::new(r"\\nas\share\D2R"), &drives));
+    assert!(!is_on_fixed_drive(Path::new(r"C:relative"), &drives));
+    assert!(!is_on_fixed_drive(Path::new(r"relative\D2R"), &drives));
+    assert!(!is_on_fixed_drive(Path::new(r"C:\Games"), &[]));
+}
+
+#[test]
+fn steam_root_filter_skips_disallowed_libraries_before_probing() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("steam_root");
+    let lib_ok = dir.path().join("lib_ok");
+    let lib_skip = dir.path().join("lib_skip");
+    std::fs::create_dir_all(root.join("steamapps")).unwrap();
+    for lib in [&lib_ok, &lib_skip] {
+        std::fs::create_dir_all(lib.join("steamapps/common/Diablo II Resurrected")).unwrap();
+        std::fs::write(
+            lib.join("steamapps/appmanifest_2536520.acf"),
+            "\"AppState\" { \"name\" \"Diablo II: Resurrected\" \"installdir\" \"Diablo II Resurrected\" }",
+        )
+        .unwrap();
+    }
+    let vdf_path = |p: &Path| p.display().to_string().replace('\\', r"\\");
+    std::fs::write(
+        root.join("steamapps/libraryfolders.vdf"),
+        format!(
+            "\"libraryfolders\" {{ \"0\" {{ \"path\" \"{}\" }} \"1\" {{ \"path\" \"{}\" }} }}",
+            vdf_path(&lib_ok),
+            vdf_path(&lib_skip)
+        ),
+    )
+    .unwrap();
+    let found = launcher_core::steam::find_d2r_in_steam_root_filtered(&root, |p| p != lib_skip);
+    assert_eq!(found, vec![lib_ok.join("steamapps/common/Diablo II Resurrected")]);
+    assert!(launcher_core::steam::find_d2r_in_steam_root_filtered(&root, |_| false).is_empty());
+}
+
+#[test]
+fn drive_candidates_cover_each_drive_in_order_and_uppercase() {
+    let found = lossy(&drive_candidate_dirs(&['d', 'C', 'D', '1']));
+    assert_eq!(
+        found,
+        [
+            r"D:\Program Files (x86)\Diablo II Resurrected",
+            r"D:\Program Files\Diablo II Resurrected",
+            r"D:\Games\Diablo II Resurrected",
+            r"D:\Battle.net\Diablo II Resurrected",
+            r"D:\Blizzard\Diablo II Resurrected",
+            r"D:\Diablo II Resurrected",
+            r"C:\Program Files (x86)\Diablo II Resurrected",
+            r"C:\Program Files\Diablo II Resurrected",
+            r"C:\Games\Diablo II Resurrected",
+            r"C:\Battle.net\Diablo II Resurrected",
+            r"C:\Blizzard\Diablo II Resurrected",
+            r"C:\Diablo II Resurrected",
+        ]
+    );
+    assert!(drive_candidate_dirs(&[]).is_empty());
+}
+
+#[test]
+fn drive_steam_roots_list_the_common_steam_folders() {
+    assert_eq!(
+        lossy(&drive_steam_roots(&['e'])),
+        [
+            r"E:\Program Files (x86)\Steam",
+            r"E:\Steam",
+            r"E:\SteamLibrary",
+            r"E:\Games\Steam",
+            r"E:\Games\SteamLibrary",
+        ]
+    );
+    assert!(drive_steam_roots(&[]).is_empty());
+}
+
+#[test]
+fn extended_candidates_are_registry_bnet_steam_then_defaults_without_duplicates() {
+    let roots = candidate_roots_with_extras(
+        vec![PathBuf::from(r"D:\R")],
+        vec![PathBuf::from(r"E:\B"), PathBuf::from(r"d:\r\")],
+        vec![PathBuf::from(r"F:\S"), PathBuf::from("E:/B")],
+        &['C', 'D'],
+    );
+    let flat: Vec<(String, &str)> = roots.iter().map(|(p, s)| (p.to_string_lossy().into_owned(), *s)).collect();
+    assert_eq!(flat[0], (r"D:\R".to_string(), "registry"));
+    assert_eq!(flat[1], (r"E:\B".to_string(), "battle.net"));
+    assert_eq!(flat[2], (r"F:\S".to_string(), "steam"));
+    assert_eq!(flat[3], (r"C:\Program Files (x86)\Diablo II Resurrected".to_string(), "default"));
+    assert_eq!(flat[4], (r"C:\Program Files\Diablo II Resurrected".to_string(), "default"));
+    assert_eq!(flat[5], (r"C:\Games\Diablo II Resurrected".to_string(), "default"));
+    let mut keys: Vec<String> = flat.iter().map(|(p, _)| normalize_win_path(p)).collect();
+    let total = keys.len();
+    keys.sort();
+    keys.dedup();
+    assert_eq!(keys.len(), total, "{flat:?}");
+    assert_eq!(total, 3 + 2 + 4 + 6, "the two built-in defaults are not repeated by the C: drive list");
+}
+
+#[test]
+fn extended_candidates_without_extras_equal_the_plain_list() {
+    let plain = candidate_roots(vec![PathBuf::from(r"D:\R")], vec![PathBuf::from(r"E:\S")]);
+    assert_eq!(candidate_roots_with_extras(vec![PathBuf::from(r"D:\R")], vec![], vec![PathBuf::from(r"E:\S")], &[]), plain);
 }
 
 #[test]
