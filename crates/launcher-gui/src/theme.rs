@@ -264,6 +264,75 @@ pub fn status_line(ui: &mut Ui, text: &str, tone: Tone) -> egui::Response {
     ui.label(egui::RichText::new(text).color(tone.color()))
 }
 
+/// Pill-shaped sliding toggle switch in the launcher's obsidian/gold palette.
+pub fn toggle_switch(ui: &mut Ui, on: &mut bool, enabled: bool) -> egui::Response {
+    let desired_size = egui::vec2(42.0, 22.0);
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let (rect, mut response) = ui.allocate_exact_size(desired_size, sense);
+    if enabled && response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::Checkbox,
+            enabled,
+            *on,
+            if *on { "On" } else { "Off" },
+        )
+    });
+    if enabled {
+        response = response.on_hover_cursor(CursorIcon::PointingHand);
+    }
+
+    if ui.is_rect_visible(rect) {
+        let how_on = ui.ctx().animate_bool_responsive(response.id, *on);
+        let painter = ui.painter();
+        let radius = rect.height() * 0.5;
+        let hovered = enabled && response.hovered();
+        let (track_fill, border, knob_fill, knob_stroke) = if !enabled {
+            (
+                lerp_color(BG, BRONZE_DIM, how_on),
+                BRONZE_DIM,
+                DIM_GOLD,
+                BRONZE_DIM,
+            )
+        } else {
+            let off_fill = if hovered { SURFACE_HOVER } else { SURFACE };
+            let on_fill = if hovered { lerp_color(ACCENT, GOLD, 0.22) } else { ACCENT };
+            let border = if hovered {
+                GOLD_BRIGHT
+            } else if *on {
+                GOLD
+            } else {
+                BORDER
+            };
+            let knob = if hovered {
+                GOLD_BRIGHT
+            } else {
+                lerp_color(PARCHMENT, GOLD_BRIGHT, how_on)
+            };
+            (lerp_color(off_fill, on_fill, how_on), border, knob, BORDER)
+        };
+
+        painter.rect_filled(rect, radius, track_fill);
+        painter.rect_stroke(rect, radius, Stroke::new(1.25, border), StrokeKind::Inside);
+
+        let knob_r = radius - 3.0;
+        let center_x = egui::lerp((rect.left() + radius)..=(rect.right() - radius), how_on);
+        let center = egui::pos2(center_x, rect.center().y);
+        painter.circle_filled(
+            center + egui::vec2(0.0, 1.0),
+            knob_r,
+            Color32::from_rgba_unmultiplied(0, 0, 0, 110),
+        );
+        painter.circle_filled(center, knob_r, knob_fill);
+        painter.circle_stroke(center, knob_r, Stroke::new(0.75, knob_stroke));
+    }
+
+    response
+}
+
 fn lerp_color(top: Color32, bottom: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);
     let a = top.to_srgba_unmultiplied();
@@ -784,6 +853,12 @@ mod tests {
             ui.horizontal(|ui| {
                 let _ = gothic_nav_pill(ui, "Main", true);
                 let _ = gothic_nav_pill(ui, "Saves", false);
+                let mut off = false;
+                let mut on = true;
+                let _ = toggle_switch(ui, &mut off, true);
+                let _ = toggle_switch(ui, &mut on, true);
+                let _ = toggle_switch(ui, &mut off, false);
+                let _ = toggle_switch(ui, &mut on, false);
             });
             let bar = Rect::from_min_size(egui::pos2(100.0, 470.0), egui::vec2(760.0, 14.0));
             paint_molten_progress_bar(ui.painter(), bar, Some(0.6), true, false, 1.0);

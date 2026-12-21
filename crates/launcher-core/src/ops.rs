@@ -372,8 +372,12 @@ impl Launcher {
             return Ok(status);
         }
         match channel::fetch_release(&Http::new(&self.brand.user_agent)?, &self.site(), &self.channel(), &self.brand, &Cancel::new()) {
-            Ok((_, manifest)) => {
-                status.launcher_update = self.newer_launcher(manifest.launcher.get(platform_key()));
+            Ok((channel_file, manifest)) => {
+                let launcher_entry = channel_file
+                    .launcher
+                    .get(platform_key())
+                    .or_else(|| manifest.launcher.get(platform_key()));
+                status.launcher_update = self.newer_launcher(launcher_entry);
                 status.available = Some(AvailableRelease {
                     version: manifest.version,
                     name: manifest.name,
@@ -663,7 +667,11 @@ impl Launcher {
         let http = Http::new(&self.brand.user_agent)?;
         let site = self.site();
         let entry = match channel::fetch_release(&http, &site, &self.channel(), &self.brand, cancel) {
-            Ok((_, manifest)) => manifest.launcher.get(platform_key()).cloned(),
+            Ok((channel_file, manifest)) => channel_file
+                .launcher
+                .get(platform_key())
+                .or_else(|| manifest.launcher.get(platform_key()))
+                .cloned(),
             Err(Error::SchemaVersion { launcher, .. }) => launcher.map(|entry| *entry),
             Err(error) => return Err(error),
         };

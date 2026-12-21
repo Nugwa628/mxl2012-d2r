@@ -2,8 +2,8 @@ use std::cmp::Ordering;
 
 use launcher_core::brand::Brand;
 use launcher_core::channel::{
-    channel_path, compare_versions, group_objects, installable_from_channel, manifest_from_channel, object_path,
-    parse_channel, resolve_url, site_root,
+    channel_path, compare_versions, group_objects, installable_from_channel, is_valid_version, manifest_from_channel,
+    object_path, parse_channel, resolve_url, site_root,
 };
 use launcher_core::error::Error;
 use launcher_core::manifest::{
@@ -516,7 +516,86 @@ fn the_channel_file_parses() {
     let c = parse_channel(CHANNEL.as_bytes(), &brand()).unwrap();
     assert_eq!(c.version, "0.3.0");
     assert_eq!(c.manifest, "releases/0.3.0/release-manifest.json");
+    assert!(c.launcher.is_empty());
+    assert!(!serde_json::to_string(&c).unwrap().contains("\"launcher\""));
     assert_eq!(channel_path("stable"), "channels/stable.json");
+}
+
+#[test]
+fn channel_file_supports_optional_launcher_block_and_validates_entries() {
+    let mut v: Value = serde_json::from_str(CHANNEL).unwrap();
+    v["launcher"] = json!({
+        "windows-x64": { "version": "1.0.1", "path": "launcher/1.0.1/Example-Mod-Launcher.exe", "size": 2048, "sha256": SHA_A },
+        "linux-x64":   { "version": "1.0.1", "path": "launcher/1.0.1/Example-Mod-Launcher", "size": 1024, "sha256": DLL_SHA }
+    });
+    let c = parse_channel(v.to_string().as_bytes(), &brand()).unwrap();
+    assert_eq!(c.launcher.len(), 2);
+    assert_eq!(c.launcher["linux-x64"].version, "1.0.1");
+
+    let mut bad_ver = v.clone();
+    bad_ver["launcher"]["linux-x64"]["version"] = json!("beta-foo");
+    assert!(matches!(parse_channel(bad_ver.to_string().as_bytes(), &brand()), Err(Error::Manifest(_))));
+
+    let mut bad_path = v.clone();
+    bad_path["launcher"]["linux-x64"]["path"] = json!("../evil");
+    assert!(matches!(parse_channel(bad_path.to_string().as_bytes(), &brand()), Err(Error::UnsafePath(_))));
+
+    let mut bad_sha = v.clone();
+    bad_sha["launcher"]["linux-x64"]["sha256"] = json!("NOTHEX");
+    assert!(matches!(parse_channel(bad_sha.to_string().as_bytes(), &brand()), Err(Error::Manifest(_))));
+
+    let mut bad_platform = v.clone();
+    bad_platform["launcher"]["../bad"] = json!({ "version": "1.0.1", "path": "launcher/x", "size": 1, "sha256": SHA_A });
+    assert!(matches!(parse_channel(bad_platform.to_string().as_bytes(), &brand()), Err(Error::Manifest(_))));
+}
+
+#[test]
+fn channel_file_schema_mismatch_carries_valid_launcher_and_checks_product() {
+    let mut v: Value = serde_json::from_str(CHANNEL).unwrap();
+    v["schemaVersion"] = json!(4);
+    v["launcher"] = json!({
+        platform_key(): { "version": "2.0.0", "path": "launcher/2.0.0/Example-Mod-Launcher", "size": 42, "sha256": SHA_A }
+    });
+    match parse_channel(v.to_string().as_bytes(), &brand()) {
+        Err(Error::SchemaVersion { found: 4, expected: 3, launcher: Some(entry) }) => {
+            assert_eq!(entry.version, "2.0.0");
+            assert_eq!(entry.path, "launcher/2.0.0/Example-Mod-Launcher");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let mut bad_entry = v.clone();
+    bad_entry["launcher"][platform_key()]["path"] = json!("../escape");
+    assert!(matches!(
+        parse_channel(bad_entry.to_string().as_bytes(), &brand()),
+        Err(Error::SchemaVersion { found: 4, expected: 3, launcher: None })
+    ));
+
+    let mut wrong_product = v.clone();
+    wrong_product["product"] = json!("other-mod");
+    assert!(matches!(
+        parse_channel(wrong_product.to_string().as_bytes(), &brand()),
+        Err(Error::ProductMismatch { .. })
+    ));
+}
+
+#[test]
+fn prefixed_prerelease_versions_parse_in_channel_and_manifest() {
+    let brand = brand();
+    let mut mv = base();
+    mv["version"] = json!("beta-1.0.0");
+    let manifest_bytes = mv.to_string().into_bytes();
+    let parsed_manifest = parse_manifest(&manifest_bytes, &brand).unwrap();
+    assert_eq!(parsed_manifest.version, "beta-1.0.0");
+
+    let mut cv: Value = serde_json::from_str(CHANNEL).unwrap();
+    cv["version"] = json!("beta-1.0.0");
+    cv["manifest"] = json!("releases/beta-1.0.0/release-manifest.json");
+    cv["manifestSha256"] = json!(sha256_hex(&manifest_bytes));
+    let parsed_channel = parse_channel(cv.to_string().as_bytes(), &brand).unwrap();
+    assert_eq!(parsed_channel.version, "beta-1.0.0");
+    let verified = manifest_from_channel(&parsed_channel, &manifest_bytes, &brand).unwrap();
+    assert_eq!(verified.version, "beta-1.0.0");
 }
 
 #[test]
@@ -649,9 +728,47 @@ fn versions_compare_by_semver_and_the_legacy_rule() {
         ("1.3-alpha", "1.3-beta", Less),
         ("2026.12", "2026.9", Greater),
         ("v2", "1.9.9", Greater),
+        ("1.0.0-rc.1", "1.0.0", Less),
+        ("v1.0.0-rc1", "v1.0.0", Less),
+        ("alpha-1.0.0", "beta-1.0.0", Less),
+        ("beta-1.0.0", "rc-1.0.0", Less),
+        ("rc-1.0.0", "1.0.0", Less),
+        ("beta-1.0.0", "beta-1.0.1", Less),
+        ("beta-1.0.1", "1.0.0", Less),
+        ("BETA-1.0.0", "beta-1.0.0", Equal),
+        ("1.0.0", "beta-2.0.0", Less),
+        ("beta-2.0.0", "2.0.0", Less),
+        ("beta-1.0.0-hotfix1", "beta-1.0.0", Less),
+        ("beta-1.0.0-hotfix1", "beta-1.0.1", Less),
     ];
     for (a, b, expected) in cases {
         assert_eq!(compare_versions(a, b), expected, "{a} vs {b}");
         assert_eq!(compare_versions(b, a), expected.reverse(), "{b} vs {a}");
+    }
+}
+
+#[test]
+fn valid_and_invalid_version_strings() {
+    for ok in [
+        "1",
+        "1.2",
+        "1.0.0",
+        "v1.0.0",
+        "V2",
+        "1.0.0-rc.1",
+        "v1.0.0-rc1",
+        "1.0.0+build5",
+        "beta-1.0.0",
+        "alpha-1.0.0",
+        "rc-1.0.0",
+        "preview-1.0.0",
+        "dev-1.0.0",
+        "BETA-1.0.1",
+        "beta-1.0.0-hotfix1",
+    ] {
+        assert!(is_valid_version(ok), "expected valid: {ok:?}");
+    }
+    for bad in ["", "beta", "beta-", "-1.0.0", "beta-foo", "beta--1.0.0", "1.0/2", "../1.0", "1.0."] {
+        assert!(!is_valid_version(bad), "expected invalid: {bad:?}");
     }
 }

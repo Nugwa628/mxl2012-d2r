@@ -25,6 +25,9 @@ pub struct ChannelFile {
     pub manifest: String,
     pub manifest_sha256: String,
     pub published_at: String,
+    /// Keyed by platform: `windows-x64`, `linux-x64`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub launcher: BTreeMap<String, LauncherEntry>,
 }
 
 /// `releases/<version>/release-manifest.json`.
@@ -339,6 +342,8 @@ pub struct Settings {
     #[serde(default)]
     pub close_after_play: bool,
     #[serde(default)]
+    pub auto_update_launcher: bool,
+    #[serde(default)]
     pub via: TransportVia,
     /// The player's choice between offline and the brand's online realm; unset follows the brand default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -360,6 +365,7 @@ impl fmt::Debug for Settings {
             .field("machine_guid", &crate::auth::redacted_opt(&self.machine_guid))
             .field("volume_serial", &crate::auth::redacted_opt(&self.volume_serial))
             .field("close_after_play", &self.close_after_play)
+            .field("auto_update_launcher", &self.auto_update_launcher)
             .field("via", &self.via)
             .field("play_mode", &self.play_mode)
             .field("extra", &self.extra)

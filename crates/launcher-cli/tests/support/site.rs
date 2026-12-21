@@ -66,6 +66,7 @@ pub struct Release {
     pub empty_dirs: Vec<String>,
     pub shared_stash: bool,
     pub launcher: Option<LauncherEntry>,
+    pub channel_launcher: Option<LauncherEntry>,
 }
 
 impl Release {
@@ -83,6 +84,7 @@ impl Release {
             empty_dirs: Vec::new(),
             shared_stash: false,
             launcher: None,
+            channel_launcher: None,
         }
     }
 
@@ -114,6 +116,16 @@ impl Release {
             path: format!("launcher/{version}/Example-Mod-Launcher"),
             size: 1024,
             sha256: "c".repeat(64),
+        });
+        self
+    }
+
+    pub fn channel_launcher(mut self, version: &str, path: &str) -> Release {
+        self.channel_launcher = Some(LauncherEntry {
+            version: version.to_string(),
+            path: path.to_string(),
+            size: 1024,
+            sha256: "d".repeat(64),
         });
         self
     }
@@ -203,6 +215,11 @@ impl Site {
             manifest: format!("releases/{version}/release-manifest.json"),
             manifest_sha256: sha256_bytes(&bytes),
             published_at: "2026-12-17T00:00:00Z".to_string(),
+            launcher: release
+                .channel_launcher
+                .iter()
+                .map(|e| (launcher_core::platform::platform_key().to_string(), e.clone()))
+                .collect::<BTreeMap<_, _>>(),
         };
         write_file(&self.dir.join(format!("channels/{channel}.json")), &serde_json::to_vec_pretty(&channel_file).unwrap());
         manifest

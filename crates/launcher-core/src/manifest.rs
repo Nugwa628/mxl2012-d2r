@@ -158,6 +158,11 @@ fn peek_schema(value: &Value, brand: &Brand) -> Result<()> {
     if found == SCHEMA_VERSION {
         return Ok(());
     }
+    let launcher = extract_schema_launcher(value, brand)?;
+    Err(Error::SchemaVersion { found, expected: SCHEMA_VERSION, launcher })
+}
+
+pub(crate) fn extract_schema_launcher(value: &Value, brand: &Brand) -> Result<Option<Box<LauncherEntry>>> {
     if let Some(product) = value.get("product").and_then(Value::as_str) {
         if product != brand.product_id {
             return Err(Error::ProductMismatch { found: product.to_string(), expected: brand.product_id.clone() });
@@ -167,10 +172,10 @@ fn peek_schema(value: &Value, brand: &Brand) -> Result<()> {
         .get("launcher")
         .and_then(|l| l.get(platform_key()))
         .and_then(|e| serde_json::from_value::<LauncherEntry>(e.clone()).ok());
-    Err(Error::SchemaVersion { found, expected: SCHEMA_VERSION, launcher: usable_launcher_entry(entry.as_ref()) })
+    Ok(usable_launcher_entry(entry.as_ref()))
 }
 
-fn usable_launcher_entry(entry: Option<&LauncherEntry>) -> Option<Box<LauncherEntry>> {
+pub(crate) fn usable_launcher_entry(entry: Option<&LauncherEntry>) -> Option<Box<LauncherEntry>> {
     entry.filter(|e| launcher_entry_problem(e).is_none()).map(|e| Box::new(e.clone()))
 }
 
@@ -178,7 +183,7 @@ fn deserialize(value: Value) -> Result<ReleaseManifest> {
     serde_json::from_value(value).map_err(|e| Error::Manifest(e.to_string()))
 }
 
-fn launcher_entry_problem(entry: &LauncherEntry) -> Option<String> {
+pub(crate) fn launcher_entry_problem(entry: &LauncherEntry) -> Option<String> {
     if !is_valid_version(&entry.version) || !is_safe_segment(&entry.version) {
         return Some(format!("version '{}' is not a version", entry.version));
     }

@@ -46,6 +46,7 @@ pub struct LauncherApp {
     file_picker: Option<FilePicker>,
     pending_pick: Option<PendingPick>,
     saving_game_dir: bool,
+    auto_self_update_attempted: Option<(String, String)>,
     brand_assets: EmbeddedBrandAssets,
     textures: BrandTextures,
     ctx_token: u64,
@@ -90,6 +91,7 @@ impl LauncherApp {
             file_picker: None,
             pending_pick: None,
             saving_game_dir: false,
+            auto_self_update_attempted: None,
             brand_assets,
             textures: BrandTextures::new(),
             ctx_token: NEXT_CTX_TOKEN.fetch_add(1, Ordering::Relaxed),
@@ -340,6 +342,11 @@ impl LauncherApp {
             Action::SetCloseAfterPlay(on) => {
                 self.save_settings(|s| s.close_after_play = on);
             }
+            Action::SetAutoUpdateLauncher(on) => {
+                if self.save_settings(|s| s.auto_update_launcher = on) && !on {
+                    self.auto_self_update_attempted = None;
+                }
+            }
             Action::SetPlayMode(mode) => {
                 if self.model.brand.realm.is_some() && self.model.play_mode() != mode {
                     self.save_settings(|s| s.play_mode = Some(mode));
@@ -512,7 +519,7 @@ impl LauncherApp {
     fn done(&mut self, done: Done) {
         let m = &mut self.model;
         match done {
-            Done::Refreshed | Done::SettingsSaved => {}
+            Done::Refreshed | Done::SettingsSaved => self.maybe_auto_self_update(),
             Done::Install(report) => {
                 if report.up_to_date {
                     m.push_log(
@@ -598,6 +605,29 @@ impl LauncherApp {
             }
             Done::PrefixReady(report) => m.push_log(Tone::Ok, report.message),
         }
+    }
+
+    fn maybe_auto_self_update(&mut self) {
+        if !self.model.settings.auto_update_launcher
+            || self.model.busy.is_some()
+            || self.model.restart_to_version.is_some()
+        {
+            return;
+        }
+        let Some(entry) = self
+            .model
+            .status
+            .as_ref()
+            .and_then(|s| s.launcher_update.as_ref())
+        else {
+            return;
+        };
+        let key = (entry.version.clone(), entry.sha256.clone());
+        if self.auto_self_update_attempted.as_ref() == Some(&key) {
+            return;
+        }
+        self.auto_self_update_attempted = Some(key);
+        self.start(Command::SelfUpdate);
     }
 }
 
@@ -1176,6 +1206,131 @@ mod tests {
         assert!(!h.app.wants_close());
         h.act(Action::CloseLauncher);
         assert!(h.app.wants_close());
+    }
+
+    #[test]
+    fn auto_update_launcher_is_off_by_default_and_triggers_once_when_enabled() {
+        let entry = LauncherEntry {
+            version: "2.0.0".into(),
+            path: "launcher/2.0.0/bin".into(),
+            size: 123,
+            sha256: "a".repeat(64),
+        };
+        let report = SelfUpdateReport {
+            current: "1.0.0".into(),
+            latest: Some("2.0.0".into()),
+            updated: true,
+            restart_required: true,
+            message: "updated 1.0.0 to 2.0.0; restart to use it".into(),
+        };
+
+        // OFF by default: startup Refresh fetches game status and shows manual update without self-updating.
+        let mut h = Harness::with(|s| {
+            s.status.launcher_update = Some(entry.clone());
+            s.self_update_report = report.clone();
+        });
+        assert!(!h.m().settings.auto_update_launcher);
+        assert!(h.called("status"));
+        assert!(h.m().status.as_ref().unwrap().available.is_some());
+        assert_eq!(
+            h.m()
+                .status
+                .as_ref()
+                .unwrap()
+                .launcher_update
+                .as_ref()
+                .unwrap()
+                .version,
+            "2.0.0"
+        );
+        assert!(!h.called("self_update"));
+        assert_eq!(h.m().restart_to_version, None);
+
+        // Toggling OFF -> ON triggers self_update immediately when an update is already known.
+        h.act(Action::SetAutoUpdateLauncher(true));
+        assert!(h.m().settings.auto_update_launcher);
+        assert_eq!(
+            h.calls().iter().filter(|c| *c == "self_update").count(),
+            1
+        );
+        assert_eq!(h.m().restart_to_version.as_deref(), Some("2.0.0"));
+
+        // Further Refresh does not re-trigger self_update.
+        h.act(Action::Refresh);
+        assert_eq!(
+            h.calls().iter().filter(|c| *c == "self_update").count(),
+            1
+        );
+    }
+
+    #[test]
+    fn auto_update_launcher_on_at_startup_does_not_loop_on_failure_and_retries_after_toggle() {
+        let entry = LauncherEntry {
+            version: "2.0.0".into(),
+            path: "launcher/2.0.0/bin".into(),
+            size: 123,
+            sha256: "b".repeat(64),
+        };
+        let report = SelfUpdateReport {
+            current: "1.0.0".into(),
+            latest: Some("2.0.0".into()),
+            updated: true,
+            restart_required: true,
+            message: "updated 1.0.0 to 2.0.0; restart to use it".into(),
+        };
+
+        let mut h = Harness::with(|s| {
+            s.settings.auto_update_launcher = true;
+            s.status.launcher_update = Some(entry.clone());
+            s.self_update_report = report.clone();
+            s.fail = Some("self_update");
+        });
+        assert_eq!(
+            h.calls().iter().filter(|c| *c == "self_update").count(),
+            1
+        );
+        assert_eq!(h.m().restart_to_version, None);
+        assert!(h.log_has("Updating the launcher failed:"));
+
+        // Refreshing again does not loop on the same failed (version, sha256).
+        h.act(Action::Refresh);
+        assert_eq!(
+            h.calls().iter().filter(|c| *c == "self_update").count(),
+            1
+        );
+
+        // Toggling OFF clears the failed-attempt guard without triggering an update.
+        h.state.lock().unwrap().fail = None;
+        h.act(Action::SetAutoUpdateLauncher(false));
+        assert!(!h.m().settings.auto_update_launcher);
+        assert_eq!(
+            h.calls().iter().filter(|c| *c == "self_update").count(),
+            1
+        );
+
+        // Toggling OFF -> ON again retries cleanly now that the failure is resolved.
+        h.act(Action::SetAutoUpdateLauncher(true));
+        assert_eq!(
+            h.calls().iter().filter(|c| *c == "self_update").count(),
+            2
+        );
+        assert_eq!(h.m().restart_to_version.as_deref(), Some("2.0.0"));
+
+        // Manual UpdateLauncher still works after an auto-update attempt failed.
+        let mut h2 = Harness::with(|s| {
+            s.settings.auto_update_launcher = true;
+            s.status.launcher_update = Some(entry);
+            s.self_update_report = report;
+            s.fail = Some("self_update");
+        });
+        assert_eq!(h2.m().restart_to_version, None);
+        h2.state.lock().unwrap().fail = None;
+        h2.act(Action::UpdateLauncher);
+        assert_eq!(
+            h2.calls().iter().filter(|c| *c == "self_update").count(),
+            2
+        );
+        assert_eq!(h2.m().restart_to_version.as_deref(), Some("2.0.0"));
     }
 
     #[test]

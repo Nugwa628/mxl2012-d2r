@@ -434,7 +434,11 @@ fn empty_state_is_the_default() {
     let s: LauncherState = serde_json::from_str("{}").unwrap();
     assert_eq!(s, LauncherState::default());
     assert_eq!(s.settings.via, TransportVia::Auto);
-    assert_eq!(serde_json::to_value(&s).unwrap(), json!({"settings": {"closeAfterPlay": false, "via": "auto"}, "siteMovesApplied": []}));
+    assert!(!s.settings.auto_update_launcher);
+    assert_eq!(
+        serde_json::to_value(&s).unwrap(),
+        json!({"settings": {"autoUpdateLauncher": false, "closeAfterPlay": false, "via": "auto"}, "siteMovesApplied": []})
+    );
 }
 
 #[test]

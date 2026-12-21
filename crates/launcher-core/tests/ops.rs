@@ -5,6 +5,7 @@
 #[path = "../../launcher-cli/tests/support/site.rs"]
 mod site;
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -256,12 +257,70 @@ fn status_offers_a_newer_launcher_and_survives_a_newer_schema() {
         manifest: "releases/9.0.0/release-manifest.json".to_string(),
         manifest_sha256: launcher_core::verify::sha256_bytes(&bytes),
         published_at: "2026-12-17T00:00:00Z".to_string(),
+        launcher: BTreeMap::new(),
     };
     write_file(&env.site.dir.join(format!("channels/{CHANNEL}.json")), &serde_json::to_vec(&channel).unwrap());
     let status = launcher.status(true).unwrap();
     assert!(status.available.is_none());
     assert!(status.offline_reason.unwrap().contains("schema version 4"));
     assert_eq!(status.launcher_update.unwrap().version, "9.0.0");
+}
+
+#[test]
+fn channel_launcher_takes_precedence_over_manifest_launcher_in_status_and_self_update() {
+    let env = Env::new("channel-launcher");
+    let mut launcher = env.open();
+    assert_eq!(launcher.status(false).unwrap().launcher_version, "1.0.0");
+
+    // Channel launcher overrides manifest launcher when both are present.
+    let release = Release::new("beta-1.0.0")
+        .launcher("9.1.0")
+        .channel_launcher("9.2.0", "launcher/from-channel/bin");
+    env.site.publish(CHANNEL, &release);
+    let status = launcher.status(true).unwrap();
+    assert_eq!(status.available.unwrap().version, "beta-1.0.0");
+    let update = status.launcher_update.unwrap();
+    assert_eq!(update.version, "9.2.0");
+    assert_eq!(update.path, "launcher/from-channel/bin");
+
+    // self_update also resolves the channel launcher first.
+    match launcher.self_update(&NullSink, &Cancel::new()) {
+        Err(Error::Http { status: 404, url, .. }) => assert!(url.ends_with("launcher/from-channel/bin"), "{url}"),
+        other => panic!("expected 404 for channel launcher path, got {other:?}"),
+    }
+
+    // Channel launcher at current version suppresses update even if manifest lists a newer one.
+    let release = Release::new("beta-1.0.0")
+        .launcher("9.9.9")
+        .channel_launcher(env!("CARGO_PKG_VERSION"), "launcher/current/bin");
+    env.site.publish(CHANNEL, &release);
+    assert!(launcher.status(true).unwrap().launcher_update.is_none());
+    let report = launcher.self_update(&NullSink, &Cancel::new()).unwrap();
+    assert!(!report.updated);
+    assert_eq!(report.latest.as_deref(), Some(env!("CARGO_PKG_VERSION")));
+
+    // Channel schema mismatch still surfaces its launcher entry in status.
+    let future_channel = json!({
+        "schemaVersion": 4,
+        "product": PRODUCT,
+        "version": "beta-2.0.0",
+        "manifest": "releases/beta-2.0.0/release-manifest.json",
+        "manifestSha256": "a".repeat(64),
+        "publishedAt": "2026-12-17T00:00:00Z",
+        "launcher": {
+            launcher_core::platform::platform_key(): {
+                "version": "9.5.0",
+                "path": "launcher/9.5.0/Example-Mod-Launcher",
+                "size": 100,
+                "sha256": "e".repeat(64)
+            }
+        }
+    });
+    write_file(&env.site.dir.join(format!("channels/{CHANNEL}.json")), &serde_json::to_vec(&future_channel).unwrap());
+    let status = launcher.status(true).unwrap();
+    assert!(status.available.is_none());
+    assert!(status.offline_reason.unwrap().contains("schema version 4"));
+    assert_eq!(status.launcher_update.unwrap().version, "9.5.0");
 }
 
 #[test]

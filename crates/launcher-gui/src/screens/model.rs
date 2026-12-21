@@ -93,6 +93,7 @@ pub enum Action {
     SetChannel(String),
     SetVia(TransportVia),
     SetCloseAfterPlay(bool),
+    SetAutoUpdateLauncher(bool),
     SetPlayMode(PlayMode),
     SetCookiePath(String),
     BrowseCookiePath,
@@ -139,6 +140,9 @@ impl std::fmt::Debug for Action {
             Self::SetChannel(v) => f.debug_tuple("SetChannel").field(v).finish(),
             Self::SetVia(v) => f.debug_tuple("SetVia").field(v).finish(),
             Self::SetCloseAfterPlay(v) => f.debug_tuple("SetCloseAfterPlay").field(v).finish(),
+            Self::SetAutoUpdateLauncher(v) => {
+                f.debug_tuple("SetAutoUpdateLauncher").field(v).finish()
+            }
             Self::SetPlayMode(v) => f.debug_tuple("SetPlayMode").field(v).finish(),
             Self::SetCookiePath(v) => f.debug_tuple("SetCookiePath").field(v).finish(),
             Self::BrowseCookiePath => f.write_str("BrowseCookiePath"),

@@ -10,7 +10,8 @@ use crate::error::{Error, Result};
 use crate::events::Cancel;
 use crate::http::{join_url, Http};
 pub use crate::manifest::installable_from_channel;
-use crate::manifest::{parse_manifest, validate_site_path};
+use crate::manifest::{extract_schema_launcher, launcher_entry_problem, parse_manifest, validate_site_path};
+use crate::platform::platform_key;
 use crate::types::{ChannelFile, ManifestFile, ReleaseManifest, SCHEMA_VERSION};
 use crate::verify::sha256_hex;
 
@@ -39,7 +40,8 @@ pub fn parse_channel(bytes: &[u8], brand: &Brand) -> Result<ChannelFile> {
         .and_then(|v| u32::try_from(v).ok())
         .ok_or_else(|| Error::Manifest("channel file: schemaVersion is missing or not a number".to_string()))?;
     if found != SCHEMA_VERSION {
-        return Err(Error::SchemaVersion { found, expected: SCHEMA_VERSION, launcher: None });
+        let launcher = extract_schema_launcher(&value, brand)?;
+        return Err(Error::SchemaVersion { found, expected: SCHEMA_VERSION, launcher });
     }
     let channel: ChannelFile =
         serde_json::from_value(value).map_err(|e| Error::Manifest(format!("channel file: {e}")))?;
@@ -55,6 +57,15 @@ pub fn parse_channel(bytes: &[u8], brand: &Brand) -> Result<ChannelFile> {
     validate_site_path(&channel.manifest)?;
     if !is_sha256_hex(&channel.manifest_sha256) {
         return Err(Error::Manifest("channel file: manifestSha256 must be 64 lower-case hex characters".to_string()));
+    }
+    for (platform, entry) in &channel.launcher {
+        if !is_safe_segment(platform) {
+            return Err(Error::Manifest(format!("channel file: launcher platform key '{platform}' is not valid")));
+        }
+        if let Some(problem) = launcher_entry_problem(entry) {
+            validate_site_path(&entry.path)?;
+            return Err(Error::Manifest(format!("channel file: launcher[{platform}]: {problem}")));
+        }
     }
     Ok(channel)
 }
@@ -91,7 +102,18 @@ pub fn fetch_release(
     let channel_bytes = http.get_bytes(&join_url(&root, &channel_path(channel)), MAX_CHANNEL_BYTES, cancel)?;
     let channel_file = parse_channel(&channel_bytes, brand)?;
     let manifest_bytes = http.get_bytes(&resolve_url(&root, &channel_file.manifest), MAX_MANIFEST_BYTES, cancel)?;
-    let manifest = manifest_from_channel(&channel_file, &manifest_bytes, brand)?;
+    let manifest = match manifest_from_channel(&channel_file, &manifest_bytes, brand) {
+        Ok(manifest) => manifest,
+        Err(Error::SchemaVersion { found, expected, launcher }) => {
+            let launcher = channel_file
+                .launcher
+                .get(platform_key())
+                .map(|entry| Box::new(entry.clone()))
+                .or(launcher);
+            return Err(Error::SchemaVersion { found, expected, launcher });
+        }
+        Err(err) => return Err(err),
+    };
     Ok((channel_file, manifest))
 }
 
@@ -164,46 +186,106 @@ pub fn group_objects(files: &[ManifestFile]) -> Vec<ObjectFetch> {
     groups
 }
 
-/// Semver when both sides are semver, else the legacy rule: numeric parts, then a suffix (`1.3.1` > `1.3.1-beta`).
+/// Semver when both sides are semver, else numeric core with optional pre-release prefix (`beta-1.0.0 < 1.0.0`) and suffix.
 pub fn compare_versions(a: &str, b: &str) -> Ordering {
     if let (Ok(x), Ok(y)) =
         (Version::parse(a.trim_start_matches(['v', 'V'])), Version::parse(b.trim_start_matches(['v', 'V'])))
     {
         return x.cmp_precedence(&y);
     }
-    let (nums_a, suffix_a) = split_legacy(a);
-    let (nums_b, suffix_b) = split_legacy(b);
-    for i in 0..nums_a.len().max(nums_b.len()) {
-        let x = nums_a.get(i).copied().unwrap_or(0);
-        let y = nums_b.get(i).copied().unwrap_or(0);
+    let Some(pa) = parse_version(a) else {
+        return match parse_version(b) {
+            Some(_) => Ordering::Less,
+            None => a.cmp(b),
+        };
+    };
+    let Some(pb) = parse_version(b) else {
+        return Ordering::Greater;
+    };
+    let major_a = pa.numbers.first().copied().unwrap_or(0);
+    let major_b = pb.numbers.first().copied().unwrap_or(0);
+    if major_a != major_b {
+        return major_a.cmp(&major_b);
+    }
+    match (pa.prefix, pb.prefix) {
+        (None, Some(_)) => return Ordering::Greater,
+        (Some(_), None) => return Ordering::Less,
+        (Some(xa), Some(xb)) => {
+            let ord = cmp_ascii_ignore_case(xa, xb);
+            if ord != Ordering::Equal {
+                return ord;
+            }
+        }
+        (None, None) => {}
+    }
+    for i in 1..pa.numbers.len().max(pb.numbers.len()) {
+        let x = pa.numbers.get(i).copied().unwrap_or(0);
+        let y = pb.numbers.get(i).copied().unwrap_or(0);
         if x != y {
             return x.cmp(&y);
         }
     }
-    match (suffix_a.is_empty(), suffix_b.is_empty()) {
+    match (pa.suffix.is_empty(), pb.suffix.is_empty()) {
         (true, true) => Ordering::Equal,
         (true, false) => Ordering::Greater,
         (false, true) => Ordering::Less,
-        (false, false) => suffix_a.cmp(suffix_b),
+        (false, false) => pa.suffix.cmp(pb.suffix),
     }
 }
 
-/// True when the text starts with at least one number (`1`, `1.2`, `v1.2.3-beta`, ...).
+/// True for numeric versions (`1`, `1.2`, `v1.2.3-beta`) and prefixed pre-releases (`beta-1.0.0`, `alpha-1.0.0`, `rc-1.0.0`).
 pub fn is_valid_version(version: &str) -> bool {
-    !split_legacy(version).0.is_empty()
+    parse_version(version).is_some()
 }
 
-fn split_legacy(version: &str) -> (Vec<u64>, &str) {
-    let mut rest = version.strip_prefix(['v', 'V']).unwrap_or(version);
+struct ParsedVersion<'a> {
+    prefix: Option<&'a str>,
+    numbers: Vec<u64>,
+    suffix: &'a str,
+}
+
+fn parse_version(version: &str) -> Option<ParsedVersion<'_>> {
+    if !is_safe_segment(version) || version.bytes().any(|b| b.is_ascii_whitespace()) {
+        return None;
+    }
+    let (prefix, mut rest) = if version.starts_with(['v', 'V'])
+        && version.as_bytes().get(1).is_some_and(u8::is_ascii_digit)
+    {
+        (None, &version[1..])
+    } else if let Some((pfx, after)) = version.split_once('-') {
+        if !pfx.is_empty()
+            && pfx.bytes().all(|b| b.is_ascii_alphabetic())
+            && after.as_bytes().first().is_some_and(u8::is_ascii_digit)
+        {
+            (Some(pfx), after)
+        } else if version.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+            (None, version)
+        } else {
+            return None;
+        }
+    } else if version.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+        (None, version)
+    } else {
+        return None;
+    };
+
     let mut numbers = Vec::new();
-    while rest.starts_with(|c: char| c.is_ascii_digit()) {
+    while rest.as_bytes().first().is_some_and(u8::is_ascii_digit) {
         let digits = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
         numbers.push(rest[..digits].parse().unwrap_or(u64::MAX));
         rest = &rest[digits..];
         match rest.strip_prefix('.') {
-            Some(after) if after.starts_with(|c: char| c.is_ascii_digit()) => rest = after,
-            _ => break,
+            Some(after) if after.as_bytes().first().is_some_and(u8::is_ascii_digit) => rest = after,
+            Some(_) => return None,
+            None => break,
         }
     }
-    (numbers, rest)
+    if numbers.is_empty() || matches!(rest, "-" | "+") {
+        return None;
+    }
+    Some(ParsedVersion { prefix, numbers, suffix: rest })
+}
+
+fn cmp_ascii_ignore_case(a: &str, b: &str) -> Ordering {
+    a.bytes().map(|c| c.to_ascii_lowercase()).cmp(b.bytes().map(|c| c.to_ascii_lowercase()))
 }

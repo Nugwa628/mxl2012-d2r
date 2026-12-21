@@ -488,6 +488,39 @@ fn download_card(ui: &mut Ui, m: &mut Model, busy: bool, out: &mut Vec<Action>) 
         {
             out.push(Action::SetCloseAfterPlay(close));
         }
+        ui.add_space(6.0);
+        let mut auto_update = m.settings.auto_update_launcher;
+        ui.horizontal(|ui| {
+            let toggle = theme::toggle_switch(ui, &mut auto_update, !busy);
+            let label = ui.add_enabled(
+                !busy,
+                egui::Label::new("Automatically update the launcher").sense(if !busy {
+                    egui::Sense::click()
+                } else {
+                    egui::Sense::hover()
+                }),
+            );
+            let label = if !busy {
+                label.on_hover_cursor(egui::CursorIcon::PointingHand)
+            } else {
+                label
+            };
+            if !busy && label.clicked() {
+                out.push(Action::SetAutoUpdateLauncher(!auto_update));
+            } else if toggle.changed() {
+                out.push(Action::SetAutoUpdateLauncher(auto_update));
+            }
+        });
+        ui.add(
+            egui::Label::new(
+                RichText::new(
+                    "Off by default. Downloads and applies newer launcher versions automatically (requires restart). Game update checks always stay automatic.",
+                )
+                .small()
+                .color(theme::MUTED),
+            )
+            .wrap(),
+        );
     });
 }
 
@@ -672,7 +705,7 @@ mod tests {
         let ctx = egui::Context::default();
         theme::apply(&ctx);
         let raw = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(960.0, 640.0))),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(960.0, 960.0))),
             ..Default::default()
         };
         let mut actions = Vec::new();
@@ -939,6 +972,8 @@ mod tests {
             "D2R folder",
             "Install folder",
             "Download",
+            "Automatically update the launcher",
+            "Off by default.",
             "Maintenance",
             "About",
         ] {

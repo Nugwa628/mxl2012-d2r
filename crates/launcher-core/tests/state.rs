@@ -57,6 +57,7 @@ fn state_round_trips_and_keeps_unknown_keys() {
     assert_eq!(loaded.settings.channel.as_deref(), Some("test"));
     assert_eq!(loaded.settings.via, TransportVia::SevenZ);
     assert_eq!(loaded.settings.runner, Some("wine=/usr/bin/wine".parse::<RunnerChoice>().unwrap()));
+    assert!(!loaded.settings.auto_update_launcher);
     assert_eq!(loaded.installed.as_ref().unwrap().version, "0.2.0");
 
     state::save_state(tmp.path(), &loaded).unwrap();
@@ -64,8 +65,24 @@ fn state_round_trips_and_keeps_unknown_keys() {
     assert_eq!(written["futureTopLevel"], 7);
     assert_eq!(written["settings"]["futureSetting"], json!({"deep": [1, 2]}));
     assert_eq!(written["settings"]["runner"], "wine=/usr/bin/wine");
+    assert_eq!(written["settings"]["autoUpdateLauncher"], false);
     assert_eq!(written["siteMovesApplied"], json!(["abc"]));
     assert_eq!(state::load_state(tmp.path()).unwrap(), loaded);
+}
+
+#[test]
+fn auto_update_launcher_defaults_false_and_round_trips() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = LauncherState::default();
+    assert!(!st.settings.auto_update_launcher);
+
+    st.settings.auto_update_launcher = true;
+    state::save_state(tmp.path(), &st).unwrap();
+    let raw: Value = serde_json::from_str(&fs::read_to_string(datadir::state_file(tmp.path())).unwrap()).unwrap();
+    assert_eq!(raw["settings"]["autoUpdateLauncher"], true);
+    let loaded = state::load_state(tmp.path()).unwrap();
+    assert!(loaded.settings.auto_update_launcher);
+    assert!(format!("{:?}", loaded.settings).contains("auto_update_launcher: true"));
 }
 
 #[test]

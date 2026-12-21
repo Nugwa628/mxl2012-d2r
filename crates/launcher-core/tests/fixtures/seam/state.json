@@ -5,6 +5,7 @@
     "gameDir": "/opt/example/d2r",
     "runner": "umu-run",
     "closeAfterPlay": true,
+    "autoUpdateLauncher": false,
     "via": "7z",
     "futureSetting": { "keep": [1, 2, 3] }
   },
