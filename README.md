@@ -7,7 +7,7 @@ No D2RLoader and no injected DLLs: the game client, server, realm gateway, proto
 launcher in [`launcher/`](launcher/). Median XL 2012's content is loaded as ordinary data mods on top of your own
 Diablo II: Resurrected install.
 
-> **Beta pre-release.** The current game release is **`beta-1.0.0`** (with separate launcher version **`1.0.1`**).
+> **Beta release.** The current game release is **`beta-1.0.1`** (with separate launcher version **`1.0.1`**).
 > Expect rough edges and report them in the [issue tracker](https://github.com/Nugwa628/mxl2012-d2r/issues).
 
 > **Looking for the D2RLoader-based version?** The previous port (a D2RLoader / OpenLoader mod with C++ plugins) is
@@ -26,12 +26,13 @@ You need your own, legitimate retail **Diablo II: Resurrected** installed throug
 2. Optional: check the download against the SHA-256 published next to it. For launcher **`1.0.1`** it is
    `83d71eadd9d2c6f4ab56601a740c1d517c69f78a1b15d5fdb79e6182f0c87e1f`.
 3. Start the launcher, let it find your Diablo II: Resurrected install (or point it at the folder), and click **Install**.
-   The launcher downloads game release **`beta-1.0.0`** (the client stack and mod packages) into its own folder, about
+   The launcher downloads game release **`beta-1.0.1`** (the client stack and mod packages) into its own folder, about
    1.7 GB unpacked (~296 MiB download).
 4. Click **Play**.
 
-Manual download: if you prefer to download the `beta-1.0.0` release archive directly from the CDN, it is hosted at
-<https://files.wyrd.games/median-xl-2012/releases/beta-1.0.0/median-xl-2012-beta-1.0.0.7z> (see
+Manual download: if you prefer to download the `beta-1.0.1` release archive directly from the CDN, it is hosted at
+<https://files.wyrd.games/median-xl-2012/releases/beta-1.0.1/median-xl-2012-beta-1.0.1.7z> (SHA-256
+`dff60de4e11e5cc794ff565b9f991bc7c86025b848497ad9416bcdffd951e232`; see
 <https://files.wyrd.games/median-xl-2012/channels/stable.json> for current game and launcher versions and SHA-256
 checksums).
 
@@ -45,7 +46,7 @@ write, remove or ship player data, and your normal Diablo II: Resurrected saves 
 
 ### Platforms
 
-| Platform | Status in `beta-1.0.0` (launcher `1.0.1`) |
+| Platform | Status in `beta-1.0.1` (launcher `1.0.1`) |
 |---|---|
 | Windows x64 | Supported. Wyrd-signed launcher (`1.0.1`) and signed `d2r-client.exe`, `d2-server.exe` and shader translator. |
 | Linux x64 | Experimental. An unsigned Linux launcher (`1.0.1`) is published on the CDN; it runs the Windows client through Wine, Proton or `umu-run`. The Rust crates are cross-platform and build from source with Cargo. On Linux, `d2r-client` needs your Battle.net session details passed on its command line; its README explains how (`ids.sh`). |
