@@ -1,5 +1,6 @@
 import testkit  # noqa: F401  (first: it stops bytecode files being written)
 
+import copy
 import json
 import os
 import shutil
@@ -10,7 +11,8 @@ from pathlib import Path
 import common
 import package_release
 import verify_package
-from testkit import NEEDS_7Z, SEVENZIP, Workspace, make_brand, make_mod, write_files
+from testkit import (CERT_PEM, DEV_MOD, LOGIN_JSON, NEEDS_7Z, REALM, SEVENZIP, Workspace, make_brand, make_mod,
+                     mod_toml, private_key_pem, spa1_bytes, write_files)
 
 
 class Verify(Workspace):
@@ -425,6 +427,707 @@ class Verify(Workspace):
         make_mod(self.mods, "test-mod-extra", extra={"data/more.txt": "m"})
         release = self.package(out=self.tmp / "two-mods")
         self.assertEqual(self.verify(release), [])
+
+    # ------------------------------------------------------------ helpers for the release gates
+
+    def add_dev_mod(self, release, component=True, files=True, empty_dir=False):
+        def edit(manifest):
+            if component:
+                manifest["components"]["mods"].append(
+                    {"id": DEV_MOD, "version": "1.0.0", "dir": f"client/mods/{DEV_MOD}"})
+            if empty_dir:
+                manifest["emptyDirs"].append(f"client/mods/{DEV_MOD}/data")
+        if files:
+            self.add_release_file(release, f"client/mods/{DEV_MOD}/mod.toml", mod_toml(DEV_MOD).encode())
+        self.mutate(release, edit)
+
+    def add_login(self, release, mod="test-mod", login=None, backdrop=None, logo=None, skip=()):
+        data = login if isinstance(login, bytes) else json.dumps(login or LOGIN_JSON).encode()
+        base = f"client/mods/{mod}"
+        self.add_release_file(release, f"{base}/client.json", data)
+        for name, blob, default in (("backdrop", backdrop, spa1_bytes(64, 32)), ("logo", logo, spa1_bytes(32, 16))):
+            if name not in skip:
+                self.add_release_file(release, f"{base}/assets/{name}.sprite", blob if blob is not None else default)
+
+    def lock_for(self, release, files, name="test-items", mod="test-mod", lock_path=None):
+        """Adds `files` ({relative path: bytes}) to `mod` plus its assets.lock.json; returns the lock dict."""
+        entries = []
+        for rel, data in sorted(files.items()):
+            self.add_release_file(release, f"client/mods/{mod}/{rel}", data)
+            entries.append({"path": rel, "sha256": common.sha256_bytes(data), "size": len(data)})
+        lock = {"schemaVersion": 1, "set": name, "counts": {"files": len(entries)}, "files": entries}
+        self.write_lock(release, lock, lock_path or f"client/mods/{mod}/{common.ASSET_LOCK}")
+        return lock
+
+    def write_lock(self, release, lock, path=f"client/mods/test-mod/{common.ASSET_LOCK}"):
+        self.add_release_file(release, path, lock if isinstance(lock, bytes) else json.dumps(lock).encode())
+
+    def add_declared_mod(self, release, mod_id):
+        self.add_release_file(release, f"client/mods/{mod_id}/mod.toml", mod_toml(mod_id).encode())
+        self.mutate(release, lambda m: m["components"]["mods"].append(
+            {"id": mod_id, "version": "1.0.0", "dir": f"client/mods/{mod_id}"}))
+
+    # ------------------------------------------------------------ channel and the stable dev-menu gate
+
+    def test_unknown_channel_fails(self):
+        self.assertIn("channel 'nightly' is not one of the brand channels", self.problems(channel="nightly"))
+        self.assertEqual(self.verify(self.release, channel="test"), [])
+
+    def test_stable_refuses_a_dev_mod_component(self):
+        self.add_dev_mod(self.release, files=False)
+        self.assertIn(f"stable: components.mods lists the dev-only mod '{DEV_MOD}'", self.problems())
+        self.assertNotIn("stable:", self.problems(channel="test"))
+
+    def test_stable_refuses_dev_mod_files(self):
+        self.add_release_file(self.release, f"client/mods/{DEV_MOD}/data/menu.txt", b"menu")
+        self.assertIn(f"stable: file 'client/mods/{DEV_MOD}/data/menu.txt' belongs to the dev-only mod", self.problems())
+        self.assertEqual(self.verify(self.release, channel="test"), [])
+
+    def test_stable_refuses_dev_mod_empty_dirs(self):
+        self.mutate(self.release, lambda m: m["emptyDirs"].append(f"client/mods/{DEV_MOD}/data"))
+        self.assertIn(f"stable: emptyDirs 'client/mods/{DEV_MOD}/data' belongs to the dev-only mod", self.problems())
+        self.assertEqual(self.verify(self.release, channel="test"), [])
+
+    def test_stable_refuses_a_dev_mod_in_required_mods(self):
+        brand = make_brand(requiredMods=["test-mod", DEV_MOD])
+        self.assertIn(f"stable: brand requiredMods lists the dev-only mod '{DEV_MOD}'",
+                      "\n".join(self.verify(self.release, brand=brand)))
+        self.assertNotIn("stable:", "\n".join(self.verify(self.release, brand=brand, channel="test")))
+
+    def test_a_full_dev_mod_passes_only_outside_stable(self):
+        self.add_dev_mod(self.release, empty_dir=True)
+        self.assertEqual(self.verify(self.release, channel="test"), [])
+        self.assertEqual(self.problems().count("stable:"), 3)
+
+    @NEEDS_7Z
+    def test_stable_refuses_a_dev_mod_archive_member(self):
+        release = self.package(archive=True, out=self.tmp / "with-archive")
+
+        def edit(stage):
+            write_files(stage / "client" / "mods" / DEV_MOD, {"menu.txt": "menu"})
+        self.rebuild_archive(release, edit)
+        member = f"client/mods/{DEV_MOD}/menu.txt"
+        self.assertIn(f"archive: '{member}' belongs to the dev-only mod '{DEV_MOD}'", "\n".join(self.verify(release)))
+        self.assertNotIn("dev-only", "\n".join(self.verify(release, channel="test")))
+
+    # ------------------------------------------------------------ private keys and certificates
+
+    def test_private_key_inside_any_object_fails(self):
+        for kind in ("", "RSA ", "EC "):
+            with self.subTest(kind=kind):
+                release = self.package(out=self.tmp / f"key-{len(kind)}")
+                self.add_release_file(release, "client/mods/test-mod/data/blob.txt", b"x\n" + private_key_pem(kind))
+                text = "\n".join(self.verify(release))
+                self.assertIn("holds a private key (client/mods/test-mod/data/blob.txt)", text)
+
+    def test_private_key_header_split_across_the_read_chunks_is_found(self):
+        pem = private_key_pem()
+        self.add_release_file(self.release, "client/mods/test-mod/data/big.bin", b"\0" * ((1 << 20) - 10) + pem)
+        self.assertIn("holds a private key", self.problems())
+
+    def test_key_files_are_refused_by_name(self):
+        for name in ("signing.KEY", "bundle.p12", "bundle.PFX", "signing.p8"):
+            with self.subTest(name=name):
+                release = self.package(out=self.tmp / f"name-{name}")
+                self.add_release_file(release, f"client/mods/test-mod/data/{name}", b"opaque")
+                self.assertIn(f"'client/mods/test-mod/data/{name}' is a key file", "\n".join(self.verify(release)))
+
+    def test_certificate_files_must_be_certificate_pem(self):
+        for suffix in (".pem", ".crt", ".CER"):
+            with self.subTest(suffix=suffix):
+                release = self.package(out=self.tmp / f"cert{suffix}")
+                path = f"client/mods/test-mod/data/ca{suffix}"
+                self.add_release_file(release, path, CERT_PEM)
+                self.assertEqual(self.verify(release), [])
+                self.add_release_file(release, path, b"not a certificate")
+                self.assertIn(path, "\n".join(self.verify(release)))
+
+    def test_certificate_file_with_a_key_block_fails(self):
+        self.add_release_file(self.release, "client/mods/test-mod/data/ca.pem", CERT_PEM + private_key_pem())
+        self.assertIn("client/mods/test-mod/data/ca.pem holds a private key", self.problems())
+
+    def test_oversized_certificate_file_fails_without_a_full_read(self):
+        data = CERT_PEM + b"#" * common.MAX_REALM_CA_BYTES
+        self.add_release_file(self.release, "client/mods/test-mod/data/ca.pem", data)
+        self.assertIn(f"is {len(data)} bytes, over the {common.MAX_REALM_CA_BYTES} byte limit", self.problems())
+
+    # ------------------------------------------------------------ realm CA
+
+    def realm_brand(self, **changes):
+        return make_brand(realm={**REALM, **changes})
+
+    def test_realm_ca_listed_and_valid_passes(self):
+        self.add_release_file(self.release, common.REALM_CA_PATH, CERT_PEM)
+        self.assertEqual(self.verify(self.release, brand=self.realm_brand()), [])
+
+    def test_realm_ca_problems_are_reported_once(self):
+        self.add_release_file(self.release, common.REALM_CA_PATH, b"garbage")
+        lines = self.verify(self.release, brand=self.realm_brand())
+        self.assertEqual(len([line for line in lines if line.startswith(common.REALM_CA_PATH)]), 1, lines)
+
+    def test_missing_realm_ca_fails(self):
+        self.assertIn(f"realm: caCert '{common.REALM_CA_PATH}' is not a listed file",
+                      "\n".join(self.verify(self.release, brand=self.realm_brand())))
+
+    def test_private_key_at_the_realm_ca_path_fails(self):
+        self.add_release_file(self.release, common.REALM_CA_PATH, CERT_PEM + private_key_pem("EC "))
+        text = "\n".join(self.verify(self.release, brand=self.realm_brand()))
+        self.assertIn(f"{common.REALM_CA_PATH} holds a private key", text)
+        self.assertIn(f"holds a private key ({common.REALM_CA_PATH})", text)
+
+    def test_oversized_realm_ca_fails(self):
+        data = CERT_PEM + b"#" * common.MAX_REALM_CA_BYTES
+        self.add_release_file(self.release, common.REALM_CA_PATH, data)
+        self.assertIn("byte limit", "\n".join(self.verify(self.release, brand=self.realm_brand())))
+
+    def test_realm_ca_outside_client_fails(self):
+        brand = self.realm_brand(caCert="realm/realm-ca.pem")
+        self.assertIn("realm: caCert 'realm/realm-ca.pem' must be a path under client/",
+                      "\n".join(self.verify(self.release, brand=brand)))
+
+    def test_realm_ca_without_a_certificate_suffix_is_still_validated(self):
+        path = "client/realm/ca-root.txt"
+        self.add_release_file(self.release, path, b"not a certificate")
+        self.assertIn(path, "\n".join(self.verify(self.release, brand=self.realm_brand(caCert=path))))
+        self.add_release_file(self.release, path, CERT_PEM)
+        self.assertEqual(self.verify(self.release, brand=self.realm_brand(caCert=path)), [])
+
+    def test_brand_without_a_realm_or_ca_needs_none(self):
+        self.assertEqual(self.verify(self.release, brand=self.realm_brand(caCert=None)), [])
+        self.assertEqual(self.verify(self.release), [])
+
+    # ------------------------------------------------------------ login branding
+
+    def test_login_brand_with_valid_sprites_passes(self):
+        self.add_login(self.release)
+        self.assertEqual(self.verify(self.release, require_login_brand=("test-mod",)), [])
+
+    def test_required_login_brand_without_client_json_fails(self):
+        self.assertIn("login brand: required mod 'test-mod' has no client.json",
+                      self.problems(require_login_brand=("test-mod",)))
+        self.assertIn("required mod 'other' has no client.json", self.problems(require_login_brand=("other",)))
+        self.assertEqual(self.verify(self.release), [])
+
+    def test_login_brand_sprite_missing_from_the_manifest_fails(self):
+        self.add_login(self.release, skip=("logo",))
+        text = self.problems()
+        self.assertIn("client/mods/test-mod/assets/logo.sprite", text)
+        self.assertIn("is not a listed file", text)
+        self.assertNotIn("backdrop.sprite", text)
+
+    def test_login_brand_sprite_header_rules(self):
+        wide = common.MAX_LOGIN_DIM + 8
+        good = spa1_bytes(8, 8)
+        cases = {
+            "bad magic": (b"NOPE" + good[4:], "is not SpA1"),
+            "short": (b"tiny", "header needs"),
+            "truncated": (spa1_bytes(64, 32)[:80], "inconsistent header"),
+            "too wide": (spa1_bytes(wide, 8), f"over {common.MAX_LOGIN_DIM}"),
+            "too tall": (spa1_bytes(8, wide), f"over {common.MAX_LOGIN_DIM}"),
+        }
+        for label, (blob, expected) in cases.items():
+            with self.subTest(case=label):
+                release = self.package(out=self.tmp / f"sprite-{label.replace(' ', '-')}")
+                self.add_login(release, backdrop=blob)
+                text = "\n".join(self.verify(release))
+                self.assertIn("backdrop of test-mod/client.json", text)
+                self.assertIn(expected, text)
+
+    def test_login_brand_frame_out_of_range_fails(self):
+        login = copy.deepcopy(LOGIN_JSON)
+        login["login"]["logo"]["frame"] = 3
+        self.add_login(self.release, login=login, logo=spa1_bytes(64, 16, frames=2))
+        self.assertIn("uses frame 3 but has 2", self.problems())
+        login["login"]["logo"]["frame"] = 1
+        self.add_login(self.release, login=login, logo=spa1_bytes(64, 16, frames=2))
+        self.assertEqual(self.verify(self.release, require_login_brand=("test-mod",)), [])
+
+    def test_login_brand_sprite_over_the_size_limit_fails(self):
+        blob = spa1_bytes(common.MAX_LOGIN_DIM, 1100)
+        self.assertGreater(len(blob), common.MAX_SPRITE_BYTES)
+        self.add_login(self.release, backdrop=blob)
+        self.assertIn(f"over the {common.MAX_SPRITE_BYTES} byte limit", self.problems())
+
+    def test_login_brand_missing_pieces_fail_when_required(self):
+        cases = {
+            "logo": lambda login: login["login"].pop("logo"),
+            "backdrop": lambda login: login["login"].pop("backdrop"),
+            "serviceName": lambda login: login["login"].pop("serviceName"),
+            "blank serviceName": lambda login: login["login"].update(serviceName="  "),
+            "no login": lambda login: login.pop("login"),
+        }
+        for label, edit in cases.items():
+            with self.subTest(case=label):
+                release = self.package(out=self.tmp / f"login-{label.replace(' ', '-')}")
+                login = copy.deepcopy(LOGIN_JSON)
+                edit(login)
+                self.add_login(release, login=login)
+                problems = self.verify(release, require_login_brand=("test-mod",))
+                self.assertTrue(any("must hold a valid login backdrop, logo and serviceName" in p for p in problems),
+                                problems)
+
+    def test_partial_login_brand_is_fine_when_not_required(self):
+        login = copy.deepcopy(LOGIN_JSON)
+        login["login"].pop("logo")
+        self.add_login(self.release, login=login, skip=("logo",))
+        self.assertEqual(self.verify(self.release), [])
+
+    def test_malformed_client_json_fails_even_when_not_required(self):
+        for label, blob in (("syntax", b"{"), ("bytes", b"\xff\xfe"), ("key", b'{"surprise": 1}'),
+                            ("big", b" " * (common.MAX_CLIENT_JSON_BYTES + 1))):
+            with self.subTest(case=label):
+                release = self.package(out=self.tmp / f"cj-{label}")
+                self.add_release_file(release, "client/mods/test-mod/client.json", blob)
+                self.assertIn("client/mods/test-mod/client.json: ", "\n".join(self.verify(release)))
+
+    def test_client_json_in_another_declared_mod_is_checked_by_its_own_path(self):
+        self.add_declared_mod(self.release, "other-mod")
+        self.add_login(self.release, mod="other-mod")
+        self.assertEqual(self.verify(self.release, require_login_brand=("other-mod",)), [])
+        self.assertIn("required mod 'test-mod' has no client.json", self.problems(require_login_brand=("test-mod",)))
+
+    # ------------------------------------------------------------ asset locks
+
+    def test_matching_asset_lock_passes(self):
+        self.lock_for(self.release, {"assets/a.bin": b"alpha", "assets/b/c.bin": b"gamma-gamma"})
+        self.assertEqual(self.verify(self.release, require_asset_locks=("test-items",)), [])
+
+    def test_required_asset_lock_missing_fails(self):
+        self.assertIn("asset lock: required set 'test-items' has no valid assets.lock.json",
+                      self.problems(require_asset_locks=("test-items",)))
+        self.assertEqual(self.verify(self.release), [])
+
+    def test_required_asset_set_must_match_the_lock_set(self):
+        self.lock_for(self.release, {"assets/a.bin": b"alpha"})
+        text = self.problems(require_asset_locks=("test-items", "hd-other-v001"))
+        self.assertIn("required set 'hd-other-v001'", text)
+        self.assertNotIn("required set 'test-items'", text)
+
+    def test_asset_lock_sha256_mismatch_fails(self):
+        lock = self.lock_for(self.release, {"assets/a.bin": b"alpha"})
+        lock["files"][0]["sha256"] = "7" * 64
+        self.write_lock(self.release, lock)
+        text = self.problems(require_asset_locks=("test-items",))
+        self.assertIn("'client/mods/test-mod/assets/a.bin' does not match the lock", text)
+        self.assertIn("required set 'test-items'", text)
+
+    def test_asset_lock_size_mismatch_fails(self):
+        lock = self.lock_for(self.release, {"assets/a.bin": b"alpha"})
+        lock["files"][0]["size"] += 1
+        self.write_lock(self.release, lock)
+        self.assertIn("does not match the lock", self.problems(require_asset_locks=("test-items",)))
+
+    def test_asset_lock_naming_an_unlisted_file_fails(self):
+        lock = self.lock_for(self.release, {"assets/a.bin": b"alpha"})
+        lock["files"].append({"path": "assets/z.bin", "sha256": "8" * 64, "size": 3})
+        self.write_lock(self.release, lock)
+        text = self.problems(require_asset_locks=("test-items",))
+        self.assertIn("'client/mods/test-mod/assets/z.bin' is not a listed file", text)
+        self.assertIn("required set", text)
+
+    def test_malformed_asset_lock_fails_even_when_not_required(self):
+        bad_set = {"schemaVersion": 1, "set": "Bad Set", "counts": {}, "files": []}
+        cases = {"syntax": (b"{", "not valid JSON"), "bytes": (b"\xff", "not valid JSON"),
+                 "shape": (b"{}", "must hold exactly"), "list": (b"[]", "must be a JSON object"),
+                 "content": (json.dumps(bad_set).encode(), "set must match")}
+        for label, (blob, expected) in cases.items():
+            with self.subTest(case=label):
+                release = self.package(out=self.tmp / f"lock-{label}")
+                self.add_release_file(release, "client/mods/test-mod/assets.lock.json", blob)
+                self.assertIn(expected, "\n".join(self.verify(release)))
+
+    # ------------------------------------------------------------ review R2 regressions
+
+    def test_mixed_case_sidecar_names_are_flagged_and_still_validated(self):
+        login = json.dumps(LOGIN_JSON).encode()
+        self.add_release_file(self.release, "client/mods/test-mod/CLIENT.JSON", login)
+        text = self.problems(require_login_brand=("test-mod",))
+        self.assertIn("client/mods/test-mod/CLIENT.JSON: must be spelled exactly client/mods/test-mod/client.json", text)
+        self.assertIn("required mod 'test-mod' has no client.json", text)
+        self.add_release_file(self.release, "client/mods/test-mod/CLIENT.JSON", b"{")
+        self.assertIn("client/mods/test-mod/CLIENT.JSON: client.json is not valid JSON", self.problems())
+
+    def test_mixed_case_asset_lock_is_flagged_validated_and_never_satisfies_the_requirement(self):
+        path = "client/mods/test-mod/ASSETS.LOCK.JSON"
+        lock = self.lock_for(self.release, {"assets/a.bin": b"alpha"}, lock_path=path)
+        text = self.problems(require_asset_locks=("test-items",))
+        self.assertIn(f"{path}: must be spelled exactly client/mods/test-mod/assets.lock.json", text)
+        self.assertIn("required set 'test-items'", text)
+        lock["files"][0]["size"] += 1
+        self.write_lock(self.release, lock, path)
+        self.assertIn(f"{path}: 'client/mods/test-mod/assets/a.bin' does not match the lock", self.problems())
+
+    def test_mixed_case_directories_are_flagged(self):
+        self.add_release_file(self.release, "client/Mods/test-mod/client.json", json.dumps(LOGIN_JSON).encode())
+        self.assertIn("client/Mods/test-mod/client.json: must be spelled exactly", self.problems())
+        self.add_release_file(self.release, "client/mods/Test-Mod/assets.lock.json", b"{")
+        text = self.problems(require_asset_locks=("test-items",))
+        self.assertIn("mod 'Test-Mod' is not in components.mods (declared as 'test-mod')", text)
+        self.assertIn("client/mods/Test-Mod/assets.lock.json: not valid JSON", text)
+
+    def test_undeclared_mod_sidecars_never_satisfy_the_requirements(self):
+        self.add_login(self.release, mod="ghost-mod")
+        self.lock_for(self.release, {"assets/a.bin": b"alpha"}, mod="ghost-mod")
+        text = self.problems(require_login_brand=("ghost-mod",), require_asset_locks=("test-items",))
+        self.assertIn("client/mods/ghost-mod/client.json: mod 'ghost-mod' is not in components.mods", text)
+        self.assertIn("client/mods/ghost-mod/assets.lock.json: mod 'ghost-mod' is not in components.mods", text)
+        self.assertIn("required mod 'ghost-mod' has no client.json among its declared mods", text)
+        self.assertIn("required set 'test-items'", text)
+        self.assertIn("not in components.mods", self.problems())
+
+    def test_undeclared_mod_sidecar_contents_are_still_validated(self):
+        self.add_release_file(self.release, "client/mods/ghost-mod/client.json", b"{")
+        self.assertIn("client/mods/ghost-mod/client.json: client.json is not valid JSON", self.problems())
+
+    def test_duplicate_json_keys_in_an_asset_lock_fail(self):
+        entry = {"path": "assets/a.bin", "sha256": common.sha256_bytes(b"alpha"), "size": 5}
+        good = json.dumps({"schemaVersion": 1, "set": "test-items", "counts": {"files": 1}, "files": [entry]})
+        cases = {"top level": good.replace('"set": "test-items"', '"set": "test-items", "set": "hd-other-v001"'),
+                 "nested": good.replace('"files": 1', '"files": 1, "files": 2'),
+                 "in a file entry": good.replace('"size": 5', '"size": 5, "size": 6')}
+        self.add_release_file(self.release, "client/mods/test-mod/assets/a.bin", b"alpha")
+        for label, text in cases.items():
+            with self.subTest(case=label):
+                self.write_lock(self.release, text.encode())
+                found = self.problems(require_asset_locks=("test-items", "hd-other-v001"))
+                self.assertIn("not valid JSON (duplicate JSON key", found)
+                self.assertIn("required set 'test-items'", found)
+
+    def test_non_finite_numbers_in_an_asset_lock_fail(self):
+        self.write_lock(self.release, b'{"schemaVersion": NaN}')
+        self.assertIn("not valid JSON (non-finite number NaN)", self.problems())
+
+    def test_deeply_nested_json_is_a_problem_not_a_crash(self):
+        deep = b"[" * 200000 + b"]" * 200000
+        self.write_lock(self.release, deep)
+        self.assertIn("assets.lock.json: not valid JSON (nested too deeply)", self.problems())
+        self.add_release_file(self.release, "client/mods/test-mod/client.json", b'{"login": ' + deep + b"}")
+        self.assertIn("client/mods/test-mod/client.json: client.json is not valid JSON: nested too deeply", self.problems())
+
+    def test_asset_lock_counts_must_match_the_listed_files(self):
+        lock = self.lock_for(self.release, {"assets/a.bin": b"alpha"})
+        lock["counts"] = {"files": 2}
+        self.write_lock(self.release, lock)
+        text = self.problems(require_asset_locks=("test-items",))
+        self.assertIn("counts.files 2 != 1 listed files", text)
+        self.assertIn("required set 'test-items'", text)
+        lock["counts"]["files"] = 1
+        self.write_lock(self.release, lock)
+        self.assertEqual(self.verify(self.release, require_asset_locks=("test-items",)), [])
+
+    def test_the_same_asset_set_in_two_locks_is_ambiguous(self):
+        self.add_declared_mod(self.release, "other-mod")
+        self.lock_for(self.release, {"assets/a.bin": b"alpha"})
+        self.lock_for(self.release, {"assets/b.bin": b"beta"}, mod="other-mod")
+        text = self.problems(require_asset_locks=("test-items",))
+        self.assertIn("asset lock: set 'test-items' is declared by 2 locks", text)
+        self.assertIn("required set 'test-items'", text)
+        self.assertIn("is declared by 2 locks", self.problems())
+
+    def test_distinct_asset_sets_in_two_mods_both_verify(self):
+        self.add_declared_mod(self.release, "other-mod")
+        self.lock_for(self.release, {"assets/a.bin": b"alpha"})
+        self.lock_for(self.release, {"assets/b.bin": b"beta"}, name="hd-other-v001", mod="other-mod")
+        self.assertEqual(self.verify(self.release, require_asset_locks=("test-items", "hd-other-v001")), [])
+
+    def with_launcher(self, name="launcher"):
+        win = self.tmp / f"{name}.exe"
+        win.write_bytes(b"win")
+        release = self.package(launcher_win=win, launcher_version="0.1.0", out=self.tmp / name)
+        return release, release / "launcher" / "0.1.0" / "Test-Mod-Launcher.exe"
+
+    def test_launcher_binary_with_a_private_key_fails(self):
+        release, binary = self.with_launcher()
+        data = b"MZ" + private_key_pem("RSA ")
+        binary.write_bytes(data)
+        self.mutate(release, lambda m: m["launcher"]["windows-x64"].update(
+            size=len(data), sha256=common.sha256_bytes(data)))
+        self.assertIn("launcher.windows-x64: file Test-Mod-Launcher.exe holds a private key",
+                      "\n".join(self.verify(release)))
+
+    def test_symlinked_launcher_binary_fails(self):
+        release, binary = self.with_launcher()
+        outside = self.tmp / "outside.exe"
+        outside.write_bytes(b"win")
+        binary.unlink()
+        os.symlink(outside, binary)
+        self.assertIn("launcher.windows-x64: file Test-Mod-Launcher.exe is a symlink",
+                      "\n".join(self.verify(release)))
+
+    @NEEDS_7Z
+    def test_symlinked_archive_fails(self):
+        release = self.package(archive=True, out=self.tmp / "with-archive")
+        archive = release / ("test-mod-1.0.0" + ".7z")
+        outside = self.tmp / "outside.7z"
+        outside.write_bytes(archive.read_bytes())
+        archive.unlink()
+        os.symlink(outside, archive)
+        self.assertIn(f"archive: file {archive.name} is a symlink", "\n".join(self.verify(release)))
+
+    def test_symlinked_object_fails(self):
+        path = self.object_path()
+        outside = self.tmp / "outside.bin"
+        outside.write_bytes(path.read_bytes())
+        path.unlink()
+        os.symlink(outside, path)
+        text = self.problems()
+        self.assertIn(f"objects/{path.parent.name}/{path.name}: is a symlink, only regular files may ship", text)
+        self.assertNotIn("content does not match", text)
+
+    def test_symlinked_object_is_never_read_by_the_content_gates(self):
+        rel = "client/mods/test-mod/client.json"
+        self.add_login(self.release)
+        manifest = self.manifest(self.release)
+        digest = next(f["sha256"] for f in manifest["files"] if f["path"] == rel)
+        path = self.release / "objects" / digest[:2] / digest
+        outside = self.tmp / "outside.json"
+        outside.write_bytes(path.read_bytes())
+        path.unlink()
+        os.symlink(outside, path)
+        text = self.problems(require_login_brand=("test-mod",))
+        self.assertIn("is a symlink", text)
+        self.assertIn("must hold a valid login backdrop, logo and serviceName", text)
+
+    def test_login_brand_sprite_with_a_zero_dimension_fails(self):
+        for label, blob in (("height", spa1_bytes(64, 0)), ("width", spa1_bytes(0, 8))):
+            with self.subTest(case=label):
+                release = self.package(out=self.tmp / f"zero-{label}")
+                self.add_login(release, backdrop=blob)
+                text = "\n".join(self.verify(release))
+                self.assertIn("backdrop of test-mod/client.json", text)
+                self.assertTrue("zero dimension" in text or "inconsistent header" in text, text)
+        release = self.package(out=self.tmp / "zero-height-only")
+        self.add_login(release, backdrop=spa1_bytes(64, 0))
+        self.assertIn("has a zero dimension (64x0, 1 frames)", "\n".join(self.verify(release)))
+
+    # ------------------------------------------------------------ review R2 re-check regressions
+
+    def add_release_files(self, release, files):
+        """Adds many `client/...` files ({path: bytes}) with one manifest rewrite."""
+        entries = []
+        for rel, data in files.items():
+            digest = common.sha256_bytes(data)
+            target = release / "objects" / digest[:2] / digest
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+            entries.append({"path": rel, "size": len(data), "sha256": digest})
+
+        def edit(manifest):
+            files_list = sorted([*manifest["files"], *entries], key=lambda f: f["path"])
+            manifest["files"] = files_list
+            manifest["fileCount"] = len(files_list)
+            manifest["totalSize"] = sum(f["size"] for f in files_list)
+        self.mutate(release, edit)
+
+    def hd_set(self, pairs=110, **lock_changes):
+        """A hd-items-v005 lock and its files: `pairs` .sprite files, each with its .lowend.sprite twin."""
+        prefix = "data/hd/global/ui/items/"
+        files = {}
+        for i in range(pairs):
+            files[f"{prefix}item{i:03}.sprite"] = f"full-{i}".encode()
+            files[f"{prefix}item{i:03}.lowend.sprite"] = f"low-{i}".encode()
+        lock = {"schemaVersion": 1, "set": "hd-items-v005",
+                "counts": {"visuals": 494, "selected": 96, "native": 398, "shrines": 20, "wired": 110, "unwired": 6,
+                           "files": len(files)},
+                "files": [{"path": p, "sha256": common.sha256_bytes(d), "size": len(d)} for p, d in sorted(files.items())]}
+        lock.update(lock_changes)
+        return lock, {f"client/mods/test-mod/{p}": d for p, d in files.items()}
+
+    def install_hd_set(self, release, lock, files):
+        self.add_release_files(release, files)
+        self.write_lock(release, lock)
+
+    def test_asset_lock_without_counts_files_fails(self):
+        lock = self.lock_for(self.release, {"assets/a.bin": b"alpha"})
+        lock["counts"] = {"items": 1}
+        self.write_lock(self.release, lock)
+        text = self.problems(require_asset_locks=("test-items",))
+        self.assertIn("counts.files None != 1 listed files", text)
+        self.assertIn("required set 'test-items'", text)
+        lock["counts"] = {}
+        self.write_lock(self.release, lock)
+        self.assertIn("counts.files None != 1 listed files", self.problems())
+
+    def test_full_hd_items_lock_passes(self):
+        lock, files = self.hd_set()
+        self.assertEqual(len(lock["files"]), 220)
+        self.install_hd_set(self.release, lock, files)
+        self.assertEqual(self.verify(self.release, require_asset_locks=("hd-items-v005",)), [])
+
+    def test_partial_hd_items_lock_fails(self):
+        self.lock_for(self.release, {"data/hd/global/ui/items/a.sprite": b"alpha"}, name="hd-items-v005")
+        text = self.problems(require_asset_locks=("hd-items-v005",))
+        self.assertIn("set 'hd-items-v005' counts must be exactly", text)
+        self.assertIn("must hold exactly 110 .sprite files", text)
+        self.assertIn("required set 'hd-items-v005'", text)
+
+    def test_hd_items_lock_with_wrong_counts_fails(self):
+        lock, files = self.hd_set()
+        lock["counts"]["wired"] = 111
+        self.install_hd_set(self.release, lock, files)
+        text = self.problems(require_asset_locks=("hd-items-v005",))
+        self.assertIn("counts must be exactly", text)
+        self.assertIn("required set 'hd-items-v005'", text)
+
+    def test_hd_items_lock_must_pair_every_sprite_with_its_lowend_twin(self):
+        lock, files = self.hd_set()
+        dropped = "data/hd/global/ui/items/item007.lowend.sprite"
+        lock["files"] = [f for f in lock["files"] if f["path"] != dropped]
+        lock["counts"]["files"] = len(lock["files"])
+        files.pop(f"client/mods/test-mod/{dropped}")
+        self.install_hd_set(self.release, lock, files)
+        self.assertIn("must hold exactly 110 .sprite files, each with its .lowend.sprite twin; found 110 and 109",
+                      self.problems(require_asset_locks=("hd-items-v005",)))
+
+    def test_hd_items_lock_files_must_sit_under_the_items_folder(self):
+        lock, files = self.hd_set()
+        stray = "data/hd/global/ui/other/item000.sprite"
+        for old in ("item000.sprite",):
+            files[f"client/mods/test-mod/{stray}"] = files.pop(f"client/mods/test-mod/data/hd/global/ui/items/{old}")
+        for entry in lock["files"]:
+            if entry["path"].endswith("items/item000.sprite"):
+                entry["path"] = stray
+        lock["files"].sort(key=lambda f: f["path"])
+        self.install_hd_set(self.release, lock, files)
+        self.assertIn("files outside data/hd/global/ui/items/*.sprite", self.problems(require_asset_locks=("hd-items-v005",)))
+
+    def test_symlinked_objects_directory_is_refused(self):
+        self.add_login(self.release)
+        outside = self.tmp / "objects-elsewhere"
+        shutil.move(str(self.release / "objects"), outside)
+        os.symlink(outside, self.release / "objects")
+        text = self.problems(require_login_brand=("test-mod",))
+        self.assertIn("objects: must be a real directory, not a symlink or a file", text)
+        self.assertIn("must hold a valid login backdrop, logo and serviceName", text)
+        self.assertNotIn("is not valid", text)
+
+    def test_symlinked_object_bucket_is_refused(self):
+        bucket = self.object_path("client/mods/test-mod/mod.toml").parent
+        outside = self.tmp / "bucket-elsewhere"
+        shutil.move(str(bucket), outside)
+        os.symlink(outside, bucket)
+        text = self.problems()
+        self.assertIn(f"objects/{bucket.name}: is a symlink, only real directories may hold objects", text)
+        self.assertNotIn("object is not in the manifest", text)
+
+    def test_symlinked_bucket_is_never_read_by_the_content_gates(self):
+        self.add_login(self.release)
+        manifest = self.manifest(self.release)
+        digest = next(f["sha256"] for f in manifest["files"] if f["path"] == "client/mods/test-mod/client.json")
+        bucket = self.release / "objects" / digest[:2]
+        outside = self.tmp / "bucket-elsewhere"
+        shutil.move(str(bucket), outside)
+        os.symlink(outside, bucket)
+        text = self.problems(require_login_brand=("test-mod",))
+        self.assertIn("is a symlink", text)
+        self.assertIn("must hold a valid login backdrop, logo and serviceName", text)
+
+    def test_symlinked_mod_toml_object_is_refused_before_it_is_read(self):
+        rel = "client/mods/test-mod/mod.toml"
+        self.replace_object(self.release, rel, b'id = "other"\nversion = "9"\n')
+        path = self.object_path(rel)
+        outside = self.tmp / "mod-elsewhere.toml"
+        outside.write_bytes(path.read_bytes())
+        path.unlink()
+        os.symlink(outside, path)
+        text = self.problems()
+        self.assertIn("is a symlink, only regular files may ship", text)
+        self.assertNotIn("mod.toml of", text)
+        self.assertNotIn("has id 'other'", text)
+
+    def test_sums_never_opens_symlinked_object_target(self):
+        from unittest import mock
+        rel = "client/mods/test-mod/mod.toml"
+        path = self.object_path(rel)
+        outside = self.tmp / "outside-target.bin"
+        outside.write_bytes(path.read_bytes())
+        path.unlink()
+        os.symlink(outside, path)
+
+        real_sha256 = verify_package.common.sha256_file
+        real_scan = verify_package.common.sha256_and_private_key
+        opened = []
+
+        def guarded_sha256(p):
+            opened.append(Path(p))
+            if Path(p).resolve() == outside.resolve():
+                raise AssertionError(f"symlink target opened via sha256_file({p})")
+            return real_sha256(p)
+
+        def guarded_scan(p):
+            opened.append(Path(p))
+            if Path(p).resolve() == outside.resolve():
+                raise AssertionError(f"symlink target opened via sha256_and_private_key({p})")
+            return real_scan(p)
+
+        with (mock.patch.object(verify_package.common, "sha256_file", side_effect=guarded_sha256),
+              mock.patch.object(verify_package.common, "sha256_and_private_key", side_effect=guarded_scan)):
+            text = self.problems()
+        self.assertIn("SHA256SUMS:", text)
+        self.assertIn("is a symlink, only regular files may ship", text)
+        self.assertFalse(any(p.resolve() == outside.resolve() for p in opened))
+
+    def test_symlinked_manifest_and_channel_preview_are_refused(self):
+        outside_m = self.tmp / "outside-manifest.json"
+        mpath = self.release / "release-manifest.json"
+        outside_m.write_bytes(mpath.read_bytes())
+        mpath.unlink()
+        os.symlink(outside_m, mpath)
+        text = self.problems()
+        self.assertIn("release-manifest.json: cannot read (is a symlink", text)
+
+        mpath.unlink()
+        mpath.write_bytes(outside_m.read_bytes())
+        outside_c = self.tmp / "outside-channel.json"
+        cpath = self.release / "channel-preview.json"
+        outside_c.write_bytes(cpath.read_bytes())
+        cpath.unlink()
+        os.symlink(outside_c, cpath)
+        text = self.problems()
+        self.assertIn("channel-preview.json: cannot read (is a symlink", text)
+
+    def test_symlinked_launcher_directory_is_refused(self):
+        rel_dir, _binary = self.with_launcher()
+        launcher_dir = rel_dir / "launcher"
+        outside = self.tmp / "outside-launcher"
+        shutil.move(str(launcher_dir), outside)
+        os.symlink(outside, launcher_dir)
+        text = "\n".join(self.verify(rel_dir))
+        self.assertIn("is a symlink, only regular files may ship", text)
+
+    # ------------------------------------------------------------ command line
+
+    def test_cli_channel_flag(self):
+        self.add_dev_mod(self.release, empty_dir=True)
+        argv = [str(self.release), "--brand", str(self.brand_file)]
+        code, _, stderr = self.cli(argv, verify_package)
+        self.assertEqual(code, 1)
+        self.assertIn("stable: components.mods lists", stderr)
+        self.assertEqual(self.cli(argv + ["--channel", "stable"], verify_package)[0], 1)
+        self.assertEqual(self.cli(argv + ["--channel", "test"], verify_package)[0], 0)
+        code, _, stderr = self.cli(argv + ["--channel", "nightly"], verify_package)
+        self.assertEqual(code, 1)
+        self.assertIn("channel 'nightly' is not one of the brand channels", stderr)
+
+    def test_cli_require_login_brand_flag_is_repeatable(self):
+        argv = [str(self.release), "--brand", str(self.brand_file)]
+        self.add_login(self.release)
+        self.assertEqual(self.cli(argv + ["--require-login-brand", "test-mod"], verify_package)[0], 0)
+        code, _, stderr = self.cli(argv + ["--require-login-brand", "test-mod", "--require-login-brand", "other"],
+                                   verify_package)
+        self.assertEqual(code, 1)
+        self.assertIn("required mod 'other' has no client.json", stderr)
+        self.assertNotIn("required mod 'test-mod'", stderr)
+
+    def test_cli_require_asset_lock_flag_is_repeatable(self):
+        argv = [str(self.release), "--brand", str(self.brand_file)]
+        self.lock_for(self.release, {"assets/a.bin": b"alpha"})
+        self.assertEqual(self.cli(argv + ["--require-asset-lock", "test-items"], verify_package)[0], 0)
+        code, _, stderr = self.cli(argv + ["--require-asset-lock", "test-items", "--require-asset-lock", "hd-x"],
+                                   verify_package)
+        self.assertEqual(code, 1)
+        self.assertIn("required set 'hd-x'", stderr)
+        self.assertNotIn("required set 'test-items'", stderr)
 
 
 class VerifyGate(unittest.TestCase):

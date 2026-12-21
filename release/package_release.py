@@ -4,6 +4,14 @@
     python3 -I package_release.py --brand BRAND.json --version V (--client-zip ZIP | --client-dir DIR) --out DIR
         [--mods-root DIR] [--mod ID]... [--launcher-win EXE] [--launcher-linux BIN] [--launcher-version V]
         [--no-archive] [--allow-incomplete] [--require-license] [--sevenzip PATH] [--no-shared-stash]
+        [--channel NAME] [--include-dev-mods] [--brand-out FILE]
+        [--realm-host H --realm-ca PEM --realm-quic-only --realm-port N --realm-spki-pin HEX ...]
+
+The stable channel never carries a dev-only mod (an id ending in -dev-menu): discovered ones are skipped with a note,
+requested, required or client-supplied ones are refused. Other channels pack them only with --mod or --include-dev-mods.
+--realm-* flags add or override the brand's online realm; --realm-ca ships the CA root at the brand's realm.caCert path
+under client/, and --brand-out writes the effective brand.json to build the launcher with. Any private key, key file or
+non-certificate PEM/CRT in the client is refused.
 
 Output: release-manifest.json (schema 3), channel-preview.json, SHA256SUMS, objects/<aa>/<sha>, the 7z archive and the
 optional launcher binaries. Publishing is not part of this tool; verify the result with verify_package.py.
@@ -144,14 +152,31 @@ def _read_mod_toml(src, mod_id):
     return meta
 
 
-def _default_mod_ids(mods_root, required):
+def _default_mod_ids(mods_root, required, channel, include_dev_mods):
     found = sorted(p.name for p in mods_root.iterdir() if (p / "mod.toml").is_file()) if mods_root.is_dir() else []
-    return list(required) + [m for m in found if m not in required]
+    extra = []
+    for mod_id in found:
+        if mod_id in required:
+            continue
+        if common.is_dev_only_mod(mod_id) and not (include_dev_mods and channel != common.STABLE_CHANNEL):
+            print(f"skipping dev-only mod on {channel} channel: {mod_id}", file=sys.stderr)
+            continue
+        extra.append(mod_id)
+    return list(required) + extra
 
 
-def _stage_mods(brand, mods_root, requested, allow_incomplete, require_license, stage_client, problems):
+def _stage_mods(brand, mods_root, requested, allow_incomplete, require_license, stage_client, problems,
+                channel=None, include_dev_mods=False):
+    channel = channel or brand["defaultChannel"]
+    stable = channel == common.STABLE_CHANNEL
     required = brand["requiredMods"]
-    wanted = list(requested) if requested else _default_mod_ids(mods_root, required)
+    wanted = list(requested) if requested else _default_mod_ids(mods_root, required, channel, include_dev_mods)
+    if stable:
+        for mod_id in dict.fromkeys(list(required) + list(requested)):
+            if common.is_dev_only_mod(mod_id):
+                where = "requested with --mod" if mod_id in requested else "listed in requiredMods"
+                problems.append(f"dev-only mod {mod_id} is {where} but never ships on the {channel} channel")
+        wanted = [m for m in wanted if not common.is_dev_only_mod(m)]
     components = []
     for mod_id in dict.fromkeys(wanted):
         if not common.is_safe_segment(mod_id):
@@ -182,6 +207,8 @@ def _stage_mods(brand, mods_root, requested, allow_incomplete, require_license, 
     for mod_id in required:
         if mod_id in {c["id"] for c in components} or any(p.startswith(f"mod {mod_id}") for p in problems):
             continue
+        if stable and common.is_dev_only_mod(mod_id):
+            continue
         if allow_incomplete:
             _warn(f"required mod {mod_id} is not part of this release")
         else:
@@ -189,8 +216,76 @@ def _stage_mods(brand, mods_root, requested, allow_incomplete, require_license, 
     return components
 
 
-def _scan_stage(stage_client, brand, problems):
+def realm_ca_path(brand):
+    """The brand's realm.caCert (a safe path under client/), or None when the brand has no realm CA."""
+    realm = brand.get("realm")
+    ca_cert = realm.get("caCert") if isinstance(realm, dict) else None
+    if ca_cert is not None and (not ca_cert.startswith("client/") or common.safe_relative_path(ca_cert)):
+        raise ReleaseError(f"realm.caCert '{ca_cert}' must be a safe path under client/")
+    return ca_cert
+
+
+def load_realm_ca(path):
+    """The bytes of a --realm-ca file: a regular file (never a link) holding certificates only."""
+    try:
+        if stat.S_ISLNK(os.lstat(path).st_mode):
+            raise ReleaseError(f"realm CA {path} is a link; give the certificate file itself")
+        if not stat.S_ISREG(os.lstat(path).st_mode):
+            raise ReleaseError(f"realm CA {path} is not a regular file")
+        with open(os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)), "rb") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                raise ReleaseError(f"realm CA {path} is not a regular file")
+            data = handle.read(common.MAX_REALM_CA_BYTES + 1)
+    except OSError as error:
+        raise ReleaseError(f"cannot read realm CA {path}: {error}") from error
+    found = common.pem_certificate_problems(data, label=str(path))
+    if found:
+        raise ReleaseError("\n".join(found))
+    return data
+
+
+def write_brand_file(path, brand):
+    """Writes the brand JSON through an exclusive temp file and an atomic rename; refuses a link as the destination."""
+    path = Path(path)
+    if path.is_symlink():
+        raise ReleaseError(f"brand output {path} is a link; give a regular file path")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle = tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.",
+                                         suffix=".tmp", delete=False)
+    try:
+        with handle:
+            handle.write(json.dumps(brand, indent=2, ensure_ascii=False) + "\n")
+            handle.flush()
+        os.chmod(handle.name, 0o644)
+        os.replace(handle.name, path)
+    except BaseException:
+        Path(handle.name).unlink(missing_ok=True)
+        raise
+
+
+def _stage_realm_ca(brand, realm_ca, stage_root):
+    """Copies the --realm-ca PEM to realm.caCert once client input and mods are staged; any other copy there must match."""
+    ca_cert = realm_ca_path(brand)
+    if realm_ca is not None:
+        if ca_cert is None:
+            raise ReleaseError("--realm-ca needs a brand realm with caCert (add --realm-host and --realm-quic-only)")
+        data = load_realm_ca(realm_ca)
+        target = stage_root / ca_cert
+        if target.is_file():
+            if target.read_bytes() != data:
+                raise ReleaseError(f"realm CA {realm_ca} differs from the staged {ca_cert}; refusing to pick one")
+        elif target.exists():
+            raise ReleaseError(f"{ca_cert} is staged as something other than a file")
+        else:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+    if ca_cert is not None and not (stage_root / ca_cert).is_file():
+        raise ReleaseError(f"realm.caCert {ca_cert} is not in the release: pass --realm-ca or supply it in the client input")
+
+
+def _scan_stage(stage_client, brand, problems, channel=None):
     """Every staged file as (path, size, sha256) and the empty directories, with every forbidden-content check."""
+    stable = (channel or brand["defaultChannel"]) == common.STABLE_CHANNEL
     files, empty_dirs, seen = [], [], {}
     for root, dirs, names in os.walk(stage_client):
         dirs.sort()
@@ -200,16 +295,29 @@ def _scan_stage(stage_client, brand, problems):
             reason = common.forbidden_dir_reason(rel_root, brand)
             if reason:
                 problems.append(reason)
+            if stable and common.dev_only_path(rel_root):
+                problems.append(f"dev-only mod directory '{rel_root}' never ships on the stable channel")
         for name in sorted(names):
             path = f"{rel_root}/{name}"
             full = Path(root) / name
-            digest = common.sha256_file(full)
+            digest, has_private_key = common.sha256_and_private_key(full)
             clash = seen.setdefault(path.lower(), path)
             if clash != path:
                 problems.append(f"'{path}' and '{clash}' differ only by case")
             reason = common.forbidden_reason(path, digest, brand)
             if reason:
                 problems.append(reason)
+            low_name = name.lower()
+            if has_private_key:
+                problems.append(f"'{path}' holds a private key")
+            key_suffix = next((x for x in common.KEY_SUFFIXES if low_name.endswith(x)), None)
+            if key_suffix:
+                problems.append(f"'{path}' is a key file ({key_suffix}); key files never ship")
+            if low_name.endswith(common.CERT_SUFFIXES):
+                with open(full, "rb") as handle:
+                    problems += common.pem_certificate_problems(handle.read(common.MAX_REALM_CA_BYTES + 1), label=path)
+            if stable and common.dev_only_path(path):
+                problems.append(f"dev-only mod file '{path}' never ships on the stable channel")
             files.append({"path": path, "size": full.stat().st_size, "sha256": digest})
     return sorted(files, key=lambda f: f["path"]), sorted(empty_dirs)
 
@@ -266,6 +374,8 @@ def _copy_launcher(src, dest, executable):
     src = Path(src)
     if src.is_symlink() or not src.is_file():
         raise ReleaseError(f"launcher binary {src} is not a regular file")
+    if common.sha256_and_private_key(src)[1]:
+        raise ReleaseError(f"launcher binary {src} holds a private key")
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(src, dest)
     os.chmod(dest, 0o755 if executable else 0o644)
@@ -288,8 +398,17 @@ def package_release(brand, version, out, *, client_zip=None, client_dir=None, mo
                     launcher_win=None, launcher_linux=None, launcher_version=None, launcher_min=None, archive=True,
                     allow_incomplete=False, require_license=False, sevenzip=None, shared_stash=True,
                     d2r_build=95032, d2r_version="3.4", published_at=None, client_version=None,
-                    client_revision=None, server_version=None, server_revision=None):
+                    client_revision=None, server_version=None, server_revision=None, channel=None,
+                    include_dev_mods=False, realm_ca=None):
     """Build `<out>/<version>/`; returns the final directory. Raises ReleaseError listing every refusal."""
+    brand_found = common.brand_problems(brand)
+    if brand_found:
+        raise ReleaseError("brand: " + "; ".join(brand_found))
+    channel = brand["defaultChannel"] if channel is None else channel
+    if channel not in brand["channels"]:
+        raise ReleaseError(f"channel '{channel}' is not one of {', '.join(brand['channels'])}")
+    if channel == common.STABLE_CHANNEL and include_dev_mods:
+        raise ReleaseError(f"--include-dev-mods is refused on the {channel} channel")
     if (client_zip is None) == (client_dir is None):
         raise ReleaseError("give exactly one of --client-zip and --client-dir")
     if not common.is_safe_segment(version) or any(c.isspace() for c in version):
@@ -326,8 +445,11 @@ def package_release(brand, version, out, *, client_zip=None, client_dir=None, mo
                 raise ReleaseError(f"client directory {client_dir} does not exist")
             _copy_client_dir(Path(client_dir), stage_client, brand, problems)
         components = _stage_mods(brand, mods_root, list(mods), allow_incomplete, require_license, stage_client,
-                                 problems)
-        files, empty_dirs = _scan_stage(stage_client, brand, problems)
+                                 problems, channel, include_dev_mods)
+        if problems:
+            raise ReleaseError("\n".join(dict.fromkeys(problems)))
+        _stage_realm_ca(brand, realm_ca, stage_root)
+        files, empty_dirs = _scan_stage(stage_client, brand, problems, channel)
         paths = {f["path"] for f in files}
         problems += [f"client input has no {p}" for p in (CLIENT_EXE, SERVER_EXE) if p not in paths]
         if problems:
@@ -430,14 +552,31 @@ def build_parser():
     parser.add_argument("--server-version", help="server component version (default: the client version)")
     parser.add_argument("--server-revision", help="server revision, 40 hex (default: client/BUILD.json d2_server)")
     parser.add_argument("--published-at", help="channel-preview publishedAt (default: now, UTC)")
+    parser.add_argument("--channel", help="release channel (default: the brand's defaultChannel); stable never carries dev-only mods")
+    parser.add_argument("--include-dev-mods", action="store_true",
+                        help="also pack discovered dev-only mods (not on the stable channel)")
+    parser.add_argument("--brand-out", type=Path, help="write the effective brand.json (with the --realm-* overrides) here")
+    common.add_realm_arguments(parser)
     parser.add_argument("--out", required=True, type=Path, help="output root; the release lands in <out>/<version>/")
     return parser
+
+
+def _refuse_brand_out_in_release(brand_out, release_dir):
+    target, release = Path(brand_out).resolve(), Path(release_dir).resolve()
+    if target == release or release in target.parents:
+        raise ReleaseError(f"--brand-out {brand_out} lies inside the release folder {release_dir}")
 
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
     try:
         brand = common.load_brand(args.brand)
+        brand = common.apply_realm(brand, common.realm_overrides(args, existing_realm=brand.get("realm")))
+        found = common.brand_problems(brand)
+        if found:
+            raise ReleaseError("brand: " + "; ".join(found))
+        if args.brand_out is not None:
+            _refuse_brand_out_in_release(args.brand_out, Path(args.out) / args.version)
         final = package_release(
             brand, args.version, args.out, client_zip=args.client_zip, client_dir=args.client_dir,
             mods_root=args.mods_root, mods=args.mods, launcher_win=args.launcher_win,
@@ -446,8 +585,11 @@ def main(argv=None):
             require_license=args.require_license, sevenzip=args.sevenzip, shared_stash=args.shared_stash,
             d2r_build=args.d2r_build, d2r_version=args.d2r_version, published_at=args.published_at,
             client_version=args.client_version, client_revision=args.client_revision,
-            server_version=args.server_version, server_revision=args.server_revision)
-    except ReleaseError as error:
+            server_version=args.server_version, server_revision=args.server_revision, channel=args.channel,
+            include_dev_mods=args.include_dev_mods, realm_ca=args.realm_ca)
+        if args.brand_out is not None:
+            write_brand_file(args.brand_out, brand)
+    except (ReleaseError, OSError) as error:
         for line in str(error).splitlines():
             print(f"package_release: {line}", file=sys.stderr)
         return 1
