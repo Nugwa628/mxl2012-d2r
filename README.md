@@ -3,11 +3,12 @@
 **Median XL 2012 (v005) by Brother Laz, running natively on the open-source Rust Diablo II stack by 5andr0.**
 
 No D2RLoader and no injected DLLs: the game client, server, realm gateway, protocol and engine are open-source Rust
-(`d2r-client`, `d2-server`, `d2-gateway`, `d2-proto`, `d2r-engine`), packaged by the `d2r-mod-launcher` installer.
-Median XL 2012's content is loaded as ordinary data mods on top of your own Diablo II: Resurrected install.
+(`d2r-client`, `d2-server`, `d2-gateway`, `d2-proto`, `d2r-engine`), installed and launched by the open-source Rust
+launcher in [`launcher/`](launcher/). Median XL 2012's content is loaded as ordinary data mods on top of your own
+Diablo II: Resurrected install.
 
-> **Release candidate.** The current release is **v1.0.0-rc1**. Expect rough edges and report them in the
-> [issue tracker](https://github.com/Nugwa628/mxl2012-d2r/issues).
+> **Beta pre-release.** The current game release is **`beta-1.0.0`** (with separate launcher version **`1.0.0`**).
+> Expect rough edges and report them in the [issue tracker](https://github.com/Nugwa628/mxl2012-d2r/issues).
 
 > **Looking for the D2RLoader-based version?** The previous port (a D2RLoader / OpenLoader mod with C++ plugins) is
 > archived on the [`legacy-d2rloader`](https://github.com/Nugwa628/mxl2012-d2r/tree/legacy-d2rloader) branch of this
@@ -18,27 +19,36 @@ Median XL 2012's content is loaded as ordinary data mods on top of your own Diab
 You need your own, legitimate retail **Diablo II: Resurrected** installed through Battle.net (game version 3.4, build
 95032), and Windows x64 with DirectX 12. Nothing is copied out of or written into your Diablo II: Resurrected folder.
 
-1. Download **`Median-XL-2012-Launcher.exe`** from <https://files.wyrd.games/median-xl-2012/>
-   (or from the [GitHub Releases](https://github.com/Nugwa628/mxl2012-d2r/releases) page). The executable is
-   Authenticode-signed by Wyrd.
-2. Optional: check the download against the SHA-256 published next to it. For **v1.0.0-rc1** it is
-   `20df94c7aed971cab22f0d4faa0e38c7a113975a51aa8784482cbe12e51b21d4`.
+1. Download **`Median-XL-2012-Launcher.exe`** (launcher **`1.0.0`**) from
+   <https://files.wyrd.games/median-xl-2012/launcher/1.0.0/Median-XL-2012-Launcher.exe> (or from the
+   [GitHub Releases](https://github.com/Nugwa628/mxl2012-d2r/releases) page). The executable is Authenticode-signed by
+   Wyrd.
+2. Optional: check the download against the SHA-256 published next to it. For launcher **`1.0.0`** it is
+   `8ad1b4cedd3b2da9b20274108bd47a0632fc41a4849fadfbfc98d8cf362f4074`.
 3. Start the launcher, let it find your Diablo II: Resurrected install (or point it at the folder), and click **Install**.
-   The launcher downloads the client stack and the mod packages into its own folder, about 1.7 GB in total.
+   The launcher downloads game release **`beta-1.0.0`** (the client stack and mod packages) into its own folder, about
+   1.7 GB unpacked (~296 MiB download).
 4. Click **Play**.
 
-From then on the launcher keeps everything up to date from the CDN: it fetches only the files that changed and verifies
-each one against a SHA-256 manifest. The release channels are `stable` (default) and `test`.
+Manual download: if you prefer to download the `beta-1.0.0` release archive directly from the CDN, it is hosted at
+<https://files.wyrd.games/median-xl-2012/releases/beta-1.0.0/median-xl-2012-beta-1.0.0.7z> (see
+<https://files.wyrd.games/median-xl-2012/channels/stable.json> for current game and launcher versions and SHA-256
+checksums).
+
+Game updates are checked automatically against the CDN (`stable` and `test` channels) and verified with SHA-256.
+Launcher self-updates are versioned independently from game releases and use an opt-in **Automatically update the
+launcher** toggle in Settings (off by default; manual launcher updates remain available whenever a newer launcher is
+published).
 
 Your characters are stored under the launcher's own install folder (`client/d2r-saves/`). Updates and repairs never
 write, remove or ship player data, and your normal Diablo II: Resurrected saves are not touched.
 
 ### Platforms
 
-| Platform | Status in v1.0.0-rc1 |
+| Platform | Status in `beta-1.0.0` (launcher `1.0.0`) |
 |---|---|
-| Windows x64 | Supported. Signed launcher and signed `d2r-client.exe`, `d2-server.exe` and shader translator. |
-| Linux x64 | Experimental. An unsigned Linux launcher is published; it runs the Windows client through Wine, Proton or `umu-run`. The Rust crates are cross-platform and build from source with Cargo, but the shipped client and server binaries are Windows x64. On Linux, `d2r-client` needs your Battle.net session details passed on its command line; its README explains how (`ids.sh`). |
+| Windows x64 | Supported. Wyrd-signed launcher (`1.0.0`) and signed `d2r-client.exe`, `d2-server.exe` and shader translator. |
+| Linux x64 | Experimental. An unsigned Linux launcher (`1.0.0`) is published on the CDN; it runs the Windows client through Wine, Proton or `umu-run`. The Rust crates are cross-platform and build from source with Cargo. On Linux, `d2r-client` needs your Battle.net session details passed on its command line; its README explains how (`ids.sh`). |
 | macOS | No release package. |
 
 ## Game modes
@@ -59,7 +69,7 @@ menu and other cheats are not available there.
 
 Battle.net check: at startup `d2r-client` verifies your Diablo II: Resurrected entitlement locally from your Battle.net
 session file. For the realm only a session-bound zero-knowledge proof is sent; the cookie signature never leaves your
-PC. Details are in the [d2r-client README](https://github.com/Nugwa628/d2r-client#battlenet-login-check).
+PC. Details are in the [d2r-client README](https://github.com/Nugwa628/d2r-client/tree/mxl2012#battlenet-login-check).
 
 ## What is in the package
 
@@ -76,12 +86,12 @@ Median XL 2012 is delivered as `d2-mod` packages that the client loads on top of
 | `median-xl-2012-lootfilter` | Median XL 2012 loot filter |
 | `median-xl-2012-runeletters` | Rune letters for Median's Great Runes |
 | `median-xl-2012-qol` | Area level on the automap and limits on repeated voice lines |
-| `median-xl-2012-dev-menu` | Single-player developer menu |
+| `median-xl-2012-dev-menu` | Single-player developer menu (blocked on Realm Online) |
 
 ## Architecture and repositories
 
 ```
- Median-XL-2012-Launcher  (d2r-mod-launcher)   installs, updates and starts everything
+ Median-XL-2012-Launcher  (launcher/)           installs, updates and starts everything
         |
         v
  d2r-client  --- d2r-engine (assets, rendering, audio, UI)        <-- data mods (this repo's output)
@@ -92,28 +102,30 @@ Median XL 2012 is delivered as `d2-mod` packages that the client loads on top of
         +-- QUIC --> d2-gateway (accounts, characters, lobby) --> d2-server game hosts   (Median XL Online)
 ```
 
-| Repository | Role | License | Upstream |
+| Source | Role | License | Upstream |
 |---|---|---|---|
-| [`Nugwa628/d2r-client`](https://github.com/Nugwa628/d2r-client) | Native game client | AGPL-3.0-or-later | [`5andr0/d2r-client`](https://github.com/5andr0/d2r-client) |
-| [`Nugwa628/d2r-engine`](https://github.com/Nugwa628/d2r-engine) | Shared engine libraries: assets, scenes, maps, animation, particles, rendering, shaders, audio | AGPL-3.0-or-later | [`5andr0/d2r-engine`](https://github.com/5andr0/d2r-engine) |
-| [`Nugwa628/d2-server`](https://github.com/Nugwa628/d2-server) | Headless Diablo II game server in Rust | AGPL-3.0-or-later | [`5andr0/d2-server`](https://github.com/5andr0/d2-server) |
-| [`Nugwa628/d2-gateway`](https://github.com/Nugwa628/d2-gateway) | Account, character and lobby server for private realms | AGPL-3.0-or-later | [`5andr0/d2-gateway`](https://github.com/5andr0/d2-gateway) |
-| [`Nugwa628/d2-proto`](https://github.com/Nugwa628/d2-proto) | Protocol schemas, codecs, save and item formats shared by client and server | AGPL-3.0-or-later | [`5andr0/d2-proto`](https://github.com/5andr0/d2-proto) |
-| [`Nugwa628/d2r-mod-launcher`](https://github.com/Nugwa628/d2r-mod-launcher) | Mod-agnostic installer, updater and launcher (branded for this mod by a `brand.json`) | AGPL-3.0-or-later | independent project |
-| [`Nugwa628/mxl2012-d2r`](https://github.com/Nugwa628/mxl2012-d2r) (this repo) | Median XL 2012 build tools, feature mods, branding and release packaging | MIT (see below) | n/a |
+| [`Nugwa628/d2r-client` (`mxl2012` branch)](https://github.com/Nugwa628/d2r-client/tree/mxl2012) | Native game client | AGPL-3.0-or-later | [`5andr0/d2r-client`](https://github.com/5andr0/d2r-client) |
+| [`Nugwa628/d2r-engine` (`mxl2012` branch)](https://github.com/Nugwa628/d2r-engine/tree/mxl2012) | Shared engine libraries: assets, scenes, maps, animation, particles, rendering, shaders, audio | AGPL-3.0-or-later | [`5andr0/d2r-engine`](https://github.com/5andr0/d2r-engine) |
+| [`Nugwa628/d2-server` (`mxl2012` branch)](https://github.com/Nugwa628/d2-server/tree/mxl2012) | Headless Diablo II game server in Rust | AGPL-3.0-or-later | [`5andr0/d2-server`](https://github.com/5andr0/d2-server) |
+| [`Nugwa628/d2-gateway` (`mxl2012` branch)](https://github.com/Nugwa628/d2-gateway/tree/mxl2012) | Account, character and lobby server for private realms | AGPL-3.0-or-later | [`5andr0/d2-gateway`](https://github.com/5andr0/d2-gateway) |
+| [`Nugwa628/d2-proto` (`mxl2012` branch)](https://github.com/Nugwa628/d2-proto/tree/mxl2012) | Protocol schemas, codecs, QUIC transport, tickets, save and item formats | AGPL-3.0-or-later | [`5andr0/d2-proto`](https://github.com/5andr0/d2-proto) |
+| [`launcher/`](launcher/) (in this repository) | Mod-agnostic installer, updater and launcher (`d2r-mod-launcher`, branded by `brand.json`) | AGPL-3.0-or-later ([`launcher/LICENSE`](launcher/LICENSE)) | independent project |
+| [`Nugwa628/mxl2012-d2r`](https://github.com/Nugwa628/mxl2012-d2r) (this repo, excluding `launcher/`) | Median XL 2012 build tools, feature mods, branding and release packaging | MIT ([`LICENSE`](LICENSE)) | n/a |
 
-The `Nugwa628/*` repositories carry the changes needed for Median XL 2012 and are kept upstreamable to the `5andr0`
-originals. Each engine, client, server, gateway, protocol and launcher repository ships its own `LICENSE`, `NOTICE.md`
-and, where it applies, `CREDITS.md` and `PROVENANCE.md` with the third-party notices its licenses require.
+The `mxl2012` branch on each `Nugwa628/*` fork carries the changes needed for Median XL 2012 while each fork's `main`
+branch stays aligned with upstream `5andr0`. Each engine, client, server, gateway, protocol and launcher source tree
+ships its own `LICENSE`, `NOTICE.md` and, where it applies, `CREDITS.md` and `PROVENANCE.md` with the third-party
+notices its licenses require.
 
 ## Tools in this repository
 
-Everything here is Python 3 (standard library) unless noted. The scripts convert Median XL 2012's files into data mods
-and package them; they need your own Diablo II: Resurrected install and the Median XL 2012 v005 files, which are **not**
-in this repository.
+Everything here (outside `launcher/` and the Rust WASM QoL mod) is Python 3 (standard library). The scripts convert
+Median XL 2012's files into data mods and package them; they need your own Diablo II: Resurrected install and the
+Median XL 2012 v005 files, which are **not** in this repository.
 
 | Path | Purpose |
 |---|---|
+| `launcher/` | The `d2r-mod-launcher` Rust workspace (AGPL-3.0-or-later; see [`launcher/LICENSE`](launcher/LICENSE) and [`launcher/NOTICE.md`](launcher/NOTICE.md)) |
 | `export_d2mod.py` | Export a built Median XL 2012 data tree as a `d2-mod` package (`mod.toml` + `data/`) |
 | `export_feature_mods.py` | Export the feature mods (stash tabs, stash send, player pages, belt refill, vendor refresh, combat telemetry, dev menu) |
 | `median_lootfilter.py` | Generate the loot filter package from the built item tables |
@@ -122,7 +134,7 @@ in this repository.
 | `drlg/` | Map-generation parity comparator between the server and the engine |
 | `golden/` | C++ oracle emitters that produce golden tables the Rust tests compare against |
 | `mods/median-xl-2012-qol/` | The one Rust (WebAssembly) client mod, built against the `d2r-mod-sdk` |
-| `release/package_release.py`, `release/verify_package.py` | Stage and verify a release (manifest schema 3, content-addressed objects, `.7z` archive, launcher binaries) |
+| `release/package_release.py`, `release/verify_package.py` | Stage and verify a release (manifest schema 3, content-addressed objects, `.7z` archive, launcher binaries, channel file with launcher block) |
 | `release/brand_realm.py` | Write the effective launcher `brand.json` with the realm settings |
 | `brand/` | Launcher and login-screen branding (`launcher.json`, fonts, backdrop, logo) |
 | `sync_pins.py` | Stage sibling-repository pins for a standalone build |
@@ -137,8 +149,10 @@ The tests sit next to the scripts as `test_*.py` (`python3 -m unittest`); some o
 - **Brother Laz**: author of **Median XL 2012**. Every skill, item, monster, map, string and piece of art the port
   carries over is his; this project only moves it to Diablo II: Resurrected.
   Median XL 2012 and its files: <https://modsbylaz.vn.cz/>.
-- **D2Gamma** (MIT): an earlier multiplayer server project whose rate limiter, QUIC transport design and ticket
-  handling were ported into `d2-proto` with the author's provenance grant (see `d2-proto/PROVENANCE.md`).
+- **D2Gamma** (MIT, Copyright (c) 2026 Nugwa): multiplayer server project whose rate limiter (`crates/d2-limits`),
+  QUIC transport design (`crates/d2-quic`), and ticket replay/key handling (`crates/d2-tickets`) were ported into
+  `d2-proto` with the author's MIT provenance grant (see
+  [`d2-proto/PROVENANCE.md`](https://github.com/Nugwa628/d2-proto/blob/mxl2012/PROVENANCE.md)).
 - **The Phrozen Keep community** (D2MOO, MIT), **Redivivus** (MIT, the basis of the `d2-server` port) and the other
   projects named in each repository's `NOTICE.md` and `CREDITS.md`.
 
@@ -152,7 +166,7 @@ Open-source feature plugins whose behavior the feature mods follow:
 | [Vendor Stock Refresh](https://github.com/RuffDood/RuffnecKk-D2RLoader-Suite) | RuffnecKk | MIT | vendor refresh (clean-room reimplementation) |
 | [Auto Belt Refill](https://github.com/jaycachou-svg/auto-belt-refill) | jaycachou-svg | no license file; used with the author's permission | belt refill |
 | Player Page Host and Charm Inventory | wild-healer | used with the author's permission | player pages |
-| [Controller QOL](https://github.com/Pyre-Flies/D2R-Mods) | PyreFly | all rights reserved; used with the author's permission | controller layout reference (bundled inside `median-xl-2012`, not a separate RC1 plugin) |
+| [Controller QOL](https://github.com/Pyre-Flies/D2R-Mods) | PyreFly | all rights reserved; used with the author's permission | controller layout reference (bundled inside `median-xl-2012`) |
 
 The open-source Rust feature mods included in this release are MIT-licensed; where feature mods follow permission-only
 D2RLoader plugins, those credits are listed above. The launcher font Cinzel Decorative is under the SIL Open Font
@@ -160,9 +174,11 @@ License 1.1 (`brand/res/OFL-CinzelDecorative.txt`).
 
 ## License
 
-The code, scripts and documentation in this repository are released under the [MIT License](LICENSE). The Rust stack
-repositories listed above are **AGPL-3.0-or-later**. Median XL 2012's content stays Brother Laz's, Diablo II's stays
-Blizzard's, and neither is granted a license by this project. See [NOTICE.md](NOTICE.md).
+The code, scripts and documentation in this repository (outside `launcher/`) are released under the
+[MIT License](LICENSE). The launcher in [`launcher/`](launcher/) and the five Rust stack fork repositories listed above
+are **AGPL-3.0-or-later** (see [`launcher/LICENSE`](launcher/LICENSE) and [`launcher/NOTICE.md`](launcher/NOTICE.md)).
+Median XL 2012's content stays Brother Laz's, Diablo II's stays Blizzard's, and neither is granted a license by this
+project. See [NOTICE.md](NOTICE.md).
 
 ## Disclaimer
 
