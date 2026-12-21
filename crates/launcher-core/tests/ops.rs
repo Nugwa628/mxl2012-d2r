@@ -270,7 +270,7 @@ fn status_offers_a_newer_launcher_and_survives_a_newer_schema() {
 fn channel_launcher_takes_precedence_over_manifest_launcher_in_status_and_self_update() {
     let env = Env::new("channel-launcher");
     let mut launcher = env.open();
-    assert_eq!(launcher.status(false).unwrap().launcher_version, "1.0.1");
+    assert_eq!(launcher.status(false).unwrap().launcher_version, "1.1.0");
 
     // Channel launcher overrides manifest launcher when both are present.
     let release = Release::new("beta-1.0.0")

@@ -539,10 +539,12 @@ checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 [[package]]
 name = "d2-bits"
 version = "0.1.0"
+source = "git+https://github.com/Nugwa628/d2-proto?rev=ddd49e702d6247003d08dc83bb2528c0dc12736f#ddd49e702d6247003d08dc83bb2528c0dc12736f"
 
 [[package]]
 name = "d2-bnet"
 version = "0.1.0"
+source = "git+https://github.com/Nugwa628/d2-proto?rev=ddd49e702d6247003d08dc83bb2528c0dc12736f#ddd49e702d6247003d08dc83bb2528c0dc12736f"
 dependencies = [
  "d2-bits",
  "d2-transport",
@@ -551,6 +553,7 @@ dependencies = [
 [[package]]
 name = "d2-mod"
 version = "0.1.0"
+source = "git+https://github.com/Nugwa628/d2-proto?rev=ddd49e702d6247003d08dc83bb2528c0dc12736f#ddd49e702d6247003d08dc83bb2528c0dc12736f"
 dependencies = [
  "d2-tables",
  "serde",
@@ -562,6 +565,7 @@ dependencies = [
 [[package]]
 name = "d2-mpq"
 version = "0.1.0"
+source = "git+https://github.com/Nugwa628/d2-proto?rev=ddd49e702d6247003d08dc83bb2528c0dc12736f#ddd49e702d6247003d08dc83bb2528c0dc12736f"
 dependencies = [
  "flate2",
 ]
@@ -569,6 +573,7 @@ dependencies = [
 [[package]]
 name = "d2-tables"
 version = "0.1.0"
+source = "git+https://github.com/Nugwa628/d2-proto?rev=ddd49e702d6247003d08dc83bb2528c0dc12736f#ddd49e702d6247003d08dc83bb2528c0dc12736f"
 dependencies = [
  "d2-bits",
  "d2-mpq",
@@ -577,6 +582,7 @@ dependencies = [
 [[package]]
 name = "d2-transport"
 version = "0.1.0"
+source = "git+https://github.com/Nugwa628/d2-proto?rev=ddd49e702d6247003d08dc83bb2528c0dc12736f#ddd49e702d6247003d08dc83bb2528c0dc12736f"
 dependencies = [
  "bytes",
  "libc",
@@ -1380,7 +1386,7 @@ dependencies = [
 
 [[package]]
 name = "launcher-cli"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "clap",
  "launcher-core",
@@ -1389,7 +1395,7 @@ dependencies = [
 
 [[package]]
 name = "launcher-core"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "dirs",
  "filetime",
@@ -1411,7 +1417,7 @@ dependencies = [
 
 [[package]]
 name = "launcher-gui"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "bytemuck",
  "egui",
@@ -1646,7 +1652,7 @@ dependencies = [
 
 [[package]]
 name = "node-host"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "clap",
  "egui",
@@ -1663,7 +1669,7 @@ dependencies = [
 
 [[package]]
 name = "node-supervisor"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "bnet-crypt-vm",
  "d2-bnet",
