@@ -166,7 +166,7 @@ impl Site {
         for (path, bytes) in &release.files {
             let sha = sha256_bytes(bytes);
             write_file(&self.dir.join("objects").join(&sha[..2]).join(&sha), bytes);
-            files.push(ManifestFile { path: path.clone(), size: bytes.len() as u64, sha256: sha });
+            files.push(ManifestFile { path: path.clone(), size: bytes.len() as u64, sha256: sha, executable: false });
         }
         let version = &release.version;
         let archive = self.write_archive(release, version);

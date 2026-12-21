@@ -264,7 +264,7 @@ fn sha(bytes: &[u8]) -> String {
 }
 
 fn manifest_file(path: &str, bytes: &[u8]) -> ManifestFile {
-    ManifestFile { path: path.to_string(), size: bytes.len() as u64, sha256: sha(bytes) }
+    ManifestFile { path: path.to_string(), size: bytes.len() as u64, sha256: sha(bytes), executable: false }
 }
 
 fn object_route(file: &ManifestFile) -> String {
@@ -642,7 +642,7 @@ fn corrupt_data_is_discarded_and_reported_after_the_retries() {
 fn hostile_hashes_are_rejected_before_any_request() {
     let server = Server::start();
     let dest = tempfile::tempdir().unwrap();
-    let file = ManifestFile { path: "client/x".into(), size: 1, sha256: "../../etc/passwd".into() };
+    let file = ManifestFile { path: "client/x".into(), size: 1, sha256: "../../etc/passwd".into(), executable: false };
     assert!(matches!(
         fetch_objects(&server, &[file], dest.path(), &Recorder::new(), &Cancel::new()),
         Err(Error::Manifest(_))
@@ -718,7 +718,7 @@ fn objects_download_from_a_plain_folder_site() {
     for file in &files {
         assert_eq!(sha(&fs::read(object_path(dest.path(), file)).unwrap()), file.sha256);
     }
-    let missing = ManifestFile { path: "client/none".into(), size: 3, sha256: sha(b"nope") };
+    let missing = ManifestFile { path: "client/none".into(), size: 3, sha256: sha(b"nope"), executable: false };
     match download::download_objects(
         &http_client(),
         &root,
@@ -1070,7 +1070,7 @@ fn hostile_paths_and_player_data_are_refused() {
         ".launcher-install.json",
         ".download/stage",
     ] {
-        let file = ManifestFile { path: bad.into(), size: 1, sha256: sha(b"x") };
+        let file = ManifestFile { path: bad.into(), size: 1, sha256: sha(b"x"), executable: false };
         let manifest = fx.manifest(std::slice::from_ref(&file));
         assert!(
             matches!(
@@ -1407,4 +1407,71 @@ fn a_failed_swap_puts_the_old_binary_back() {
     fs::write(&new, b"third").unwrap();
     selfupdate::swap_binary(&exe, &new).unwrap();
     assert_eq!(read(dir.path().join("launcher-bin.old")), b"new launcher", "a stale .old is replaced");
+}
+
+#[cfg(unix)]
+#[test]
+fn apply_and_prelaunch_set_unix_executable_bits_on_native_binaries_and_flagged_files() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fx = Fixture::new();
+    let client = fx.stage_file("client/d2r-client", b"\x7fELFclient");
+    let server = fx.stage_file("client/d2-server", b"\x7fELFserver");
+    let shader = fx.stage_file("client/dxbc-shader-translator", b"\x7fELFshader");
+    let win_exe = fx.stage_file("client/d2r-client.exe", b"MZwin");
+    let mut custom_exec = fx.stage_file("client/helper.sh", b"#!/bin/sh\n");
+    custom_exec.executable = true;
+
+    // Ensure staged files start without execute bits (0644), matching 7z extraction.
+    for rel in [
+        "client/d2r-client",
+        "client/d2-server",
+        "client/dxbc-shader-translator",
+        "client/d2r-client.exe",
+        "client/helper.sh",
+    ] {
+        fs::set_permissions(fx.stage().join(rel), fs::Permissions::from_mode(0o644)).unwrap();
+    }
+
+    let manifest_files = vec![client.clone(), server.clone(), shader.clone(), win_exe.clone(), custom_exec.clone()];
+    let manifest = fx.manifest(&manifest_files);
+    let plan = InstallPlan { fetch: manifest_files.clone(), ..Default::default() };
+    apply::apply(&fx.install(), &fx.stage(), &plan, &manifest, &fx.brand, &fx.new_marker(), &NullSink, &Cancel::new())
+        .unwrap();
+
+    for exec_rel in [
+        "client/d2r-client",
+        "client/d2-server",
+        "client/dxbc-shader-translator",
+        "client/helper.sh",
+    ] {
+        let mode = fs::metadata(fx.install().join(exec_rel)).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o755, "{exec_rel} should be 0755 after apply");
+    }
+    let win_mode = fs::metadata(fx.install().join("client/d2r-client.exe")).unwrap().permissions().mode() & 0o777;
+    assert_eq!(win_mode & 0o111, 0, "Windows .exe should remain non-executable on Unix");
+
+    // Pre-existing 0644 binaries (e.g. kept on update or prior install before Play) are healed to 0755.
+    for rel in ["client/d2r-client", "client/d2-server", "client/dxbc-shader-translator"] {
+        fs::set_permissions(fx.install().join(rel), fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    let keep_plan = InstallPlan { keep: manifest_files, ..Default::default() };
+    apply::apply(&fx.install(), &fx.stage(), &keep_plan, &manifest, &fx.brand, &fx.new_marker(), &NullSink, &Cancel::new())
+        .unwrap();
+    for rel in ["client/d2r-client", "client/d2-server", "client/dxbc-shader-translator"] {
+        let mode = fs::metadata(fx.install().join(rel)).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o755, "{rel} should be healed to 0755 when kept");
+    }
+
+    // Direct pre-launch healer fixes 0644 -> 0755 and refuses symlinks.
+    fs::set_permissions(fx.install().join("client/d2r-client"), fs::Permissions::from_mode(0o644)).unwrap();
+    apply::ensure_native_executables(&fx.install()).unwrap();
+    let healed = fs::metadata(fx.install().join("client/d2r-client")).unwrap().permissions().mode() & 0o777;
+    assert_eq!(healed, 0o755);
+
+    let outside = fx.root.path().join("outside-target");
+    fs::write(&outside, b"x").unwrap();
+    fs::remove_file(fx.install().join("client/d2-server")).unwrap();
+    std::os::unix::fs::symlink(&outside, fx.install().join("client/d2-server")).unwrap();
+    assert!(matches!(apply::ensure_native_executables(&fx.install()), Err(Error::Refused(_))));
 }

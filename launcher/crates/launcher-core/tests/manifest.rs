@@ -697,7 +697,7 @@ fn object_paths_use_the_first_two_hex_digits() {
 
 #[test]
 fn equal_content_is_one_object() {
-    let file = |p: &str, size, sha: &str| ManifestFile { path: p.into(), size, sha256: sha.into() };
+    let file = |p: &str, size, sha: &str| ManifestFile { path: p.into(), size, sha256: sha.into(), executable: false };
     let files = [file("client/a", 5, SHA_A), file("client/b", 7, DLL_SHA), file("client/c", 5, SHA_A)];
     let groups = group_objects(&files);
     assert_eq!(groups.len(), 2);

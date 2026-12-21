@@ -474,7 +474,7 @@ fn transport_via_text_form() {
 #[test]
 fn plan_marker_and_save_types_round_trip() {
     let plan = InstallPlan {
-        fetch: vec![ManifestFile { path: "client/a".into(), size: 1, sha256: "a".repeat(64) }],
+        fetch: vec![ManifestFile { path: "client/a".into(), size: 1, sha256: "a".repeat(64), executable: false }],
         remove: vec!["client/old".into()],
         bytes_to_fetch: 1,
         total_bytes: 1,

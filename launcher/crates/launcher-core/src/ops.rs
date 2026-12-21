@@ -574,6 +574,7 @@ impl Launcher {
         }
         let log_path = datadir::alloc_client_log(&self.data_dir, SystemTime::now())?;
         Self::stage_realm_files(&req.data_dir, realm_ca.as_deref(), preset.as_ref())?;
+        crate::apply::ensure_native_executables(&req.install_dir)?;
         let pid = platform.spawn(&command, &log_path)?;
         self.log(sink, &format!("play {version}: started pid {pid}, log {}", log_path.display()));
         Ok(PlayReport { command, pid: Some(pid), log_path: Some(log_path), warnings })
@@ -612,12 +613,13 @@ impl Launcher {
             None
         };
         let command = platform::current().plan_verify_data(&VerifyDataRequest {
-            install_dir: req.install_dir,
+            install_dir: req.install_dir.clone(),
             d2r_dir: req.d2r_dir,
             launch: req.launch,
             prefix: req.prefix,
             runner,
         })?;
+        crate::apply::ensure_native_executables(&req.install_dir)?;
         verify_data_command(&command, verify::VERIFY_TIMEOUT, sink, cancel)
     }
 

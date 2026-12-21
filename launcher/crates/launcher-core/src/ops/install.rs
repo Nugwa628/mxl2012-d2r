@@ -310,7 +310,7 @@ mod tests {
             let body = format!("object for {path}").into_bytes();
             let sha = hex::encode(Sha256::digest(&body));
             objects.ensure(&sha[..2]).unwrap().write_atomic(&sha, &body).unwrap();
-            files.push(ManifestFile { path: (*path).to_string(), size: body.len() as u64, sha256: sha });
+            files.push(ManifestFile { path: (*path).to_string(), size: body.len() as u64, sha256: sha, executable: false });
         }
         Fixture { _tmp: tmp, install, outside, files }
     }
