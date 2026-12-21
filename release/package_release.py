@@ -415,8 +415,8 @@ def package_release(brand, version, out, *, client_zip=None, client_dir=None, mo
         raise ReleaseError(f"version '{version}' must be a single safe path segment without spaces")
     if launcher_version is None and (launcher_win or launcher_linux):
         raise ReleaseError("--launcher-version is required with a launcher binary")
-    if launcher_version is not None and not common.is_safe_segment(launcher_version):
-        raise ReleaseError(f"launcher version '{launcher_version}' must be a single safe path segment")
+    if launcher_version is not None and not common.is_valid_launcher_version(launcher_version):
+        raise ReleaseError(f"launcher version '{launcher_version}' must be a valid SemVer version (e.g. 1.0.0)")
     if launcher_min is not None and not isinstance(launcher_min, str):
         raise ReleaseError("launcher-min must be text")
     if published_at is not None and not common.PUBLISHED_AT_RE.fullmatch(published_at):

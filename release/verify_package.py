@@ -684,8 +684,8 @@ def _check_launcher(manifest, brand, release_dir, problems):
             problems.append(f"manifest: launcher platform '{platform}' is unknown")
             continue
         version = entry.get("version") if isinstance(entry, dict) else None
-        if not common.is_safe_segment(version):
-            problems.append(f"manifest: launcher.{platform}.version is not a safe segment")
+        if not common.is_valid_launcher_version(version):
+            problems.append(f"manifest: launcher.{platform}.version is not a valid SemVer version")
             continue
         rel = _check_file_entry(release_dir, f"launcher.{platform}", entry,
                                 f"launcher/{version}/{names[platform]}", problems)
