@@ -13,7 +13,7 @@ use crate::bundle::LinkBundle;
 use crate::cookie_proof::{BnetCryptVmProver, IdentityProver};
 use crate::enrollment::{
     community_bundle_path, save_community_meta, CommunityEnrollmentMeta, EnrollmentRequest,
-    EnrollmentResult, EnrollmentSource,
+    EnrollmentResult, EnrollmentSource, NEVER_EXPIRES_UNIX,
 };
 use crate::error::{Error, Result};
 
@@ -164,7 +164,7 @@ fn enroll_over_quic(
                 bundle: parsed,
                 bundle_path,
                 source: EnrollmentSource::CommunityEnrollment,
-                expires_at_unix: Some(expires_at_unix),
+                expires_at_unix: Some(expires_at_unix).filter(|&at| at != NEVER_EXPIRES_UNIX),
                 enrolled_account: Some(account.to_owned()),
             })
         }
@@ -190,7 +190,7 @@ pub fn friendly_enroll_error(code: EnrollCommunityNodeError, server_message: &st
             "Invalid max seats — choose between 1 and 256"
         }
         EnrollCommunityNodeError::NodeLimitReached => {
-            "Community node limit reached for this account — stop an existing node or wait for its lease to expire"
+            "The realm could not add this node — ask its admins if this persists"
         }
         EnrollCommunityNodeError::AccountBanned => {
             "This account is not permitted to host community nodes"
@@ -670,7 +670,7 @@ mod tests {
             ),
             (
                 EnrollCommunityNodeError::NodeLimitReached,
-                "Community node limit reached for this account — stop an existing node or wait for its lease to expire",
+                "The realm could not add this node — ask its admins if this persists",
             ),
             (
                 EnrollCommunityNodeError::AccountBanned,

@@ -315,6 +315,8 @@ fn format_enrollment_status(status: &NodeStatus, now_unix: u64) -> Option<String
         } else {
             parts.push(format!("lease_expires_in={countdown}"));
         }
+    } else if status.never_expires() {
+        parts.push("lease=no-expiry".to_owned());
     }
     Some(format!("[node] Enrolled: {}", parts.join("  ")))
 }
@@ -673,6 +675,17 @@ mod tests {
         st.lease_renewals = 2;
         let renewed = format_enrollment_status(&st, now).unwrap();
         assert!(renewed.contains("renewed #2"), "{renewed}");
+
+        st.lease_expires_at_unix = None;
+        st.lease_renewals = 0;
+        st.enrollment_source = Some(node_supervisor::EnrollmentSource::CommunityEnrollment);
+        let never = format_enrollment_status(&st, now).unwrap();
+        assert!(never.ends_with("lease=no-expiry"), "{never}");
+        assert!(!never.contains("lease_expires_in"), "{never}");
+
+        st.enrollment_source = Some(node_supervisor::EnrollmentSource::BundleFile("a.bundle".into()));
+        let bundle = format_enrollment_status(&st, now).unwrap();
+        assert!(!bundle.contains("lease"), "{bundle}");
     }
 
     #[test]

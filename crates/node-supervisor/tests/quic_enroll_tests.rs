@@ -654,6 +654,19 @@ fn canonical_mod_manifest_parity_synthetic_and_optional_fixture() {
 #[cfg(unix)]
 #[test]
 fn end_to_end_quic_enroll_writes_bundle_and_starts_supervisor() {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    host_community_node_end_to_end(now + 86_400, Some(now + 86_400));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_node_without_expiry_runs_end_to_end_and_never_renews() {
+    host_community_node_end_to_end(node_supervisor::NEVER_EXPIRES_UNIX, None);
+}
+
+/// `expires_at` is what the realm sends, `shown_expiry` what the launcher makes of it.
+#[cfg(unix)]
+fn host_community_node_end_to_end(expires_at: u64, shown_expiry: Option<u64>) {
     use std::os::unix::fs::PermissionsExt;
     use std::time::Instant;
 
@@ -718,11 +731,6 @@ fn end_to_end_quic_enroll_writes_bundle_and_starts_supervisor() {
     fs::write(&source_server, script).unwrap();
     fs::set_permissions(&source_server, fs::Permissions::from_mode(0o755)).unwrap();
 
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
-    let expires_at = now + 86_400;
     let (expected_bundle, ok_reply) = make_ok_reply(fp_bytes, expires_at);
     let test_pass = "loopback-e2e-pass-99";
 
@@ -792,7 +800,11 @@ fn end_to_end_quic_enroll_writes_bundle_and_starts_supervisor() {
     assert_eq!(running.node_id.as_deref(), Some("node-west-01"));
     assert_eq!(running.gsid, Some(77));
     assert_eq!(running.enrolled_account.as_deref(), Some("community-host"));
-    assert_eq!(running.lease_expires_at_unix, Some(expires_at));
+    assert_eq!(running.lease_expires_at_unix, shown_expiry);
+    assert_eq!(running.never_expires(), shown_expiry.is_none());
+    let enrolled_line = &running.logs.iter().find(|e| e.line.contains("Enrolled via")).unwrap().line;
+    assert_eq!(enrolled_line.contains(", no expiry)"), shown_expiry.is_none(), "{enrolled_line}");
+    assert_eq!(enrolled_line.contains("lease expires in"), shown_expiry.is_some(), "{enrolled_line}");
     assert_eq!(
         running.enrollment_source,
         Some(EnrollmentSource::CommunityEnrollment)

@@ -559,8 +559,8 @@ mod unix_subprocess_tests {
         match st.state {
             NodeState::Error(ref msg) => {
                 assert!(
-                    msg.to_ascii_lowercase().contains("superseded"),
-                    "expected superseded message, got {msg}"
+                    msg.contains("replaced by another instance") && msg.contains("revoked by the realm"),
+                    "expected both causes of exit code 75, got {msg}"
                 );
             }
             ref other => panic!("expected NodeState::Error, got {other:?}"),

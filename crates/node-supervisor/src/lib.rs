@@ -23,7 +23,7 @@ pub use enrollment::{
     BundleFileEnrollmentProvider, CommunityEnrollmentMeta, CookieProofInputs,
     EnrollmentCredentials, EnrollmentMode, EnrollmentProvider, EnrollmentRequest, EnrollmentResult,
     EnrollmentSource, QuicCommunityEnrollmentProvider, COMMUNITY_BUNDLE_FILENAME,
-    COMMUNITY_META_FILENAME, DEFAULT_RENEWAL_MARGIN_SECS,
+    COMMUNITY_META_FILENAME, DEFAULT_RENEWAL_MARGIN_SECS, NEVER_EXPIRES_UNIX,
 };
 pub use error::{Error, Result};
 pub use identity::{

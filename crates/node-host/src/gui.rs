@@ -762,6 +762,8 @@ impl NodeHostApp {
                                     format!("Lease: {countdown}")
                                 };
                                 theme::badge(ui, &lease_label, lease_tone);
+                            } else if status.never_expires() {
+                                theme::badge(ui, "No expiry", Tone::Info);
                             }
                         } else if self.enrollment_mode == EnrollmentMode::CommunityAutoEnroll {
                             if self.account_edit.trim().is_empty() || self.password_edit.is_empty() {

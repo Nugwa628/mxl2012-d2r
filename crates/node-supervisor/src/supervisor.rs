@@ -154,6 +154,14 @@ impl Default for NodeStatus {
     }
 }
 
+impl NodeStatus {
+    /// Enrolled as a community node on a realm that sets no expiry.
+    pub fn never_expires(&self) -> bool {
+        self.enrollment_source == Some(EnrollmentSource::CommunityEnrollment)
+            && self.lease_expires_at_unix.is_none()
+    }
+}
+
 fn unix_now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -766,7 +774,7 @@ fn apply_exit_status(ctx: &SupervisorContext, exit_status: ExitStatus, drain_tim
                 st.push_log(LogStream::System, "Server stopped cleanly (exit code 0).");
             }
             Some(EXIT_CODE_SUPERSEDED) => {
-                let msg = "Node superseded by another instance (exit code 75)".to_owned();
+                let msg = "Node replaced by another instance or revoked by the realm (exit code 75)".to_owned();
                 st.state = NodeState::Error(msg.clone());
                 st.link_state = LinkState::Disconnected;
                 st.last_error = Some(msg.clone());
@@ -925,7 +933,7 @@ impl LeaseRenewer {
                     st.lease_renewals = st.lease_renewals.saturating_add(1);
                     let expires_label = renewed
                         .expires_at_unix
-                        .map_or_else(|| "none".to_owned(), |exp| exp.to_string());
+                        .map_or_else(|| "never".to_owned(), |exp| exp.to_string());
                     st.push_log(
                         LogStream::System,
                         format!(
@@ -1124,6 +1132,7 @@ fn run_supervisor(ctx: SupervisorContext, mut params: StartParams) {
                 ", lease expires in {}",
                 format_lease_countdown(exp, unix_now_secs())
             ),
+            None if st.never_expires() => ", no expiry".to_owned(),
             None => String::new(),
         };
         st.push_log(
@@ -1493,6 +1502,75 @@ mod tests {
             "expected routing change warning: {:?}",
             st.logs
         );
+    }
+
+    /// A node enrolled before the realm dropped expiry renews once, learns it never expires, and stops renewing.
+    #[test]
+    fn lease_renewer_stops_once_the_realm_sends_no_expiry() {
+        struct NeverExpires(AtomicU32);
+        impl EnrollmentProvider for NeverExpires {
+            fn name(&self) -> &'static str {
+                "never-expires"
+            }
+            fn enroll(&self, _req: &EnrollmentRequest) -> Result<EnrollmentResult> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                Ok(EnrollmentResult {
+                    bundle: sample_bundle("node-a", 42),
+                    bundle_path: PathBuf::from("/tmp/community.bundle"),
+                    source: EnrollmentSource::CommunityEnrollment,
+                    expires_at_unix: None,
+                    enrolled_account: Some("tester".into()),
+                })
+            }
+        }
+
+        let provider = Arc::new(NeverExpires(AtomicU32::new(0)));
+        let mut initial = EnrollmentResult {
+            bundle: sample_bundle("node-a", 42),
+            bundle_path: PathBuf::from("/tmp/community.bundle"),
+            source: EnrollmentSource::CommunityEnrollment,
+            expires_at_unix: Some(unix_now_secs()),
+            enrolled_account: Some("tester".into()),
+        };
+        let ctx = SupervisorContext {
+            status: Arc::new(Mutex::new(NodeStatus {
+                state: NodeState::Running,
+                enrollment_source: Some(EnrollmentSource::CommunityEnrollment),
+                lease_expires_at_unix: initial.expires_at_unix,
+                ..NodeStatus::default()
+            })),
+            stop_flag: Arc::new(AtomicBool::new(false)),
+            on_change: None,
+        };
+        let renewer = |initial: &EnrollmentResult| {
+            LeaseRenewer::new(
+                Arc::clone(&provider) as Arc<dyn EnrollmentProvider>,
+                sample_enroll_request(),
+                initial,
+                1,
+            )
+        };
+
+        let mut upgraded = renewer(&initial);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while ctx.status.lock().unwrap().lease_renewals == 0 && Instant::now() < deadline {
+            upgraded.tick(&ctx, true);
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(upgraded.next_renewal_unix, None);
+        let st = ctx.status.lock().unwrap().clone();
+        assert!(st.never_expires());
+        assert!(st.logs.iter().any(|e| e.line.contains("expires_at=never")), "{:?}", st.logs);
+
+        initial.expires_at_unix = None;
+        let mut fresh = renewer(&initial);
+        assert_eq!(fresh.next_renewal_unix, None);
+        for _ in 0..3 {
+            upgraded.tick(&ctx, true);
+            fresh.tick(&ctx, true);
+        }
+        assert!(upgraded.in_flight.is_none() && fresh.in_flight.is_none());
+        assert_eq!(provider.0.load(Ordering::SeqCst), 1);
     }
 
     #[test]

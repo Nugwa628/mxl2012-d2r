@@ -81,6 +81,13 @@ and removes `D2R_REALM_TRANSPORT`, `D2R_REALM_CA_CERT`, `D2R_REALM_PASSWORD`, `D
 An offline start of a brand with a realm additionally passes `--realm-preset <data folder>/realm/realm.json` before `--mods-dir`: the realm section as JSON, with `caCert` rewritten to the staged CA copy (in the Wine or Windows path form where the client runs there). It is written atomically and owner-only by a real start and `play --print-command`, never by `play --dry-run`. Such a start removes the same six environment variables as an online start, and is refused (like an online one) while the realm CA is missing from the install or reached through a link.
 A saved online choice is ignored (and dropped on the next save) when the brand has no realm.
 
+### Hosting a community node
+
+A community node enrolls with the host's realm account and then has no expiry: the launcher, `node-host` and its
+headless mode show "No expiry" and never enroll again while it runs. A realm that still sends an expiry time gets
+the old behaviour, a countdown and automatic renewal. If the realm's admins revoke the node or the account, the
+server stops with exit code 75 and enrolling again is refused.
+
 ## Manifest format
 
 See [docs/manifest-v3.md](docs/manifest-v3.md).
