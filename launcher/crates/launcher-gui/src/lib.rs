@@ -17,6 +17,9 @@ pub trait UiApp {
     /// Build the UI for one frame.
     fn update(&mut self, ctx: &egui::Context);
 
+    /// Non-rendering tick called from the host event loop even when minimized.
+    fn poll(&mut self) {}
+
     /// Background work is running: the host repaints every 250 ms.
     fn is_busy(&self) -> bool;
 
@@ -35,5 +38,13 @@ pub trait UiApp {
     /// Returns `true` if a picker ran so the host can schedule an immediate redraw.
     fn run_pending_pick(&mut self, _parent: Option<&winit::window::Window>) -> bool {
         false
+    }
+
+    /// Called when the user clicks the OS window close button (`WindowEvent::CloseRequested`).
+    /// Return `true` to allow the event loop to exit immediately, or `false` to keep the window
+    /// open while the app finishes asynchronous shutdown (such as draining a hosted game node),
+    /// after which `wants_close()` will return `true`.
+    fn on_close_requested(&mut self) -> bool {
+        true
     }
 }

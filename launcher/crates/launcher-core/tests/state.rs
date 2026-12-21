@@ -6,7 +6,7 @@ use launcher_core::brand::Brand;
 use launcher_core::datadir::{self, DataLock, LOG_ROTATE_BYTES};
 use launcher_core::error::Error;
 use launcher_core::state;
-use launcher_core::types::{InstallMarker, LauncherState, RunnerChoice, TransportVia};
+use launcher_core::types::{HostNodeSettings, InstallMarker, LauncherState, RunnerChoice, TransportVia};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -134,6 +134,92 @@ fn state_backward_compat_without_auth_fields_and_round_trip_with_them() {
     assert_eq!(raw["settings"]["machineGuid"], "a1B2c3D4-e5F6-7890-aBcD-Ef0123456789");
     assert_eq!(raw["settings"]["volumeSerial"], "DEADBEEF");
     assert_eq!(state::load_state(tmp.path()).unwrap(), loaded);
+}
+
+#[test]
+fn host_node_settings_backward_compat_omits_default_and_round_trips_custom() {
+    let tmp = tempfile::tempdir().unwrap();
+    let legacy = json!({
+        "settings": {
+            "channel": "stable",
+            "closeAfterPlay": false,
+            "via": "auto"
+        }
+    });
+    fs::write(datadir::state_file(tmp.path()), legacy.to_string()).unwrap();
+
+    let mut loaded = state::load_state(tmp.path()).unwrap();
+    assert!(loaded.settings.host_node.is_default());
+    assert_eq!(
+        loaded.settings.host_node,
+        HostNodeSettings {
+            region: String::new(),
+            label: String::new(),
+            max_seats: 32,
+            game_slots: 8,
+            listen_port: 4000,
+            auto_start: false,
+            bundle_path: None,
+            extra: Default::default(),
+        }
+    );
+
+    state::save_state(tmp.path(), &loaded).unwrap();
+    let default_raw: Value = serde_json::from_str(&fs::read_to_string(datadir::state_file(tmp.path())).unwrap()).unwrap();
+    assert!(default_raw["settings"].get("hostNode").is_none());
+
+    loaded.settings.host_node.region = "us-east".into();
+    loaded.settings.host_node.label = "Home Node".into();
+    loaded.settings.host_node.max_seats = 16;
+    loaded.settings.host_node.game_slots = 4;
+    loaded.settings.host_node.listen_port = 4123;
+    loaded.settings.host_node.auto_start = true;
+    loaded.settings.host_node.bundle_path = Some(PathBuf::from("/tmp/node.bundle"));
+    loaded.settings.host_node.extra.insert("futureHostFlag".into(), json!(true));
+    assert!(!loaded.settings.host_node.is_default());
+
+    state::save_state(tmp.path(), &loaded).unwrap();
+    let custom_raw: Value = serde_json::from_str(&fs::read_to_string(datadir::state_file(tmp.path())).unwrap()).unwrap();
+    assert_eq!(custom_raw["settings"]["hostNode"]["region"], "us-east");
+    assert_eq!(custom_raw["settings"]["hostNode"]["label"], "Home Node");
+    assert_eq!(custom_raw["settings"]["hostNode"]["maxSeats"], 16);
+    assert_eq!(custom_raw["settings"]["hostNode"]["gameSlots"], 4);
+    assert_eq!(custom_raw["settings"]["hostNode"]["listenPort"], 4123);
+    assert_eq!(custom_raw["settings"]["hostNode"]["autoStart"], true);
+    assert_eq!(custom_raw["settings"]["hostNode"]["bundlePath"], "/tmp/node.bundle");
+    assert_eq!(custom_raw["settings"]["hostNode"]["futureHostFlag"], true);
+    assert_eq!(state::load_state(tmp.path()).unwrap(), loaded);
+
+    let partial = json!({
+        "settings": {
+            "hostNode": {
+                "region": "eu-west"
+            }
+        }
+    });
+    fs::write(datadir::state_file(tmp.path()), partial.to_string()).unwrap();
+    let partial_loaded = state::load_state(tmp.path()).unwrap();
+    assert_eq!(partial_loaded.settings.host_node.region, "eu-west");
+    assert_eq!(partial_loaded.settings.host_node.max_seats, 32);
+    assert_eq!(partial_loaded.settings.host_node.game_slots, 8);
+    assert_eq!(partial_loaded.settings.host_node.listen_port, 4000);
+    assert!(!partial_loaded.settings.host_node.auto_start);
+    assert_eq!(partial_loaded.settings.host_node.bundle_path, None);
+}
+
+#[test]
+fn node_dir_helper_and_cleanup_recognise_node_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    assert_eq!(datadir::NODE_DIR, "node");
+    assert_eq!(datadir::node_dir(&data), data.join("node"));
+
+    fs::create_dir_all(datadir::node_dir(&data)).unwrap();
+    fs::write(datadir::node_dir(&data).join("d2-server"), "bin").unwrap();
+    let report = datadir::cleanup(&data, &tmp.path().join("install"), &brand()).unwrap();
+    assert!(report.kept.is_empty());
+    assert!(report.removed.contains(&datadir::node_dir(&data)));
+    assert!(!data.exists());
 }
 
 // ---------------------------------------------------------------- site moves

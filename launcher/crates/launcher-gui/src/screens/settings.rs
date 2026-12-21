@@ -582,7 +582,7 @@ fn about_card(ui: &mut Ui, m: &Model, out: &mut Vec<Action>) {
 }
 
 pub fn show(ui: &mut Ui, m: &mut Model, out: &mut Vec<Action>) {
-    let busy = m.busy.map(|op| format!("{} is in progress", op.label()));
+    let busy = m.busy_reason();
     if let Some(err) = &m.last_action_error {
         egui::Frame::new()
             .fill(theme::ERR.gamma_multiply(0.14))

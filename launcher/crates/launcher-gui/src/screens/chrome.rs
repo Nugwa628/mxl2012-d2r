@@ -72,7 +72,7 @@ pub fn main_status_overlay(ui: &mut Ui, canvas: Rect, m: &Model, actions: &mut V
                 actions.push(Action::CloseLauncher);
             }
         } else if let Some(entry) = update {
-            let blocked = m.busy.map(|op| format!("{} is in progress", op.label()));
+            let blocked = m.busy_reason();
             let enabled = blocked.is_none();
             let resp = overlay_pill_button(
                 ui,
@@ -195,9 +195,7 @@ fn banner(ui: &mut Ui, model: &Model, out: &mut Vec<Action>) {
             "A newer launcher version is available: {}.",
             entry.version
         ));
-        let blocked = model
-            .busy
-            .map(|op| format!("{} is in progress", op.label()));
+        let blocked = model.busy_reason();
         if super::gated(
             ui,
             theme::primary_button("Update launcher"),

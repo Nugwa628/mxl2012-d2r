@@ -7,7 +7,14 @@ use std::time::Instant;
 use launcher_core::auth::AuthValueSource;
 use launcher_core::brand::Brand;
 use launcher_core::ops;
-use launcher_core::types::{Detection, PlayMode, RunnerChoice, SaveCopy, Settings, Status, TransportVia};
+use launcher_core::types::{
+    Detection, HostNodeSettings, InstallRequest, PlayMode, RunnerChoice, SaveCopy, Settings,
+    Status, TransportVia,
+};
+use node_supervisor::{
+    EnrollmentMode, NodeStatus, Zeroizing, DEFAULT_GAME_SLOTS, DEFAULT_LISTEN_PORT,
+    DEFAULT_MAX_SEATS, MAX_GAME_SLOTS, MAX_SEATS, MIN_GAME_SLOTS, MIN_SEATS,
+};
 
 use crate::theme::Tone;
 use crate::worker::Op;
@@ -19,19 +26,149 @@ pub const LOG_CAPACITY: usize = 200;
 pub enum Tab {
     #[default]
     Main,
+    Host,
     Saves,
     Settings,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 3] = [Tab::Main, Tab::Saves, Tab::Settings];
+    pub const ALL: [Tab; 4] = [Tab::Main, Tab::Host, Tab::Saves, Tab::Settings];
 
     pub fn label(self) -> &'static str {
         match self {
             Tab::Main => "Main",
+            Tab::Host => "Host",
             Tab::Saves => "Saves",
             Tab::Settings => "Settings",
         }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PendingAfterDrain {
+    Install(InstallRequest),
+    Uninstall,
+}
+
+#[derive(Clone)]
+pub struct HostUiState {
+    pub enrollment_mode: EnrollmentMode,
+    pub account: String,
+    pub password: Zeroizing<String>,
+    pub region: String,
+    pub label: String,
+    pub max_seats: u16,
+    pub game_slots: u16,
+    pub listen_port_text: String,
+    pub auto_start: bool,
+    pub bundle_path_text: String,
+    pub status: NodeStatus,
+    pub notice: Option<String>,
+    pub reachability_probing: bool,
+    pub closing_after_drain: bool,
+    pub pending_after_drain: Option<PendingAfterDrain>,
+    enrollment_mode_user_selected: bool,
+}
+
+impl std::fmt::Debug for HostUiState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HostUiState")
+            .field("enrollment_mode", &self.enrollment_mode)
+            .field("account", &self.account)
+            .field("password", &"<redacted>")
+            .field("region", &self.region)
+            .field("label", &self.label)
+            .field("max_seats", &self.max_seats)
+            .field("game_slots", &self.game_slots)
+            .field("listen_port_text", &self.listen_port_text)
+            .field("auto_start", &self.auto_start)
+            .field("bundle_path_text", &self.bundle_path_text)
+            .field("status", &self.status)
+            .field("notice", &self.notice)
+            .field("reachability_probing", &self.reachability_probing)
+            .field("closing_after_drain", &self.closing_after_drain)
+            .field("pending_after_drain", &self.pending_after_drain)
+            .finish()
+    }
+}
+
+impl Default for HostUiState {
+    fn default() -> Self {
+        Self {
+            enrollment_mode: EnrollmentMode::CommunityAutoEnroll,
+            account: String::new(),
+            password: Zeroizing::new(String::new()),
+            region: String::new(),
+            label: String::new(),
+            max_seats: DEFAULT_MAX_SEATS,
+            game_slots: DEFAULT_GAME_SLOTS,
+            listen_port_text: DEFAULT_LISTEN_PORT.to_string(),
+            auto_start: false,
+            bundle_path_text: String::new(),
+            status: NodeStatus::default(),
+            notice: None,
+            reachability_probing: false,
+            closing_after_drain: false,
+            pending_after_drain: None,
+            enrollment_mode_user_selected: false,
+        }
+    }
+}
+
+impl HostUiState {
+    pub fn default_enrollment_mode(bundle_path: Option<&std::path::Path>) -> EnrollmentMode {
+        match bundle_path {
+            Some(path) if !path.to_string_lossy().trim().is_empty() => EnrollmentMode::BundleFile,
+            _ => EnrollmentMode::CommunityAutoEnroll,
+        }
+    }
+
+    pub fn set_enrollment_mode(&mut self, mode: EnrollmentMode) {
+        self.enrollment_mode = mode;
+        self.enrollment_mode_user_selected = true;
+    }
+
+    pub fn sync_from_settings(&mut self, settings: &HostNodeSettings) {
+        self.region = settings.region.clone();
+        self.label = settings.label.clone();
+        self.max_seats = settings.max_seats.clamp(MIN_SEATS, MAX_SEATS);
+        self.game_slots = settings.game_slots.clamp(MIN_GAME_SLOTS, MAX_GAME_SLOTS);
+        self.listen_port_text = settings.listen_port.to_string();
+        self.auto_start = settings.auto_start;
+        self.bundle_path_text = settings
+            .bundle_path
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
+        if !self.enrollment_mode_user_selected {
+            self.enrollment_mode = Self::default_enrollment_mode(settings.bundle_path.as_deref());
+        }
+    }
+
+    pub fn parsed_listen_port(&self) -> Option<u16> {
+        let port = self.listen_port_text.trim().parse::<u16>().ok()?;
+        (port >= 1).then_some(port)
+    }
+
+    pub fn draft_settings(
+        &self,
+        existing: &HostNodeSettings,
+    ) -> std::result::Result<HostNodeSettings, String> {
+        let listen_port = self
+            .parsed_listen_port()
+            .ok_or_else(|| "UDP port must be a number between 1 and 65535.".to_owned())?;
+        let bundle_trimmed = self.bundle_path_text.trim();
+        let bundle_path = (!bundle_trimmed.is_empty()).then(|| PathBuf::from(bundle_trimmed));
+        Ok(HostNodeSettings {
+            region: self.region.trim().to_owned(),
+            label: self.label.trim().to_owned(),
+            max_seats: self.max_seats.clamp(MIN_SEATS, MAX_SEATS),
+            game_slots: self.game_slots.clamp(MIN_GAME_SLOTS, MAX_GAME_SLOTS),
+            listen_port,
+            auto_start: self.auto_start,
+            bundle_path,
+            extra: existing.extra.clone(),
+        })
     }
 }
 
@@ -111,6 +248,11 @@ pub enum Action {
     ToggleLog,
     SetLogOpen(bool),
     OpenLink(String),
+    HostStart,
+    HostDrainAndStop,
+    HostPickBundle,
+    HostProbeReachability,
+    HostSaveSettings(HostNodeSettings),
 }
 
 impl std::fmt::Debug for Action {
@@ -160,6 +302,11 @@ impl std::fmt::Debug for Action {
             Self::ToggleLog => f.write_str("ToggleLog"),
             Self::SetLogOpen(v) => f.debug_tuple("SetLogOpen").field(v).finish(),
             Self::OpenLink(v) => f.debug_tuple("OpenLink").field(v).finish(),
+            Self::HostStart => f.write_str("HostStart"),
+            Self::HostDrainAndStop => f.write_str("HostDrainAndStop"),
+            Self::HostPickBundle => f.write_str("HostPickBundle"),
+            Self::HostProbeReachability => f.write_str("HostProbeReachability"),
+            Self::HostSaveSettings(v) => f.debug_tuple("HostSaveSettings").field(v).finish(),
         }
     }
 }
@@ -174,6 +321,7 @@ pub struct Model {
     pub last_action_error: Option<String>,
     pub detection: Detection,
     pub settings: Settings,
+    pub host: HostUiState,
     pub save_copies: Vec<SaveCopy>,
     pub saves_error: Option<String>,
     pub busy: Option<Op>,
@@ -207,6 +355,7 @@ impl Model {
             last_action_error: None,
             detection: Detection::default(),
             settings: Settings::default(),
+            host: HostUiState::default(),
             save_copies: Vec::new(),
             saves_error: None,
             busy: None,
@@ -239,6 +388,8 @@ impl Model {
 
     pub fn is_busy(&self) -> bool {
         self.busy.is_some()
+            || self.host.closing_after_drain
+            || self.host.pending_after_drain.is_some()
     }
 
     pub fn channel(&self) -> String {
@@ -249,8 +400,20 @@ impl Model {
             .unwrap_or_else(|| self.brand.default_channel.clone())
     }
 
-    fn busy_reason(&self) -> Option<String> {
-        self.busy.map(|op| format!("{} is in progress", op.label()))
+    pub fn busy_reason(&self) -> Option<String> {
+        self.busy
+            .map(|op| format!("{} is in progress", op.label()))
+            .or_else(|| {
+                self.host
+                    .closing_after_drain
+                    .then(|| "draining hosted game node before exit".to_owned())
+            })
+            .or_else(|| {
+                self.host
+                    .pending_after_drain
+                    .is_some()
+                    .then(|| "draining hosted game node".to_owned())
+            })
     }
 
     fn need_status(&self) -> Result<&Status, String> {
@@ -341,6 +504,35 @@ impl Model {
             Some(s) if s.d2r.is_none() => Some("no Diablo II: Resurrected folder selected".into()),
             _ => None,
         })
+    }
+
+    pub fn host_start_blocked(&self) -> Option<String> {
+        if self.host.status.state.is_active() {
+            return Some(format!(
+                "hosted node is {}",
+                self.host.status.state.label().to_ascii_lowercase()
+            ));
+        }
+        if let Some(r) = self.busy_reason() {
+            return Some(r);
+        }
+        let status = match self.need_status() {
+            Ok(s) => s,
+            Err(e) => return Some(e),
+        };
+        if status.foreign_install {
+            return Some("the install folder belongs to another product".into());
+        }
+        if status.installed_version.is_none() {
+            return Some("not installed yet".into());
+        }
+        if status.d2r.is_none() {
+            return Some("no Diablo II: Resurrected folder selected".into());
+        }
+        if self.host.parsed_listen_port().is_none() {
+            return Some("UDP port must be between 1 and 65535".into());
+        }
+        None
     }
 
     /// Offline unless the brand defines an online realm and the player (or the brand default) picked it.
@@ -462,6 +654,7 @@ impl Model {
             .unwrap_or_default();
         self.machine_guid_edit = self.settings.machine_guid.clone().unwrap_or_default();
         self.volume_serial_edit = self.settings.volume_serial.clone().unwrap_or_default();
+        self.host.sync_from_settings(&self.settings.host_node);
     }
 }
 
@@ -933,5 +1126,93 @@ mod tests {
 
         model.game_dir_error = None;
         assert_eq!(model.d2r_error(), Some("status refusal"));
+    }
+
+    #[test]
+    fn is_busy_and_busy_reason_cover_pending_and_closing_drains() {
+        let mut model = Model::new(test_brand(), PathBuf::from("/data"), Instant::now());
+        assert!(!model.is_busy());
+        assert_eq!(model.busy_reason(), None);
+
+        model.host.pending_after_drain = Some(PendingAfterDrain::Uninstall);
+        assert!(model.is_busy());
+        assert_eq!(
+            model.busy_reason().as_deref(),
+            Some("draining hosted game node")
+        );
+
+        model.host.closing_after_drain = true;
+        assert!(model.is_busy());
+        assert_eq!(
+            model.busy_reason().as_deref(),
+            Some("draining hosted game node before exit")
+        );
+
+        model.host.closing_after_drain = false;
+        model.host.pending_after_drain = None;
+        assert!(!model.is_busy());
+        assert_eq!(model.busy_reason(), None);
+    }
+
+    #[test]
+    fn host_ui_state_debug_redacts_password_and_draft_settings_never_serializes_it() {
+        let sample_pw = "Ex4mpl3-Host-Fixture-99!";
+        let host = HostUiState {
+            account: "player-one".into(),
+            password: Zeroizing::new(sample_pw.into()),
+            region: "us-west".into(),
+            label: "My Home Server".into(),
+            ..Default::default()
+        };
+
+        let dbg = format!("{host:?}");
+        assert!(dbg.contains("<redacted>"), "{dbg}");
+        assert!(!dbg.contains(sample_pw), "{dbg}");
+
+        let draft = host.draft_settings(&HostNodeSettings::default()).unwrap();
+        let json = serde_json::to_string(&draft).unwrap();
+        assert!(!json.contains(sample_pw), "{json}");
+        assert!(!json.contains("player-one"), "{json}");
+        assert!(!json.contains("password"), "{json}");
+    }
+
+    #[test]
+    fn host_ui_state_enrollment_mode_defaults_from_bundle_path_and_preserves_credentials() {
+        let mut host = HostUiState::default();
+        assert_eq!(host.enrollment_mode, EnrollmentMode::CommunityAutoEnroll);
+
+        host.account = "player-one".into();
+        host.password = Zeroizing::new("in-memory-secret".into());
+
+        host.sync_from_settings(&HostNodeSettings {
+            bundle_path: Some(PathBuf::from("   ")),
+            ..Default::default()
+        });
+        assert_eq!(host.enrollment_mode, EnrollmentMode::CommunityAutoEnroll);
+        assert_eq!(host.account, "player-one");
+        assert_eq!(host.password.as_str(), "in-memory-secret");
+
+        host.sync_from_settings(&HostNodeSettings {
+            bundle_path: Some(PathBuf::from("/tmp/node.bundle")),
+            ..Default::default()
+        });
+        assert_eq!(host.enrollment_mode, EnrollmentMode::BundleFile);
+        assert_eq!(host.account, "player-one");
+        assert_eq!(host.password.as_str(), "in-memory-secret");
+
+        host.sync_from_settings(&HostNodeSettings {
+            bundle_path: None,
+            ..Default::default()
+        });
+        assert_eq!(host.enrollment_mode, EnrollmentMode::CommunityAutoEnroll);
+
+        host.set_enrollment_mode(EnrollmentMode::CommunityAutoEnroll);
+        host.sync_from_settings(&HostNodeSettings {
+            bundle_path: Some(PathBuf::from("/tmp/node.bundle")),
+            ..Default::default()
+        });
+        assert_eq!(host.enrollment_mode, EnrollmentMode::CommunityAutoEnroll);
+        assert_eq!(host.account, "player-one");
+        assert_eq!(host.password.as_str(), "in-memory-secret");
     }
 }

@@ -5,9 +5,11 @@ use launcher_core::launch::SCRUB_ENV;
 use launcher_core::platform::Platform;
 use launcher_core::platform_win::{
     self, candidate_roots, candidate_roots_with_extras, client_dir_of, drive_candidate_dirs, drive_steam_roots,
-    image_belongs_to_game, is_game_exe, is_on_fixed_drive, normalize_win_path, parse_account_ts_string,
-    parse_bnet_config_install_dirs, path_is_under, uninstall_install_location, validate_open_url, GameDirs, Junction,
+    image_belongs_to_game, is_game_exe, is_managed_node_image, is_on_fixed_drive, normalize_win_path,
+    parse_account_ts_string, parse_bnet_config_install_dirs, path_is_under, uninstall_install_location,
+    validate_open_url, GameDirs, Junction, MANAGED_NODE_DIR_SEGMENT,
 };
+use launcher_core::play_linux::{cmdline_matches_install, is_managed_node_cmdline};
 use launcher_core::play_win::WinPlatform;
 use launcher_core::types::{LaunchCommand, LaunchConfig, PlayRequest, VerifyDataRequest};
 
@@ -265,6 +267,94 @@ fn no_junction_means_only_the_client_folder_counts() {
 fn client_dir_of_normalises_separators() {
     assert_eq!(client_dir_of(Path::new("C:/Games/D2R/")), r"C:\Games\D2R\client");
     assert_eq!(client_dir_of(Path::new(r"C:\Games\D2R")), r"C:\Games\D2R\client");
+}
+
+#[test]
+fn managed_node_image_is_isolated_from_game_running() {
+    assert_eq!(MANAGED_NODE_DIR_SEGMENT, "node");
+    let d = dirs(None);
+    let data_node = r"C:\Users\User\AppData\Local\example-mod-launcher\node\d2-server.exe";
+    let env_node = r"%LOCALAPPDATA%\example-mod-launcher\node\d2-server.exe";
+    let nested_node = r"C:\Games\Diablo II Resurrected\client\node\d2-server.exe";
+    let forward_node = "C:/Games/Diablo II Resurrected/client/NODE/D2-SERVER.EXE";
+    for image in [data_node, env_node, nested_node, forward_node] {
+        assert!(is_managed_node_image(image), "{image}");
+        assert!(!image_belongs_to_game(image, &d), "{image}");
+    }
+    let client = r"C:\Games\Diablo II Resurrected\client\d2r-client.exe";
+    let offline_server = r"C:\Games\Diablo II Resurrected\client\d2-server.exe";
+    assert!(!is_managed_node_image(client));
+    assert!(!is_managed_node_image(offline_server));
+    assert!(!is_managed_node_image(r"C:\Games\Diablo II Resurrected\client\node\..\d2-server.exe"));
+    assert!(image_belongs_to_game(client, &d));
+    assert!(image_belongs_to_game(offline_server, &d));
+}
+
+#[test]
+fn linux_cmdline_ignores_managed_node_even_when_pointing_at_install_mods() {
+    let install = Path::new("/install");
+    let nul = |args: &[&str]| -> Vec<u8> { args.iter().flat_map(|a| a.bytes().chain([0])).collect() };
+
+    let staged_node = nul(&[
+        "/home/user/.local/share/example-mod-launcher/node/d2-server",
+        "--mods-dir",
+        "/install/client/mods",
+        "serve-realm",
+        "--link-bundle",
+        "/tmp/x.bundle",
+    ]);
+    assert!(is_managed_node_cmdline(&staged_node));
+    assert!(!cmdline_matches_install(&staged_node, install));
+
+    let single_line_node = b"/home/user/.local/share/launcher/node/d2-server --mods-dir /install/client/mods serve-realm --link-bundle /tmp/x.bundle";
+    assert!(is_managed_node_cmdline(single_line_node));
+    assert!(!cmdline_matches_install(single_line_node, install));
+
+    let wine_node = nul(&[
+        "/usr/bin/wine",
+        r"Z:\home\user\.local\share\launcher\node\d2-server.exe",
+        "--mods-dir",
+        r"Z:\install\client\mods",
+    ]);
+    assert!(is_managed_node_cmdline(&wine_node));
+    assert!(!cmdline_matches_install(&wine_node, install));
+
+    let install_linked_node = nul(&[
+        "/install/client/d2-server",
+        "--mods-dir",
+        "/install/client/mods",
+        "serve-realm",
+        "--link-bundle",
+        "/tmp/x.bundle",
+    ]);
+    assert!(is_managed_node_cmdline(&install_linked_node));
+    assert!(!cmdline_matches_install(&install_linked_node, install));
+
+    let install_linked_eq = nul(&[
+        "/install/client/d2-server",
+        "--mods-dir",
+        "/install/client/mods",
+        "serve-realm",
+        "--link-bundle=/tmp/x.bundle",
+    ]);
+    assert!(is_managed_node_cmdline(&install_linked_eq));
+    assert!(!cmdline_matches_install(&install_linked_eq, install));
+
+    let normal_client = nul(&[
+        "/install/client/d2r-client",
+        "--d2r",
+        "--mods-dir",
+        "/install/client/mods",
+        "realm",
+        "--server-exe",
+        "/install/client/d2-server",
+    ]);
+    assert!(!is_managed_node_cmdline(&normal_client));
+    assert!(cmdline_matches_install(&normal_client, install));
+
+    let offline_server = nul(&["/install/client/d2-server", "--mods-dir", "/install/client/mods", "serve-control"]);
+    assert!(!is_managed_node_cmdline(&offline_server));
+    assert!(cmdline_matches_install(&offline_server, install));
 }
 
 // ---------------------------------------------------------------- detection candidates and helpers

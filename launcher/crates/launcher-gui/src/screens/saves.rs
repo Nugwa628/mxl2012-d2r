@@ -6,7 +6,7 @@ use super::{card, describe_copy, format_bytes, format_stamp, gated, Action, Mode
 use crate::theme::{self, Tone};
 
 pub fn show(ui: &mut Ui, m: &Model, out: &mut Vec<Action>) {
-    let busy = m.busy.map(|op| format!("{} is in progress", op.label()));
+    let busy = m.busy_reason();
     card(ui, "Save copies", |ui| {
         ui.label(
             RichText::new("A copy of your characters and stashes is made before every update, every Play and every restore.")

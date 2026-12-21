@@ -169,7 +169,7 @@ impl Host {
         let mut attributes = Window::default_attributes()
             .with_title(self.title.clone())
             .with_inner_size(LogicalSize::new(width, height))
-            .with_min_inner_size(LogicalSize::new(960, 640))
+            .with_min_inner_size(min_window_size((width, height)))
             .with_resizable(true);
         if let Some((rgba, w, h)) = self.app.window_icon() {
             attributes =
@@ -229,11 +229,11 @@ impl Host {
                 ),
             );
         }
-        let mut close = false;
+        let mut close_requested = false;
         if let Some(root) = output.viewport_output.get(&egui::ViewportId::ROOT) {
             for command in &root.commands {
                 match command {
-                    egui::ViewportCommand::Close => close = true,
+                    egui::ViewportCommand::Close => close_requested = true,
                     egui::ViewportCommand::Title(title) => self.title.clone_from(title),
                     _ => {}
                 }
@@ -280,7 +280,6 @@ impl Host {
             }
             wgpu::CurrentSurfaceTexture::Validation => {
                 self.failure = Some("the window surface reported a validation error".into());
-                close = true;
             }
         }
         gfx.painter.free_textures(&mut output.textures_delta);
@@ -293,8 +292,14 @@ impl Host {
             window.request_redraw();
             self.schedule(Duration::ZERO);
         }
-        if close || self.app.wants_close() || self.failure.is_some() {
+        if self.failure.is_some() || self.app.wants_close() {
             event_loop.exit();
+        } else if close_requested {
+            if handle_close_request(self.app.as_mut()) {
+                event_loop.exit();
+            } else {
+                window.request_redraw();
+            }
         }
     }
 }
@@ -318,7 +323,11 @@ impl ApplicationHandler<UserEvent> for Host {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match &event {
             WindowEvent::CloseRequested => {
-                event_loop.exit();
+                if handle_close_request(self.app.as_mut()) {
+                    event_loop.exit();
+                } else if let Some(gfx) = self.gfx.as_ref() {
+                    gfx.window.request_redraw();
+                }
                 return;
             }
             WindowEvent::Resized(size) => {
@@ -338,6 +347,7 @@ impl ApplicationHandler<UserEvent> for Host {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        self.app.poll();
         if self.app.wants_close() {
             event_loop.exit();
             return;
@@ -345,15 +355,39 @@ impl ApplicationHandler<UserEvent> for Host {
         let now = Instant::now();
         match wake_deadline(self.repaint_at, self.app.is_busy(), self.last_frame) {
             Some(at) if at <= now => {
-                event_loop.set_control_flow(ControlFlow::Wait);
-                if let Some(gfx) = &self.gfx {
-                    gfx.window.request_redraw();
+                let minimized = self.gfx.as_ref().is_none_or(|gfx| {
+                    let size = gfx.window.inner_size();
+                    size.width == 0 || size.height == 0
+                });
+                if minimized {
+                    self.repaint_at = None;
+                    self.last_frame = now;
+                    if self.app.is_busy() {
+                        event_loop.set_control_flow(ControlFlow::WaitUntil(now + BUSY_REPAINT));
+                    } else {
+                        event_loop.set_control_flow(ControlFlow::Wait);
+                    }
+                } else {
+                    event_loop.set_control_flow(ControlFlow::Wait);
+                    if let Some(gfx) = &self.gfx {
+                        gfx.window.request_redraw();
+                    }
                 }
             }
             Some(at) => event_loop.set_control_flow(ControlFlow::WaitUntil(at)),
             None => event_loop.set_control_flow(ControlFlow::Wait),
         }
     }
+}
+
+/// Whether a close request allows the event loop to exit immediately.
+fn handle_close_request(app: &mut dyn UiApp) -> bool {
+    app.on_close_requested() || app.wants_close()
+}
+
+/// Minimum inner size derived from the app's initial size so smaller apps are not stretched.
+fn min_window_size((width, height): (u32, u32)) -> LogicalSize<u32> {
+    LogicalSize::new(width.min(960), height.min(640))
 }
 
 /// The earlier of a pending repaint and `now + delay`; an unreachable delay (egui's "never") keeps `current`.
@@ -486,5 +520,91 @@ mod tests {
         } else {
             assert_eq!(backends(), wgpu::Backends::VULKAN | wgpu::Backends::GL);
         }
+    }
+
+    struct DefaultCloseApp;
+
+    impl UiApp for DefaultCloseApp {
+        fn title(&self) -> String {
+            "default".into()
+        }
+
+        fn update(&mut self, _ctx: &egui::Context) {}
+
+        fn is_busy(&self) -> bool {
+            false
+        }
+
+        fn wants_close(&self) -> bool {
+            false
+        }
+    }
+
+    struct DeferredCloseApp {
+        close_requests: usize,
+        draining: bool,
+        ready_to_close: bool,
+    }
+
+    impl UiApp for DeferredCloseApp {
+        fn title(&self) -> String {
+            "deferred".into()
+        }
+
+        fn update(&mut self, _ctx: &egui::Context) {}
+
+        fn is_busy(&self) -> bool {
+            self.draining
+        }
+
+        fn wants_close(&self) -> bool {
+            self.ready_to_close
+        }
+
+        fn on_close_requested(&mut self) -> bool {
+            self.close_requests += 1;
+            self.draining = true;
+            false
+        }
+
+        fn poll(&mut self) {
+            if !self.draining && self.close_requests > 0 {
+                self.ready_to_close = true;
+            }
+        }
+    }
+
+    #[test]
+    fn min_window_size_respects_smaller_initial_sizes() {
+        assert_eq!(min_window_size((960, 640)), LogicalSize::new(960, 640));
+        assert_eq!(min_window_size((860, 680)), LogicalSize::new(860, 640));
+        assert_eq!(min_window_size((1280, 800)), LogicalSize::new(960, 640));
+    }
+
+    #[test]
+    fn close_requests_default_to_immediate_and_can_defer_until_wants_close() {
+        let mut default_app = DefaultCloseApp;
+        default_app.poll();
+        assert!(default_app.on_close_requested());
+        assert!(handle_close_request(&mut default_app));
+
+        let mut deferred = DeferredCloseApp {
+            close_requests: 0,
+            draining: false,
+            ready_to_close: false,
+        };
+        assert!(!handle_close_request(&mut deferred));
+        assert_eq!(deferred.close_requests, 1);
+        assert!(deferred.is_busy());
+        assert!(!deferred.wants_close());
+
+        deferred.poll();
+        assert!(!deferred.wants_close());
+
+        deferred.draining = false;
+        deferred.poll();
+        assert!(deferred.wants_close());
+        assert!(handle_close_request(&mut deferred));
+        assert_eq!(deferred.close_requests, 2);
     }
 }

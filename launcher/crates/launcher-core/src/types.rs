@@ -323,6 +323,43 @@ pub struct SaveCopy {
     pub total_bytes: u64,
 }
 
+/// Managed player-hosted game-server node settings in `launcher.json`; unknown keys are preserved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HostNodeSettings {
+    pub region: String,
+    pub label: String,
+    pub max_seats: u16,
+    pub game_slots: u16,
+    pub listen_port: u16,
+    pub auto_start: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bundle_path: Option<PathBuf>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
+}
+
+impl Default for HostNodeSettings {
+    fn default() -> Self {
+        Self {
+            region: String::new(),
+            label: String::new(),
+            max_seats: 32,
+            game_slots: 8,
+            listen_port: 4000,
+            auto_start: false,
+            bundle_path: None,
+            extra: BTreeMap::new(),
+        }
+    }
+}
+
+impl HostNodeSettings {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// `launcher.json` settings; unknown keys are preserved.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -354,6 +391,8 @@ pub struct Settings {
     /// The player's choice between offline and the brand's online realm; unset follows the brand default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub play_mode: Option<PlayMode>,
+    #[serde(default, skip_serializing_if = "HostNodeSettings::is_default")]
+    pub host_node: HostNodeSettings,
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
 }
@@ -374,6 +413,7 @@ impl fmt::Debug for Settings {
             .field("auto_update_launcher", &self.auto_update_launcher)
             .field("via", &self.via)
             .field("play_mode", &self.play_mode)
+            .field("host_node", &self.host_node)
             .field("extra", &self.extra)
             .finish()
     }

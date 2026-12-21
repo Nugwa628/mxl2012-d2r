@@ -1,13 +1,13 @@
 [workspace]
 resolver = "2"
-members = ["crates/launcher-core", "crates/launcher-cli", "crates/launcher-gui"]
+members = ["crates/launcher-core", "crates/launcher-cli", "crates/launcher-gui", "crates/node-supervisor", "crates/node-host"]
 
 # Crates are declared at the seam before the lanes that use them exist.
 [workspace.lints.cargo]
 unused_dependencies = "allow"
 
 [workspace.package]
-version = "1.0.1"
+version = "1.1.0"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 publish = false
@@ -15,7 +15,7 @@ publish = false
 [workspace.dependencies]
 launcher-core = { path = "crates/launcher-core" }
 launcher-cli = { path = "crates/launcher-cli" }
-serde = { version = "=1.0.228", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.154"
 sha2 = "=0.10.9"
 hex = "=0.4.3"
@@ -44,6 +44,14 @@ windows-sys = { version = "=0.61.2", features = [
     "Win32_Storage_FileSystem",
     "Win32_UI_Shell",
     "Win32_System_Com",
+    "Win32_System_Registry",
 ] }
 libc = "=0.2.191"
 tempfile = "=3.27.0"
+bnet-crypt-vm = { git = "https://github.com/5andr0/bnet-crypt-vm", rev = "96e7a214d3f0045e78b83444143362ba996cf1da" }
+d2-bnet = { git = "https://github.com/Nugwa628/d2-proto", rev = "ddd49e702d6247003d08dc83bb2528c0dc12736f", default-features = false, features = ["client", "quic"] }
+d2-mod = { git = "https://github.com/Nugwa628/d2-proto", rev = "ddd49e702d6247003d08dc83bb2528c0dc12736f", default-features = false }
+d2-transport = { git = "https://github.com/Nugwa628/d2-proto", rev = "ddd49e702d6247003d08dc83bb2528c0dc12736f", default-features = false, features = ["quic"] }
+rustls-pki-types = "=1.15.1"
+zeroize = "=1.9.1"
+rcgen = { version = "=0.14.12", default-features = false, features = ["crypto", "ring"] }

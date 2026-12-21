@@ -18,6 +18,8 @@ use crate::wine::{self, HostEnv};
 /// Makes Wine load vkd3d-proton's and DXVK's native DLLs; kept when the user set their own `WINEDLLOVERRIDES`.
 pub const DEFAULT_DLL_OVERRIDES: &str = "d3d12=n;d3d12core=n;dxgi=n";
 const GAME_EXES: [&str; 4] = ["d2r-client.exe", "d2-server.exe", "d2r-client", "d2-server"];
+const CLIENT_EXES: [&str; 2] = ["d2r-client.exe", "d2r-client"];
+const SERVER_EXES: [&str; 2] = ["d2-server.exe", "d2-server"];
 
 pub struct LinuxPlatform;
 
@@ -649,8 +651,50 @@ impl Plan {
     }
 }
 
+/// True when a `/proc/<pid>/cmdline` belongs to a launcher-managed game-server node rather than a Play session.
+pub fn is_managed_node_cmdline(cmdline: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(cmdline).replace('\0', "\n").to_lowercase();
+    if CLIENT_EXES.iter().any(|exe| contains_exe(&text, exe))
+        || !SERVER_EXES.iter().any(|exe| contains_exe(&text, exe))
+    {
+        return false;
+    }
+    let argv: Vec<&str> = text.split('\n').filter(|arg| !arg.is_empty()).collect();
+    let is_node_path = |raw: &str, allow_relative: bool| {
+        let norm = raw.trim_matches(['"', '\'']).replace('\\', "/");
+        norm.ends_with("/node/d2-server")
+            || norm.ends_with("/node/d2-server.exe")
+            || (allow_relative && matches!(norm.as_str(), "node/d2-server" | "node/d2-server.exe"))
+    };
+    let is_serve_realm = |raw: &str| raw.trim_matches(['"', '\'']) == "serve-realm";
+    let is_link_bundle = |raw: &str| {
+        let a = raw.trim_matches(['"', '\'']);
+        a == "--link-bundle" || a.starts_with("--link-bundle=")
+    };
+    if argv.len() > 1 {
+        if argv.iter().any(|arg| is_node_path(arg, true)) {
+            return true;
+        }
+        return argv.iter().any(|arg| is_serve_realm(arg)) && argv.iter().any(|arg| is_link_bundle(arg));
+    }
+    let Some(single) = argv.first().copied() else {
+        return false;
+    };
+    if is_node_path(single, true) {
+        return true;
+    }
+    let tokens: Vec<&str> = single.split_ascii_whitespace().collect();
+    if tokens.iter().enumerate().any(|(i, tok)| is_node_path(tok, i == 0)) {
+        return true;
+    }
+    tokens.iter().any(|tok| is_serve_realm(tok)) && tokens.iter().any(|tok| is_link_bundle(tok))
+}
+
 /// True when a `/proc/<pid>/cmdline` runs native or Wine `d2r-client` / `d2-server` from `install_dir`.
 pub fn cmdline_matches_install(cmdline: &[u8], install_dir: &Path) -> bool {
+    if is_managed_node_cmdline(cmdline) {
+        return false;
+    }
     let text = String::from_utf8_lossy(cmdline).replace('\0', "\n").to_lowercase();
     if !GAME_EXES.iter().any(|exe| contains_exe(&text, exe)) {
         return false;

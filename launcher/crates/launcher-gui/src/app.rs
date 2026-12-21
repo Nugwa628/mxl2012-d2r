@@ -1,8 +1,9 @@
 //! Launcher application state: the worker, the model and the action handling behind the screens.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use egui::{Frame, Id, LayerId, Margin, Panel, UiBuilder};
@@ -13,9 +14,13 @@ use launcher_core::events::Event;
 use launcher_core::types::{
     InstallMode, InstallRequest, Options, PrefixSetupRequest, RunnerChoice, Settings,
 };
+use node_supervisor::{
+    CookieProofInputs, DiscoveryOverrides, EnrollmentCredentials, EnrollmentMode, NodeConfig,
+    NodeSupervisor, ReachabilityReport, ReachabilityStatus, StartParams, DEFAULT_LISTEN_PORT,
+};
 
 use crate::assets::{self, BrandTextures, EmbeddedBrandAssets};
-use crate::screens::{self, Action, Dialog, Model, Progress, Tab};
+use crate::screens::{self, Action, Dialog, Model, PendingAfterDrain, Progress, Tab};
 use crate::theme::{self, Tone};
 use crate::worker::{self, Backend, Command, Done, Msg, Op, Outcome, RealBackend, Worker};
 use crate::UiApp;
@@ -25,11 +30,13 @@ pub const GAME_POLL_INTERVAL: Duration = Duration::from_secs(3);
 
 type FolderPicker = Box<dyn FnMut(&str) -> Option<PathBuf>>;
 type FilePicker = Box<dyn FnMut(&str) -> Option<PathBuf>>;
+type RepaintSlot = Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>;
 
 enum PickTarget {
     GameDir,
     InstallDir,
     CookiePath,
+    HostBundle,
 }
 
 struct PendingPick {
@@ -42,6 +49,12 @@ static NEXT_CTX_TOKEN: AtomicU64 = AtomicU64::new(1);
 pub struct LauncherApp {
     model: Model,
     worker: Worker,
+    node_supervisor: NodeSupervisor,
+    node_was_active: bool,
+    node_repaint: RepaintSlot,
+    reachability_probed: bool,
+    reachability_probing: Arc<AtomicBool>,
+    host_auto_start_attempted: bool,
     picker: Option<FolderPicker>,
     file_picker: Option<FilePicker>,
     pending_pick: Option<PendingPick>,
@@ -84,9 +97,26 @@ impl LauncherApp {
     pub fn with_backend(brand: Brand, backend: Box<dyn Backend>) -> LauncherApp {
         let brand_assets = assets::active_embedded_assets(&brand.product_id);
         let model = Model::new(brand, backend.data_dir(), Instant::now());
+        let node_repaint: RepaintSlot = Arc::new(Mutex::new(None));
+        let repaint_slot = Arc::clone(&node_repaint);
+        let node_supervisor = NodeSupervisor::with_on_change(Arc::new(move || {
+            if let Some(cb) = repaint_slot
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+            {
+                cb();
+            }
+        }));
         let mut app = LauncherApp {
             model,
             worker: Worker::spawn(backend),
+            node_supervisor,
+            node_was_active: false,
+            node_repaint,
+            reachability_probed: false,
+            reachability_probing: Arc::new(AtomicBool::new(false)),
+            host_auto_start_attempted: false,
             picker: None,
             file_picker: None,
             pending_pick: None,
@@ -117,17 +147,13 @@ impl LauncherApp {
         self.file_picker = Some(Box::new(picker));
     }
 
-    /// Submit a command; an operation is refused while another one runs.
+    /// Submit a command; an operation is refused while another one runs or a node drain is pending.
     fn start(&mut self, cmd: Command) -> bool {
         if let Some(op) = cmd.op() {
-            if let Some(running) = self.model.busy {
+            if let Some(reason) = self.model.busy_reason() {
                 self.model.push_log(
                     Tone::Warn,
-                    format!(
-                        "{} is not possible while {} is in progress.",
-                        op.label(),
-                        running.label()
-                    ),
+                    format!("{} is not possible while {reason}.", op.label()),
                 );
                 return false;
             }
@@ -145,6 +171,218 @@ impl LauncherApp {
         while let Some(msg) = self.worker.try_recv() {
             self.handle(msg);
         }
+        self.sync_host_state();
+    }
+
+    fn sync_host_state(&mut self) {
+        let was_active = self.node_was_active;
+        self.model.host.status = self.node_supervisor.status_snapshot();
+        self.model.host.reachability_probing = self.reachability_probing.load(Ordering::SeqCst);
+        let is_active = self.node_supervisor.is_active();
+        self.node_was_active = is_active;
+        if is_active {
+            return;
+        }
+        if self.model.host.closing_after_drain {
+            self.model.host.closing_after_drain = false;
+            self.model.host.notice = None;
+            self.model.wants_close = true;
+            return;
+        }
+        if self.model.host.pending_after_drain.is_some() {
+            if self.model.busy.is_none() {
+                if let Some(pending) = self.model.host.pending_after_drain.take() {
+                    self.model.host.notice = None;
+                    match pending {
+                        PendingAfterDrain::Install(req) => {
+                            self.start(Command::Install(req));
+                        }
+                        PendingAfterDrain::Uninstall => {
+                            self.start(Command::Uninstall);
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        if was_active {
+            self.model.host.notice = None;
+        }
+    }
+
+    fn spawn_reachability_probe(&mut self) {
+        self.reachability_probed = true;
+        if self
+            .reachability_probing
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return;
+        }
+        let port = self
+            .model
+            .host
+            .parsed_listen_port()
+            .or_else(|| {
+                (self.model.settings.host_node.listen_port > 0)
+                    .then_some(self.model.settings.host_node.listen_port)
+            })
+            .unwrap_or(DEFAULT_LISTEN_PORT);
+        self.model.host.reachability_probing = true;
+        self.node_supervisor.set_reachability(ReachabilityReport {
+            status: ReachabilityStatus::Checking,
+            global_ipv6_addrs: Vec::new(),
+            listen_port: port,
+            detail: "Checking reachability...".to_owned(),
+        });
+        self.model.host.status = self.node_supervisor.status_snapshot();
+
+        let status_handle = self.node_supervisor.status_handle();
+        let probing = Arc::clone(&self.reachability_probing);
+        let repaint_slot = Arc::clone(&self.node_repaint);
+        let spawned = thread::Builder::new()
+            .name("host-reachability".to_owned())
+            .spawn(move || {
+                let report = node_supervisor::probe_reachability(port);
+                {
+                    let mut st = status_handle.lock().unwrap_or_else(|e| e.into_inner());
+                    st.reachability = report;
+                }
+                probing.store(false, Ordering::SeqCst);
+                if let Some(cb) = repaint_slot
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_ref()
+                {
+                    cb();
+                }
+            });
+        if spawned.is_err() {
+            self.reachability_probing.store(false, Ordering::SeqCst);
+            self.model.host.reachability_probing = false;
+        }
+    }
+
+    fn build_host_start_params(&self) -> std::result::Result<StartParams, String> {
+        let host_settings = self.model.host.draft_settings(&self.model.settings.host_node)?;
+        let mut config = NodeConfig::from(&host_settings);
+        let install_dir = self
+            .model
+            .status
+            .as_ref()
+            .map(|s| s.install_dir.clone())
+            .or_else(|| self.model.settings.install_dir.clone());
+        let d2r_dir = self
+            .model
+            .status
+            .as_ref()
+            .and_then(|s| s.d2r.as_ref())
+            .map(|d| d.path.clone())
+            .or_else(|| self.model.settings.game_dir.clone());
+        let overrides = DiscoveryOverrides {
+            data_dir: Some(self.model.data_dir.clone()),
+            install_dir: install_dir.clone(),
+            d2r_dir: d2r_dir.clone(),
+            mods_dir: None,
+        };
+        let discovered = node_supervisor::discover(&self.model.brand, &overrides)
+            .map_err(|err| format!("Could not prepare hosted node: {err}"))?;
+
+        let enrollment_mode = self.model.host.enrollment_mode;
+        let credentials = match enrollment_mode {
+            EnrollmentMode::CommunityAutoEnroll => {
+                config.bundle_path = None;
+                let account = self.model.host.account.trim();
+                let password = self.model.host.password.as_str();
+                (!account.is_empty() || !password.is_empty())
+                    .then(|| EnrollmentCredentials::new(account, password))
+            }
+            EnrollmentMode::BundleFile => None,
+        };
+
+        let mut params = StartParams::new(config, discovered);
+        params.enrollment_mode = enrollment_mode;
+        params.credentials = credentials;
+        if params.realm.is_none() {
+            params.realm = self.model.brand.realm.clone();
+        }
+        if install_dir.is_some() {
+            params.install_dir = install_dir;
+        }
+        let wine_prefix = self
+            .model
+            .settings
+            .prefix
+            .clone()
+            .or_else(|| {
+                d2r_dir.as_deref().and_then(|dir| {
+                    worker::resolve_prefix(&self.model.settings, &self.model.detection, dir)
+                })
+            })
+            .or(params.cookie_inputs.wine_prefix);
+        params.cookie_inputs = CookieProofInputs {
+            cookie_path: self
+                .model
+                .settings
+                .cookie_path
+                .clone()
+                .or(params.cookie_inputs.cookie_path),
+            machine_guid: self
+                .model
+                .settings
+                .machine_guid
+                .clone()
+                .or(params.cookie_inputs.machine_guid),
+            volume_serial: self
+                .model
+                .settings
+                .volume_serial
+                .clone()
+                .or(params.cookie_inputs.volume_serial),
+            wine_prefix,
+            d2r_dir: d2r_dir.or(params.cookie_inputs.d2r_dir),
+        };
+        Ok(params)
+    }
+
+    fn start_host_node(&mut self) {
+        if self.model.host_start_blocked().is_some() || self.node_supervisor.is_active() {
+            return;
+        }
+        let params = match self.build_host_start_params() {
+            Ok(p) => p,
+            Err(err) => {
+                self.model.host.notice = Some(err.clone());
+                self.model.push_log(Tone::Error, err);
+                return;
+            }
+        };
+        match self.node_supervisor.start(params) {
+            Ok(()) => {
+                self.node_was_active = true;
+                self.model.host.notice = None;
+                self.model.host.status = self.node_supervisor.status_snapshot();
+                self.model
+                    .push_log(Tone::Info, "Starting hosted game node...");
+            }
+            Err(err) => {
+                let msg = format!("Could not start hosted game node: {err}");
+                self.model.host.notice = Some(msg.clone());
+                self.model.push_log(Tone::Error, msg);
+            }
+        }
+    }
+
+    fn maybe_auto_start_host(&mut self) {
+        if self.host_auto_start_attempted
+            || !self.model.settings.host_node.auto_start
+            || self.node_supervisor.is_active()
+            || self.model.host_start_blocked().is_some()
+        {
+            return;
+        }
+        self.host_auto_start_attempted = true;
+        self.start_host_node();
     }
 
     /// The 3 s game-state timer: only while nothing else is running.
@@ -152,7 +390,7 @@ impl LauncherApp {
         if now.duration_since(self.model.last_poll) < GAME_POLL_INTERVAL {
             return;
         }
-        if self.model.busy.is_some() || self.worker.in_flight() > 0 {
+        if self.model.is_busy() || self.worker.in_flight() > 0 {
             return;
         }
         let Some(status) = &self.model.status else {
@@ -175,11 +413,27 @@ impl LauncherApp {
     }
 
     fn install_with(&mut self, mode: InstallMode) {
+        if self.model.is_busy() {
+            return;
+        }
         let req = InstallRequest {
             mode,
             via: self.model.settings.via,
             replace: false,
         };
+        if self.node_supervisor.is_active() {
+            self.node_supervisor.request_drain_and_stop();
+            self.model.host.pending_after_drain = Some(PendingAfterDrain::Install(req));
+            let verb = match mode {
+                InstallMode::Install => "installing",
+                InstallMode::Update => "updating",
+                InstallMode::Repair => "repairing",
+            };
+            let notice = format!("Draining hosted game node before {verb}...");
+            self.model.host.notice = Some(notice.clone());
+            self.model.push_log(Tone::Info, notice);
+            return;
+        }
         self.start(Command::Install(req));
     }
 
@@ -213,8 +467,20 @@ impl LauncherApp {
                     None => native_file_picker(req.title, parent),
                 };
                 if let Some(path) = picked {
-                    self.model.cookie_path_edit = path.display().to_string();
-                    self.save_settings(|s| s.cookie_path = Some(path));
+                    let display = path.display().to_string();
+                    if self.save_settings(|s| s.cookie_path = Some(path)) {
+                        self.model.cookie_path_edit = display;
+                    }
+                }
+            }
+            PickTarget::HostBundle => {
+                let picked = match self.file_picker.as_mut() {
+                    Some(picker) => picker(req.title),
+                    None => native_file_picker(req.title, parent),
+                };
+                if let Some(path) = picked {
+                    self.model.host.bundle_path_text = path.display().to_string();
+                    self.model.host.set_enrollment_mode(EnrollmentMode::BundleFile);
                 }
             }
         }
@@ -224,7 +490,12 @@ impl LauncherApp {
     /// One user action; blocked actions are ignored exactly like their disabled buttons.
     pub fn apply(&mut self, action: Action) {
         match action {
-            Action::SelectTab(tab) => self.model.tab = tab,
+            Action::SelectTab(tab) => {
+                self.model.tab = tab;
+                if tab == Tab::Host && !self.reachability_probed {
+                    self.spawn_reachability_probe();
+                }
+            }
             Action::Refresh => {
                 if self.start(Command::Refresh) {
                     self.model.game_dir_error = None;
@@ -237,13 +508,17 @@ impl LauncherApp {
                 }
             }
             Action::BrowseGameDir => {
-                self.queue_pick(PickTarget::GameDir, "Choose the Diablo II: Resurrected folder");
+                if !self.model.is_busy() {
+                    self.queue_pick(PickTarget::GameDir, "Choose the Diablo II: Resurrected folder");
+                }
             }
             Action::SetInstallDir(path) => {
                 self.save_settings(|s| s.install_dir = Some(path));
             }
             Action::BrowseInstallDir => {
-                self.queue_pick(PickTarget::InstallDir, "Choose the install folder");
+                if !self.model.is_busy() {
+                    self.queue_pick(PickTarget::InstallDir, "Choose the install folder");
+                }
             }
             Action::SelectPrefix(prefix) => {
                 self.save_settings(|s| s.prefix = prefix);
@@ -310,20 +585,26 @@ impl LauncherApp {
                     self.start(Command::SelfUpdate);
                 }
             }
-            Action::CloseLauncher => self.model.wants_close = true,
+            Action::CloseLauncher => {
+                if self.on_close_requested() {
+                    self.model.wants_close = true;
+                }
+            }
             Action::BackupNow => {
                 self.start(Command::BackupSaves);
             }
             Action::AskRestore(name) => {
-                if self.model.busy.is_none()
+                if !self.model.is_busy()
                     && !self.model.status.as_ref().is_some_and(|s| s.game_running)
                 {
                     self.model.dialog = Some(Dialog::RestoreConfirm(name));
                 }
             }
             Action::ConfirmRestore => {
-                if let Some(Dialog::RestoreConfirm(name)) = self.model.dialog.take() {
-                    self.start(Command::RestoreSave(name));
+                if !self.model.is_busy() {
+                    if let Some(Dialog::RestoreConfirm(name)) = self.model.dialog.take() {
+                        self.start(Command::RestoreSave(name));
+                    }
                 }
             }
             Action::OpenSavesFolder => {
@@ -360,12 +641,16 @@ impl LauncherApp {
                 }
             }
             Action::BrowseCookiePath => {
-                self.queue_pick(PickTarget::CookiePath, "Choose Battle.net cookie.bin");
+                if !self.model.is_busy() {
+                    self.queue_pick(PickTarget::CookiePath, "Choose Battle.net cookie.bin");
+                }
             }
             Action::ClearCookiePath => {
-                self.model.cookie_path_edit.clear();
-                if self.model.settings.cookie_path.is_some() {
-                    self.save_settings(|s| s.cookie_path = None);
+                if !self.model.is_busy() {
+                    self.model.cookie_path_edit.clear();
+                    if self.model.settings.cookie_path.is_some() {
+                        self.save_settings(|s| s.cookie_path = None);
+                    }
                 }
             }
             Action::SetMachineGuid(text) => {
@@ -376,9 +661,11 @@ impl LauncherApp {
                 }
             }
             Action::ClearMachineGuid => {
-                self.model.machine_guid_edit.clear();
-                if self.model.settings.machine_guid.is_some() {
-                    self.save_settings(|s| s.machine_guid = None);
+                if !self.model.is_busy() {
+                    self.model.machine_guid_edit.clear();
+                    if self.model.settings.machine_guid.is_some() {
+                        self.save_settings(|s| s.machine_guid = None);
+                    }
                 }
             }
             Action::SetVolumeSerial(text) => {
@@ -389,27 +676,37 @@ impl LauncherApp {
                 }
             }
             Action::ClearVolumeSerial => {
-                self.model.volume_serial_edit.clear();
-                if self.model.settings.volume_serial.is_some() {
-                    self.save_settings(|s| s.volume_serial = None);
+                if !self.model.is_busy() {
+                    self.model.volume_serial_edit.clear();
+                    if self.model.settings.volume_serial.is_some() {
+                        self.save_settings(|s| s.volume_serial = None);
+                    }
                 }
             }
             Action::CleanCache => {
                 self.start(Command::CleanCache);
             }
             Action::AskUninstall => {
-                if self.model.busy.is_none() {
+                if !self.model.is_busy() {
                     self.model.dialog = Some(Dialog::UninstallStep1);
                 }
             }
             Action::ConfirmUninstall => {
-                if self.model.dialog == Some(Dialog::UninstallStep1) {
+                if self.model.dialog == Some(Dialog::UninstallStep1) && !self.model.is_busy() {
                     self.model.dialog = None;
-                    self.start(Command::Uninstall);
+                    if self.node_supervisor.is_active() {
+                        self.node_supervisor.request_drain_and_stop();
+                        self.model.host.pending_after_drain = Some(PendingAfterDrain::Uninstall);
+                        let notice = "Draining hosted game node before uninstalling...";
+                        self.model.host.notice = Some(notice.to_owned());
+                        self.model.push_log(Tone::Info, notice);
+                    } else {
+                        self.start(Command::Uninstall);
+                    }
                 }
             }
             Action::ConfirmCleanup => {
-                if self.model.dialog == Some(Dialog::UninstallStep2) {
+                if self.model.dialog == Some(Dialog::UninstallStep2) && !self.model.is_busy() {
                     self.model.dialog = None;
                     self.start(Command::Cleanup);
                 }
@@ -429,6 +726,44 @@ impl LauncherApp {
             }
             Action::OpenLink(url) => {
                 self.start(Command::OpenUrl(url));
+            }
+            Action::HostStart => {
+                self.start_host_node();
+            }
+            Action::HostDrainAndStop => {
+                if self.node_supervisor.is_active() {
+                    self.node_supervisor.request_drain_and_stop();
+                    if !self.model.host.closing_after_drain
+                        && self.model.host.pending_after_drain.is_none()
+                    {
+                        let notice = "Draining hosted game node...";
+                        self.model.host.notice = Some(notice.to_owned());
+                        self.model.push_log(Tone::Info, notice);
+                    }
+                }
+            }
+            Action::HostPickBundle => {
+                self.queue_pick(PickTarget::HostBundle, "Select Link Bundle");
+            }
+            Action::HostProbeReachability => {
+                self.spawn_reachability_probe();
+            }
+            Action::HostSaveSettings(host_settings) => {
+                if self.node_supervisor.is_active() || self.model.is_busy() {
+                    return;
+                }
+                if host_settings.listen_port == 0 {
+                    let msg = "UDP port must be a number between 1 and 65535.";
+                    self.model.host.notice = Some(msg.to_owned());
+                    self.model.push_log(Tone::Error, msg);
+                    return;
+                }
+                let mut normalized = NodeConfig::from(&host_settings).to_host_node_settings();
+                normalized.extra = host_settings.extra;
+                if self.save_settings(|s| s.host_node = normalized.clone()) {
+                    self.model.host.sync_from_settings(&normalized);
+                    self.model.host.notice = None;
+                }
             }
         }
     }
@@ -517,9 +852,14 @@ impl LauncherApp {
     }
 
     fn done(&mut self, done: Done) {
+        let node_active = self.node_supervisor.is_active();
         let m = &mut self.model;
         match done {
-            Done::Refreshed | Done::SettingsSaved => self.maybe_auto_self_update(),
+            Done::Refreshed => {
+                self.maybe_auto_self_update();
+                self.maybe_auto_start_host();
+            }
+            Done::SettingsSaved => self.maybe_auto_self_update(),
             Done::Install(report) => {
                 if report.up_to_date {
                     m.push_log(
@@ -548,7 +888,13 @@ impl LauncherApp {
                     m.push_log(Tone::Warn, format!("Note: {}", warning.message));
                 }
                 if m.settings.close_after_play {
-                    m.wants_close = true;
+                    if node_active {
+                        let notice = "Keeping launcher open while hosting a game node";
+                        m.host.notice = Some(notice.to_owned());
+                        m.push_log(Tone::Info, notice);
+                    } else {
+                        m.wants_close = true;
+                    }
                 }
                 if let Some(dir) = m.status.as_ref().map(|s| s.install_dir.clone()) {
                     self.start(Command::PollGame(dir));
@@ -609,7 +955,7 @@ impl LauncherApp {
 
     fn maybe_auto_self_update(&mut self) {
         if !self.model.settings.auto_update_launcher
-            || self.model.busy.is_some()
+            || self.model.is_busy()
             || self.model.restart_to_version.is_some()
         {
             return;
@@ -666,11 +1012,18 @@ impl UiApp for LauncherApp {
         if self.active_ctx_id != Some(ctx_id) {
             self.active_ctx_id = Some(ctx_id);
             let wake_ctx = ctx.clone();
-            self.worker
-                .set_repaint(Arc::new(move || wake_ctx.request_repaint()));
+            let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || wake_ctx.request_repaint());
+            self.worker.set_repaint(Arc::clone(&wake));
+            *self
+                .node_repaint
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = Some(wake);
             self.textures = BrandTextures::new();
         }
         self.textures.ensure_loaded(ctx, &self.brand_assets);
+        if self.model.tab == Tab::Host && !self.reachability_probed {
+            self.spawn_reachability_probe();
+        }
         self.drain();
         self.tick(Instant::now());
 
@@ -725,8 +1078,15 @@ impl UiApp for LauncherApp {
         });
     }
 
+    fn poll(&mut self) {
+        self.drain();
+        self.sync_host_state();
+    }
+
     fn is_busy(&self) -> bool {
-        self.model.busy.is_some() || self.worker.in_flight() > 0
+        self.model.is_busy()
+            || self.worker.in_flight() > 0
+            || self.node_supervisor.is_active()
     }
 
     fn run_pending_pick(&mut self, parent: Option<&winit::window::Window>) -> bool {
@@ -735,6 +1095,28 @@ impl UiApp for LauncherApp {
 
     fn wants_close(&self) -> bool {
         self.model.wants_close
+            || (self.model.host.closing_after_drain && !self.node_supervisor.is_active())
+    }
+
+    fn on_close_requested(&mut self) -> bool {
+        if self.node_supervisor.is_active() {
+            self.node_supervisor.request_drain_and_stop();
+            self.model.host.pending_after_drain = None;
+            if !self.model.host.closing_after_drain {
+                let notice = "Draining hosted game node before exit...";
+                self.model.host.closing_after_drain = true;
+                self.model.host.notice = Some(notice.to_owned());
+                self.model.push_log(Tone::Info, notice);
+            }
+            false
+        } else {
+            if self.model.host.closing_after_drain {
+                self.model.host.closing_after_drain = false;
+                self.model.host.notice = None;
+                self.model.wants_close = true;
+            }
+            true
+        }
     }
 
     fn initial_size(&self) -> (u32, u32) {
@@ -1968,7 +2350,7 @@ mod tests {
             !main_texts.iter().any(|(text, _)| text == "Main"),
             "Main screen must not render a redundant Main tab label"
         );
-        for label in ["Saves", "Settings"] {
+        for label in ["Host", "Saves", "Settings"] {
             let bottom_hit = main_texts
                 .iter()
                 .any(|(text, pos)| text == label && pos.y > 500.0);
@@ -1978,7 +2360,7 @@ mod tests {
             );
         }
 
-        for tab in [Tab::Saves, Tab::Settings] {
+        for tab in [Tab::Host, Tab::Saves, Tab::Settings] {
             h.app.apply(Action::SelectTab(tab));
             let texts = rendered_texts(&mut h.app);
             for nav in Tab::ALL {
@@ -1992,5 +2374,371 @@ mod tests {
                 );
             }
         }
+    }
+
+    fn set_mock_node_state(app: &mut LauncherApp, state: node_supervisor::NodeState) {
+        {
+            let handle = app.node_supervisor.status_handle();
+            let mut st = handle.lock().unwrap();
+            st.state = state;
+        }
+        app.drain();
+    }
+
+    #[test]
+    fn close_after_play_stays_open_while_hosting_and_closes_when_idle() {
+        let mut h = Harness::new();
+        h.act(Action::SetCloseAfterPlay(true));
+        set_mock_node_state(&mut h.app, node_supervisor::NodeState::Running);
+        assert!(h.app.is_busy());
+
+        h.act(Action::Play);
+        assert!(!h.app.wants_close());
+        assert_eq!(
+            h.m().host.notice.as_deref(),
+            Some("Keeping launcher open while hosting a game node")
+        );
+        assert!(h.log_has("Keeping launcher open while hosting a game node"));
+
+        set_mock_node_state(&mut h.app, node_supervisor::NodeState::Stopped);
+        h.state.lock().unwrap().status.game_running = false;
+        h.act(Action::Refresh);
+        h.act(Action::Play);
+        assert!(h.app.wants_close());
+    }
+
+    #[test]
+    fn on_close_requested_allows_idle_exit_and_defers_while_draining() {
+        let mut h = Harness::new();
+        assert!(h.app.on_close_requested());
+        assert!(!h.m().host.closing_after_drain);
+        assert!(!h.app.wants_close());
+
+        set_mock_node_state(&mut h.app, node_supervisor::NodeState::Running);
+        assert!(!h.app.on_close_requested());
+        assert!(h.m().host.closing_after_drain);
+        assert!(h.app.is_busy());
+        assert!(!h.app.wants_close());
+        assert_eq!(
+            h.m().host.notice.as_deref(),
+            Some("Draining hosted game node before exit...")
+        );
+
+        set_mock_node_state(&mut h.app, node_supervisor::NodeState::Draining);
+        assert!(!h.app.wants_close());
+        assert!(h.app.is_busy());
+
+        set_mock_node_state(&mut h.app, node_supervisor::NodeState::Stopped);
+        assert!(!h.m().host.closing_after_drain);
+        assert!(h.app.wants_close());
+        assert!(!h.app.is_busy());
+    }
+
+    #[test]
+    fn update_repair_and_uninstall_drain_hosted_node_before_dispatching() {
+        let mut h = Harness::new();
+        set_mock_node_state(&mut h.app, node_supervisor::NodeState::Running);
+
+        h.app.apply(Action::Install);
+        assert!(!h.called("install"));
+        assert!(matches!(
+            h.m().host.pending_after_drain,
+            Some(PendingAfterDrain::Install(ref req)) if req.mode == InstallMode::Update
+        ));
+        assert!(h
+            .m()
+            .host
+            .notice
+            .as_deref()
+            .is_some_and(|n| n.contains("Draining hosted game node before updating")));
+        assert!(h.app.is_busy());
+
+        set_mock_node_state(&mut h.app, node_supervisor::NodeState::Stopped);
+        h.settle();
+        assert!(h.called("install"));
+        assert_eq!(h.m().host.pending_after_drain, None);
+
+        set_mock_node_state(&mut h.app, node_supervisor::NodeState::Running);
+        h.app.apply(Action::Repair);
+        assert!(matches!(
+            h.m().host.pending_after_drain,
+            Some(PendingAfterDrain::Install(ref req)) if req.mode == InstallMode::Repair
+        ));
+        set_mock_node_state(&mut h.app, node_supervisor::NodeState::Stopped);
+        h.settle();
+        assert_eq!(
+            h.state
+                .lock()
+                .unwrap()
+                .install_requests
+                .last()
+                .map(|r| r.mode),
+            Some(InstallMode::Repair)
+        );
+
+        set_mock_node_state(&mut h.app, node_supervisor::NodeState::Running);
+        h.app.apply(Action::AskUninstall);
+        h.app.apply(Action::ConfirmUninstall);
+        assert!(!h.called("uninstall"));
+        assert_eq!(
+            h.m().host.pending_after_drain,
+            Some(PendingAfterDrain::Uninstall)
+        );
+        assert!(h
+            .m()
+            .host
+            .notice
+            .as_deref()
+            .is_some_and(|n| n.contains("Draining hosted game node before uninstalling")));
+
+        set_mock_node_state(&mut h.app, node_supervisor::NodeState::Stopped);
+        h.settle();
+        assert!(h.called("uninstall"));
+        assert_eq!(h.m().host.pending_after_drain, None);
+    }
+
+    #[test]
+    fn host_tab_navigation_bundle_picker_and_settings_save() {
+        let mut h = Harness::new();
+        h.app.apply(Action::SelectTab(Tab::Host));
+        assert_eq!(h.m().tab, Tab::Host);
+
+        h.app
+            .set_file_picker(|_| Some(PathBuf::from("/tmp/realm-node.bundle")));
+        h.act(Action::HostPickBundle);
+        assert_eq!(h.m().host.bundle_path_text, "/tmp/realm-node.bundle");
+
+        let host_settings = HostNodeSettings {
+            region: "eu-west".into(),
+            label: "sanctuary-node".into(),
+            max_seats: 48,
+            game_slots: 12,
+            listen_port: 4123,
+            auto_start: true,
+            bundle_path: Some(PathBuf::from("/tmp/realm-node.bundle")),
+            extra: Default::default(),
+        };
+        h.act(Action::HostSaveSettings(host_settings.clone()));
+        assert_eq!(h.m().settings.host_node, host_settings);
+        assert_eq!(
+            h.state
+                .lock()
+                .unwrap()
+                .saved_settings
+                .last()
+                .unwrap()
+                .host_node,
+            host_settings
+        );
+        assert_eq!(h.m().host.region, "eu-west");
+        assert_eq!(h.m().host.label, "sanctuary-node");
+        assert_eq!(h.m().host.max_seats, 48);
+        assert_eq!(h.m().host.game_slots, 12);
+        assert_eq!(h.m().host.listen_port_text, "4123");
+        assert!(h.m().host.auto_start);
+
+        h.app.apply(Action::SelectTab(Tab::Main));
+        set_mock_node_state(&mut h.app, node_supervisor::NodeState::Running);
+        let live_main_texts = rendered_texts(&mut h.app);
+        assert!(live_main_texts
+            .iter()
+            .any(|(text, pos)| text == "Host (Live)" && pos.y > 500.0));
+    }
+
+    #[test]
+    fn poll_completes_deferred_close_without_rendering_and_wants_close_observes_stop() {
+        let mut h = Harness::new();
+        set_mock_node_state(&mut h.app, node_supervisor::NodeState::Running);
+        assert!(!h.app.on_close_requested());
+        assert!(h.m().host.closing_after_drain);
+        assert!(!h.app.wants_close());
+
+        {
+            let handle = h.app.node_supervisor.status_handle();
+            handle.lock().unwrap().state = node_supervisor::NodeState::Stopped;
+        }
+        assert!(h.app.wants_close());
+        h.app.poll();
+        assert!(!h.m().host.closing_after_drain);
+        assert_eq!(h.m().host.notice, None);
+        assert!(h.m().wants_close);
+        assert!(h.app.wants_close());
+    }
+
+    #[test]
+    fn pending_after_drain_blocks_other_actions_and_dispatches_once_stopped() {
+        let mut h = Harness::new();
+        set_mock_node_state(&mut h.app, node_supervisor::NodeState::Running);
+
+        h.app.apply(Action::Install);
+        assert!(matches!(
+            h.m().host.pending_after_drain,
+            Some(PendingAfterDrain::Install(ref req)) if req.mode == InstallMode::Update
+        ));
+        assert!(h.m().is_busy());
+        assert_eq!(
+            h.m().busy_reason().as_deref(),
+            Some("draining hosted game node")
+        );
+
+        let calls_before = h.calls().len();
+        h.app.apply(Action::Refresh);
+        h.app.apply(Action::BackupNow);
+        h.app.apply(Action::CleanCache);
+        h.app.apply(Action::SetVia(TransportVia::Objects));
+        h.app.apply(Action::AskUninstall);
+        assert_eq!(h.m().dialog, None);
+        h.app.model.dialog = Some(Dialog::UninstallStep1);
+        h.app.apply(Action::ConfirmUninstall);
+        assert_eq!(h.m().dialog, Some(Dialog::UninstallStep1));
+        h.app.model.dialog = None;
+        h.app.apply(Action::Repair);
+        assert_eq!(h.app.worker.in_flight(), 0);
+        assert_eq!(h.calls().len(), calls_before);
+        assert!(matches!(
+            h.m().host.pending_after_drain,
+            Some(PendingAfterDrain::Install(ref req)) if req.mode == InstallMode::Update
+        ));
+
+        h.app.model.busy = Some(Op::Refresh);
+        set_mock_node_state(&mut h.app, node_supervisor::NodeState::Stopped);
+        assert!(matches!(
+            h.m().host.pending_after_drain,
+            Some(PendingAfterDrain::Install(ref req)) if req.mode == InstallMode::Update
+        ));
+        assert!(!h.called("install"));
+
+        h.app.model.busy = None;
+        h.app.poll();
+        h.settle();
+        assert!(h.called("install"));
+        assert_eq!(h.m().host.pending_after_drain, None);
+        assert_eq!(h.m().host.notice, None);
+    }
+
+    #[test]
+    fn stale_host_notices_clear_when_hosted_node_stops() {
+        let mut h = Harness::new();
+        set_mock_node_state(&mut h.app, node_supervisor::NodeState::Running);
+        h.app.apply(Action::HostDrainAndStop);
+        assert_eq!(
+            h.m().host.notice.as_deref(),
+            Some("Draining hosted game node...")
+        );
+        set_mock_node_state(&mut h.app, node_supervisor::NodeState::Stopped);
+        assert_eq!(h.m().host.notice, None);
+
+        h.act(Action::SetCloseAfterPlay(true));
+        set_mock_node_state(&mut h.app, node_supervisor::NodeState::Running);
+        h.act(Action::Play);
+        assert_eq!(
+            h.m().host.notice.as_deref(),
+            Some("Keeping launcher open while hosting a game node")
+        );
+        set_mock_node_state(&mut h.app, node_supervisor::NodeState::Stopped);
+        assert_eq!(h.m().host.notice, None);
+
+        let bad_port = HostNodeSettings {
+            listen_port: 0,
+            ..Default::default()
+        };
+        h.app.apply(Action::HostSaveSettings(bad_port));
+        assert!(h.m().host.notice.is_some());
+        h.app.poll();
+        assert!(h.m().host.notice.is_some());
+    }
+
+    #[test]
+    fn build_host_start_params_wires_community_bundle_realm_and_cookie_inputs() {
+        let mut h = Harness::with_realm();
+        h.app.model.settings.cookie_path = Some(PathBuf::from("/opt/pfx/cookie.bin"));
+        h.app.model.settings.machine_guid =
+            Some("00112233-4455-6677-8899-aabbccddeeff".into());
+        h.app.model.settings.volume_serial = Some("DEADBEEF".into());
+        h.app.model.settings.prefix = Some(PathBuf::from("/opt/pfx"));
+        h.app.model.host.bundle_path_text = "/tmp/saved-operator.bundle".into();
+        h.app
+            .model
+            .host
+            .set_enrollment_mode(EnrollmentMode::CommunityAutoEnroll);
+
+        let empty_params = h.app.build_host_start_params().unwrap();
+        assert_eq!(
+            empty_params.enrollment_mode,
+            EnrollmentMode::CommunityAutoEnroll
+        );
+        assert_eq!(empty_params.config.bundle_path, None);
+        assert!(empty_params.credentials.is_none());
+        assert_eq!(
+            empty_params.realm.as_ref().map(|r| r.host.as_str()),
+            Some("realm.example.invalid")
+        );
+        assert_eq!(
+            empty_params.install_dir,
+            Some(PathBuf::from("/games/example"))
+        );
+        assert_eq!(
+            empty_params.cookie_inputs.cookie_path,
+            Some(PathBuf::from("/opt/pfx/cookie.bin"))
+        );
+        assert_eq!(
+            empty_params.cookie_inputs.machine_guid.as_deref(),
+            Some("00112233-4455-6677-8899-aabbccddeeff")
+        );
+        assert_eq!(
+            empty_params.cookie_inputs.volume_serial.as_deref(),
+            Some("DEADBEEF")
+        );
+        assert_eq!(
+            empty_params.cookie_inputs.wine_prefix,
+            Some(PathBuf::from("/opt/pfx"))
+        );
+        assert_eq!(
+            empty_params.cookie_inputs.d2r_dir,
+            Some(PathBuf::from("/d2r"))
+        );
+
+        let sample_pw = "My-Example-Fixture-Pass-123!";
+        h.app.model.host.account = "  player-one  ".into();
+        h.app.model.host.password = node_supervisor::Zeroizing::new(sample_pw.into());
+
+        let community_params = h.app.build_host_start_params().unwrap();
+        assert_eq!(
+            community_params.enrollment_mode,
+            EnrollmentMode::CommunityAutoEnroll
+        );
+        assert_eq!(community_params.config.bundle_path, None);
+        let creds = community_params.credentials.as_ref().unwrap();
+        assert_eq!(creds.account, "player-one");
+        assert_eq!(creds.password.as_str(), sample_pw);
+        let dbg = format!("{community_params:?}");
+        assert!(!dbg.contains(sample_pw), "{dbg}");
+        assert!(!dbg.contains("00112233-4455-6677-8899-aabbccddeeff"), "{dbg}");
+        assert!(!dbg.contains("DEADBEEF"), "{dbg}");
+
+        h.app
+            .model
+            .host
+            .set_enrollment_mode(EnrollmentMode::BundleFile);
+        let bundle_params = h.app.build_host_start_params().unwrap();
+        assert_eq!(bundle_params.enrollment_mode, EnrollmentMode::BundleFile);
+        assert_eq!(
+            bundle_params.config.bundle_path,
+            Some(PathBuf::from("/tmp/saved-operator.bundle"))
+        );
+        assert!(bundle_params.credentials.is_none());
+
+        let host_settings = h
+            .app
+            .model
+            .host
+            .draft_settings(&h.app.model.settings.host_node)
+            .unwrap();
+        h.act(Action::HostSaveSettings(host_settings));
+        assert_eq!(h.m().host.account, "  player-one  ");
+        assert_eq!(h.m().host.password.as_str(), sample_pw);
+        let saved_json =
+            serde_json::to_string(h.state.lock().unwrap().saved_settings.last().unwrap()).unwrap();
+        assert!(!saved_json.contains(sample_pw), "{saved_json}");
     }
 }
