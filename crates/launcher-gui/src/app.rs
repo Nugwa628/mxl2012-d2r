@@ -46,7 +46,7 @@ pub struct LauncherApp {
     file_picker: Option<FilePicker>,
     pending_pick: Option<PendingPick>,
     saving_game_dir: bool,
-    auto_self_update_attempted: Option<(String, String)>,
+    auto_self_update_attempted: Option<(String, String, String, String)>,
     brand_assets: EmbeddedBrandAssets,
     textures: BrandTextures,
     ctx_token: u64,
@@ -614,16 +614,29 @@ impl LauncherApp {
         {
             return;
         }
-        let Some(entry) = self
-            .model
-            .status
-            .as_ref()
-            .and_then(|s| s.launcher_update.as_ref())
-        else {
+        let Some(status) = self.model.status.as_ref() else {
             return;
         };
-        let key = (entry.version.clone(), entry.sha256.clone());
+        let Some(entry) = status.launcher_update.as_ref() else {
+            return;
+        };
+        let key = (
+            status.site.clone(),
+            status.channel.clone(),
+            entry.version.clone(),
+            entry.sha256.clone(),
+        );
         if self.auto_self_update_attempted.as_ref() == Some(&key) {
+            return;
+        }
+        let authenticated = launcher_core::channel::site_root(&status.site)
+            .is_ok_and(|root| root.starts_with("https://") || root.starts_with("file://"));
+        if !authenticated {
+            self.auto_self_update_attempted = Some(key);
+            self.model.push_log(
+                Tone::Warn,
+                "Automatic launcher update skipped: remote updates require HTTPS (update manually or switch to an HTTPS site).",
+            );
             return;
         }
         self.auto_self_update_attempted = Some(key);
@@ -1331,6 +1344,51 @@ mod tests {
             2
         );
         assert_eq!(h2.m().restart_to_version.as_deref(), Some("2.0.0"));
+
+        // Switching to a different site or channel resets the failed-attempt key and retries automatically.
+        let mut h3 = Harness::with(|s| {
+            s.settings.auto_update_launcher = true;
+            s.status.site = "https://mirror1.invalid/".into();
+            s.status.launcher_update = Some(LauncherEntry {
+                version: "2.0.0".into(),
+                path: "launcher/2.0.0/bin".into(),
+                size: 123,
+                sha256: "c".repeat(64),
+            });
+            s.self_update_report = SelfUpdateReport {
+                current: "1.0.0".into(),
+                latest: Some("2.0.0".into()),
+                updated: true,
+                restart_required: true,
+                message: "updated 1.0.0 to 2.0.0; restart to use it".into(),
+            };
+            s.fail = Some("self_update");
+        });
+        assert_eq!(h3.calls().iter().filter(|c| *c == "self_update").count(), 1);
+        {
+            let mut st = h3.state.lock().unwrap();
+            st.fail = None;
+            st.status.site = "https://mirror2.invalid/".into();
+        }
+        h3.act(Action::Refresh);
+        assert_eq!(h3.calls().iter().filter(|c| *c == "self_update").count(), 2);
+        assert_eq!(h3.m().restart_to_version.as_deref(), Some("2.0.0"));
+    }
+
+    #[test]
+    fn auto_update_launcher_skips_plaintext_http_sites() {
+        let h = Harness::with(|s| {
+            s.settings.auto_update_launcher = true;
+            s.status.site = "http://insecure.invalid/".into();
+            s.status.launcher_update = Some(LauncherEntry {
+                version: "2.0.0".into(),
+                path: "launcher/2.0.0/bin".into(),
+                size: 123,
+                sha256: "d".repeat(64),
+            });
+        });
+        assert!(!h.called("self_update"));
+        assert!(h.log_has("remote updates require HTTPS"));
     }
 
     #[test]

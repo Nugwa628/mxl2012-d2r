@@ -124,7 +124,12 @@ fn sibling(exe: &Path, suffix: &str) -> PathBuf {
     exe.with_file_name(name)
 }
 
+/// True when `text` is a valid launcher SemVer version (optional leading `v`/`V`, no surrounding whitespace).
+pub fn is_valid_launcher_version(text: &str) -> bool {
+    text == text.trim() && parse_version(text).is_ok()
+}
+
 fn parse_version(text: &str) -> Result<Version> {
-    Version::parse(text.trim().trim_start_matches('v'))
+    Version::parse(text.trim().trim_start_matches(['v', 'V']))
         .map_err(|e| Error::Manifest(format!("invalid launcher version '{text}': {e}")))
 }

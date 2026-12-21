@@ -123,6 +123,9 @@ fn path_reason(path: &str, client_only: bool) -> Option<String> {
     if path.contains('\\') {
         return Some("backslash separator".to_string());
     }
+    if !client_only && path.contains('%') {
+        return Some("percent-encoding is not allowed in site paths".to_string());
+    }
     for segment in path.split('/') {
         if !is_safe_segment(segment) || is_padded_device_name(segment) {
             return Some(format!("segment '{segment}' is not allowed"));
@@ -163,10 +166,12 @@ fn peek_schema(value: &Value, brand: &Brand) -> Result<()> {
 }
 
 pub(crate) fn extract_schema_launcher(value: &Value, brand: &Brand) -> Result<Option<Box<LauncherEntry>>> {
-    if let Some(product) = value.get("product").and_then(Value::as_str) {
-        if product != brand.product_id {
+    match value.get("product").and_then(Value::as_str) {
+        Some(product) if product != brand.product_id => {
             return Err(Error::ProductMismatch { found: product.to_string(), expected: brand.product_id.clone() });
         }
+        Some(_) => {}
+        None => return Ok(None),
     }
     let entry = value
         .get("launcher")
@@ -184,8 +189,8 @@ fn deserialize(value: Value) -> Result<ReleaseManifest> {
 }
 
 pub(crate) fn launcher_entry_problem(entry: &LauncherEntry) -> Option<String> {
-    if !is_valid_version(&entry.version) || !is_safe_segment(&entry.version) {
-        return Some(format!("version '{}' is not a version", entry.version));
+    if !crate::selfupdate::is_valid_launcher_version(&entry.version) || !is_safe_segment(&entry.version) {
+        return Some(format!("version '{}' is not a valid semver launcher version", entry.version));
     }
     if let Some(reason) = path_reason(&entry.path, false) {
         return Some(format!("path '{}': {reason}", entry.path));

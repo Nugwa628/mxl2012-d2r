@@ -772,3 +772,45 @@ fn valid_and_invalid_version_strings() {
         assert!(!is_valid_version(bad), "expected invalid: {bad:?}");
     }
 }
+
+#[test]
+fn schema_mismatch_requires_exact_product_match_for_launcher_update() {
+    for missing_or_bad in [
+        json!({"schemaVersion": 4, "launcher": {platform_key(): {"version": "2.0.0", "path": "launcher/2.0.0/bin", "size": 10, "sha256": SHA_A}}}),
+        json!({"schemaVersion": 4, "product": null, "launcher": {platform_key(): {"version": "2.0.0", "path": "launcher/2.0.0/bin", "size": 10, "sha256": SHA_A}}}),
+        json!({"schemaVersion": 4, "product": 123, "launcher": {platform_key(): {"version": "2.0.0", "path": "launcher/2.0.0/bin", "size": 10, "sha256": SHA_A}}}),
+    ] {
+        assert!(matches!(
+            parse_channel(missing_or_bad.to_string().as_bytes(), &brand()),
+            Err(Error::SchemaVersion { found: 4, expected: 3, launcher: None })
+        ));
+        assert!(matches!(
+            parse_manifest(missing_or_bad.to_string().as_bytes(), &brand()),
+            Err(Error::SchemaVersion { found: 4, expected: 3, launcher: None })
+        ));
+    }
+}
+
+#[test]
+fn launcher_entries_require_semver_and_reject_percent_encoded_site_paths() {
+    assert!(validate_site_path("launcher/1.0.0/%2e%2e/evil.exe").is_err());
+    for bad_ver in ["beta-1.0.0", "1.0", "latest"] {
+        let ch = json!({
+            "schemaVersion": 3,
+            "product": "example-mod",
+            "version": "beta-1.0.0",
+            "manifest": "releases/beta-1.0.0/release-manifest.json",
+            "manifestSha256": SHA_A,
+            "publishedAt": "2026-12-21T00:00:00Z",
+            "launcher": {
+                platform_key(): {
+                    "version": bad_ver,
+                    "path": format!("launcher/{bad_ver}/bin"),
+                    "size": 10,
+                    "sha256": SHA_A
+                }
+            }
+        });
+        assert!(parse_channel(ch.to_string().as_bytes(), &brand()).is_err(), "expected rejection for {bad_ver}");
+    }
+}
