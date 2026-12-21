@@ -3,10 +3,12 @@ use std::net::Ipv6Addr;
 use std::path::Path;
 
 use node_supervisor::{
-    build_serve_realm_args, parse_server_log_line, BundleFileEnrollmentProvider,
-    CommunityEnrollmentStubProvider, EnrollmentProvider, EnrollmentRequest, EnrollmentSource,
-    Error, LinkBundle, LinkState, LogStream, NodeConfig, NodeIdentity, NodeState, NodeStatus,
-    ServeRealmArgsInput, LINK_PROTOCOL_VERSION, LOG_RING_CAPACITY,
+    build_serve_realm_args, community_bundle_path, compute_next_renewal_unix,
+    format_lease_countdown, parse_server_log_line, BundleFileEnrollmentProvider, CookieProofInputs,
+    EnrollmentCredentials, EnrollmentMode, EnrollmentProvider, EnrollmentRequest, EnrollmentResult,
+    EnrollmentSource, Error, LinkBundle, LinkState, LogStream, NodeConfig, NodeIdentity, NodeState,
+    NodeStatus, QuicCommunityEnrollmentProvider, ServeRealmArgsInput, LINK_PROTOCOL_VERSION,
+    LOG_RING_CAPACITY,
 };
 
 fn sample_fingerprint() -> String {
@@ -138,6 +140,14 @@ fn bundle_file_enrollment_validates_and_cross_checks_fingerprint() {
         config: NodeConfig::default(),
         realm_host: Some("realm.example.org".into()),
         mods_dir: None,
+        realm: None,
+        install_dir: None,
+        node_dir: tmp.path().join("node"),
+        credentials: None,
+        cookie_inputs: CookieProofInputs::default(),
+        realm_ca_pem_override: None,
+        spki_pins_override: Vec::new(),
+        cancel: None,
     };
     let res = provider.enroll(&req).unwrap();
     assert_eq!(res.bundle.node_id, "node-alpha");
@@ -162,26 +172,55 @@ fn bundle_file_enrollment_validates_and_cross_checks_fingerprint() {
 }
 
 #[test]
-fn community_enrollment_stub_reports_wave_2c_hook() {
+fn quic_community_provider_fails_fast_when_credentials_missing() {
     let tmp = tempfile::tempdir().unwrap();
-    let req = EnrollmentRequest {
+    let provider = QuicCommunityEnrollmentProvider::new();
+    assert_eq!(provider.name(), "quic-community-enrollment");
+    assert_eq!(
+        EnrollmentSource::CommunityEnrollment.label(),
+        "Community enrollment"
+    );
+
+    let mut req = EnrollmentRequest {
         identity: sample_identity(tmp.path(), &sample_fingerprint()),
         config: NodeConfig::default(),
-        realm_host: None,
+        realm_host: Some("realm.example.invalid:6112".into()),
         mods_dir: None,
+        realm: None,
+        install_dir: None,
+        node_dir: tmp.path().join("node"),
+        credentials: None,
+        cookie_inputs: CookieProofInputs::default(),
+        realm_ca_pem_override: None,
+        spki_pins_override: Vec::new(),
+        cancel: None,
     };
-    let provider = CommunityEnrollmentStubProvider;
-    assert_eq!(provider.name(), "community-enrollment-stub");
-    let err = provider.enroll(&req).unwrap_err();
-    match err {
-        Error::Enrollment(msg) => {
-            assert!(msg.contains("0xE6"), "{msg}");
-            assert!(msg.contains("EnrollCommunityNode"), "{msg}");
-            assert!(msg.contains("--link-bundle"), "{msg}");
+
+    for creds in [
+        None,
+        Some(EnrollmentCredentials::new("   ", "secret-pass-must-not-leak")),
+        Some(EnrollmentCredentials::new("player-one", "")),
+    ] {
+        req.credentials = creds;
+        let err = provider.enroll(&req).unwrap_err();
+        match err {
+            Error::Enrollment(msg) => {
+                assert!(
+                    msg.contains("Account sign-in required"),
+                    "expected sign-in prompt, got: {msg}"
+                );
+                assert!(
+                    !msg.contains("secret-pass-must-not-leak"),
+                    "error leaked password: {msg}"
+                );
+            }
+            other => panic!("expected Error::Enrollment, got {other:?}"),
         }
-        other => panic!("expected Error::Enrollment, got {other:?}"),
     }
-    assert_eq!(EnrollmentSource::CommunityEnrollment.label(), "Community enrollment");
+
+    let now = 1_700_000_000;
+    assert_eq!(format_lease_countdown(now + 3660, now), "1h 1m");
+    assert_eq!(compute_next_renewal_unix(now, now + 86_400, 14_400), Some(now + 72_000));
 }
 
 #[test]
@@ -270,7 +309,7 @@ mod unix_subprocess_tests {
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex, MutexGuard};
     use std::thread;
     use std::time::{Duration, Instant};
 
@@ -280,6 +319,13 @@ mod unix_subprocess_tests {
     };
 
     use super::*;
+
+    // Serialize subprocess tests so concurrent script writes and fork() cannot trigger Linux ETXTBSY.
+    static SUBPROCESS_LOCK: Mutex<()> = Mutex::new(());
+
+    fn lock_subprocess_test() -> MutexGuard<'static, ()> {
+        SUBPROCESS_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
 
     fn write_fake_server(path: &Path, serve_body: &str) {
         let fp = sample_fingerprint();
@@ -329,6 +375,7 @@ mod unix_subprocess_tests {
             brand_product_id: "test-brand".into(),
             brand_display_name: "Test Brand".into(),
             realm_host: Some("realm.example.org".into()),
+            realm: None,
             data_dir,
             node_dir,
             identity_dir,
@@ -339,6 +386,10 @@ mod unix_subprocess_tests {
             mods_dir: Some(mods_dir),
             source_server_exe: Some(source_server),
             saved_host_settings: HostNodeSettings::default(),
+            cookie_path: None,
+            machine_guid: None,
+            volume_serial: None,
+            wine_prefix: None,
         };
 
         let config = NodeConfig {
@@ -367,6 +418,7 @@ mod unix_subprocess_tests {
 
     #[test]
     fn lifecycle_stage_identity_bundle_run_drain_clean_exit() {
+        let _guard = lock_subprocess_test();
         let tmp = tempfile::tempdir().unwrap();
         let serve_body = format!(
             "if [ -n \"${{D2_SERVER_DEV_MENU_ACCOUNTS:-}}\" ]; then\n\
@@ -392,6 +444,8 @@ mod unix_subprocess_tests {
         }));
 
         let params = StartParams::new(config.clone(), discovered.clone());
+        assert_eq!(params.enrollment_mode, EnrollmentMode::BundleFile);
+        let expected_bundle = config.bundle_path.clone().unwrap();
         sup.start(params).unwrap();
 
         assert!(
@@ -408,6 +462,13 @@ mod unix_subprocess_tests {
         assert_eq!(running.identity_fp.as_deref(), Some(sample_fingerprint().as_str()));
         assert_eq!(running.node_id.as_deref(), Some("node-alpha"));
         assert_eq!(running.gsid, Some(42));
+        assert_eq!(
+            running.enrollment_source,
+            Some(EnrollmentSource::BundleFile(expected_bundle))
+        );
+        assert_eq!(running.enrolled_account, None);
+        assert_eq!(running.lease_expires_at_unix, None);
+        assert_eq!(running.lease_renewals, 0);
         assert!(staged_expected.is_file());
         assert!(identity_dir.join("node.crt").is_file());
         assert!(identity_dir.join("node.key").is_file());
@@ -440,6 +501,7 @@ mod unix_subprocess_tests {
 
     #[test]
     fn unresponsive_server_escalates_after_drain_timeout() {
+        let _guard = lock_subprocess_test();
         let tmp = tempfile::tempdir().unwrap();
         let serve_body = "printf 'listening on [::]:4000\\n'\nexec sleep 30";
         let (discovered, config) = setup_fixture(tmp.path(), serve_body);
@@ -477,6 +539,7 @@ mod unix_subprocess_tests {
 
     #[test]
     fn superseded_exit_code_75_reports_clear_error() {
+        let _guard = lock_subprocess_test();
         let tmp = tempfile::tempdir().unwrap();
         let serve_body = "printf 'node superseded by newer session\\n' >&2\nexit 75";
         let (discovered, config) = setup_fixture(tmp.path(), serve_body);
@@ -492,7 +555,7 @@ mod unix_subprocess_tests {
 
         let st = sup.status_snapshot();
         assert_eq!(st.pid, None);
-        assert_eq!(st.exit_code, Some(75));
+        assert_eq!(st.exit_code, Some(75), "unexpected status: {st:?}");
         match st.state {
             NodeState::Error(ref msg) => {
                 assert!(
@@ -506,6 +569,7 @@ mod unix_subprocess_tests {
 
     #[test]
     fn welcome_timeout_76_and_version_refused_78_report_clear_errors() {
+        let _guard = lock_subprocess_test();
         for (code, expected_substr) in [(76, "welcome"), (78, "version")] {
             let tmp = tempfile::tempdir().unwrap();
             let serve_body = format!("exit {code}");
@@ -521,7 +585,7 @@ mod unix_subprocess_tests {
             );
 
             let st = sup.status_snapshot();
-            assert_eq!(st.exit_code, Some(code));
+            assert_eq!(st.exit_code, Some(code), "unexpected status for code {code}: {st:?}");
             match st.state {
                 NodeState::Error(ref msg) => {
                     assert!(
@@ -536,6 +600,7 @@ mod unix_subprocess_tests {
 
     #[test]
     fn start_on_change_callback_can_reenter_supervisor_without_deadlock() {
+        let _guard = lock_subprocess_test();
         let tmp = tempfile::tempdir().unwrap();
         let serve_body = "while IFS= read -r _line; do :; done\nexit 0";
         let (discovered, config) = setup_fixture(tmp.path(), serve_body);
@@ -561,5 +626,126 @@ mod unix_subprocess_tests {
         sup.start(StartParams::new(config, discovered)).unwrap();
         assert_eq!(reentered.load(Ordering::SeqCst), 1);
         assert!(!sup.is_active());
+    }
+
+    struct ShortLeaseMockProvider {
+        calls: AtomicUsize,
+        fp_bytes: [u8; 32],
+    }
+
+    impl EnrollmentProvider for ShortLeaseMockProvider {
+        fn name(&self) -> &'static str {
+            "mock-short-lease"
+        }
+
+        fn enroll(&self, req: &EnrollmentRequest) -> node_supervisor::Result<EnrollmentResult> {
+            let call_idx = self.calls.fetch_add(1, Ordering::SeqCst);
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs();
+            let expires_at = if call_idx == 0 { now + 4 } else { now + 600 };
+            let bundle = sample_bundle(self.fp_bytes);
+            let bundle_path = community_bundle_path(&req.node_dir);
+            bundle.save_file(&bundle_path)?;
+            let account = req
+                .credentials
+                .as_ref()
+                .map(|c| c.account.clone())
+                .unwrap_or_else(|| "host-account".to_owned());
+            Ok(EnrollmentResult {
+                bundle,
+                bundle_path,
+                source: EnrollmentSource::CommunityEnrollment,
+                expires_at_unix: Some(expires_at),
+                enrolled_account: Some(account),
+            })
+        }
+    }
+
+    #[test]
+    fn automatic_lease_renewal_advances_expiry_without_leaking_password() {
+        let _guard = lock_subprocess_test();
+        let tmp = tempfile::tempdir().unwrap();
+        let serve_body = format!(
+            "printf 'realm quic listening [::]:4000 {}\\n'\n\
+             while IFS= read -r _line; do :; done\n\
+             exit 0",
+            sample_fingerprint()
+        );
+        let (discovered, mut config) = setup_fixture(tmp.path(), &serve_body);
+        config.bundle_path = None;
+
+        let fp_bytes: [u8; 32] = hex::decode(sample_fingerprint()).unwrap().try_into().unwrap();
+        let mock_provider = Arc::new(ShortLeaseMockProvider {
+            calls: AtomicUsize::new(0),
+            fp_bytes,
+        });
+        let test_pass = "renew-pass-never-log-991";
+
+        let mut params = StartParams::new(config, discovered);
+        assert_eq!(params.enrollment_mode, EnrollmentMode::CommunityAutoEnroll);
+        params.credentials = Some(EnrollmentCredentials::new("host-account", test_pass));
+        params.renewal_margin = Some(Duration::from_secs(1));
+        params.enrollment = Some(mock_provider.clone());
+
+        let sup = NodeSupervisor::new();
+        sup.start(params).unwrap();
+
+        assert!(
+            wait_until(Duration::from_secs(5), || {
+                let st = sup.status_snapshot();
+                st.state == NodeState::Running && st.lease_expires_at_unix.is_some()
+            }),
+            "supervisor never reached Running with initial lease: {:?}",
+            sup.status_snapshot()
+        );
+
+        let initial = sup.status_snapshot();
+        let initial_pid = initial.pid;
+        let initial_expiry = initial.lease_expires_at_unix.unwrap();
+        assert_eq!(initial.enrolled_account.as_deref(), Some("host-account"));
+        assert_eq!(
+            initial.enrollment_source,
+            Some(EnrollmentSource::CommunityEnrollment)
+        );
+
+        assert!(
+            wait_until(Duration::from_secs(10), || {
+                let st = sup.status_snapshot();
+                st.lease_renewals >= 1
+                    && st
+                        .lease_expires_at_unix
+                        .is_some_and(|exp| exp > initial_expiry)
+            }),
+            "lease renewal did not advance expiry while running: {:?}",
+            sup.status_snapshot()
+        );
+
+        let renewed = sup.status_snapshot();
+        assert_eq!(renewed.state, NodeState::Running);
+        assert_eq!(renewed.pid, initial_pid);
+        assert!(renewed.lease_renewals >= 1);
+        assert!(renewed.lease_expires_at_unix.unwrap() > initial_expiry);
+        assert!(mock_provider.calls.load(Ordering::SeqCst) >= 2);
+        for entry in &renewed.logs {
+            assert!(
+                !entry.line.contains(test_pass),
+                "plaintext password leaked into log entry: {}",
+                entry.line
+            );
+        }
+
+        assert!(sup.drain_and_stop_blocking(Duration::from_secs(5)));
+        let stopped = sup.status_snapshot();
+        assert_eq!(stopped.state, NodeState::Stopped);
+        assert_eq!(stopped.exit_code, Some(0));
+        for entry in &stopped.logs {
+            assert!(
+                !entry.line.contains(test_pass),
+                "plaintext password leaked into final log entry: {}",
+                entry.line
+            );
+        }
     }
 }

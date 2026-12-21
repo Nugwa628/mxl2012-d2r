@@ -1,12 +1,15 @@
 //! One-click Host Game Node tab: live status, reachability, metrics, configuration, and log stream.
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use egui::{
     Align, Color32, CornerRadius, CursorIcon, Frame, Layout, Margin, RichText, ScrollArea, Sense,
     Slider, Stroke, TextEdit, Ui,
 };
+use node_supervisor::supervisor::format_lease_countdown;
 use node_supervisor::{
-    LinkState, LogStream, NodeConfig, NodeState, ReachabilityStatus, MAX_GAME_SLOTS, MAX_SEATS,
-    MIN_GAME_SLOTS, MIN_SEATS,
+    EnrollmentMode, LinkState, LogStream, NodeConfig, NodeState, ReachabilityStatus,
+    MAX_GAME_SLOTS, MAX_SEATS, MIN_GAME_SLOTS, MIN_SEATS,
 };
 
 use super::{card, gated, Action, Model};
@@ -54,6 +57,39 @@ fn format_fingerprint(fp: Option<&str>) -> String {
         Some(full) if !full.is_empty() => full.to_owned(),
         _ => "\u{2014}".to_owned(),
     }
+}
+
+fn unix_now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+fn format_lease_status(expires_at_unix: u64, now_unix: u64, lease_renewals: u32) -> (String, Tone) {
+    let countdown = format_lease_countdown(expires_at_unix, now_unix);
+    let tone = if expires_at_unix <= now_unix {
+        Tone::Error
+    } else if expires_at_unix.saturating_sub(now_unix) < 3600 {
+        Tone::Warn
+    } else {
+        Tone::Ok
+    };
+    let base = if countdown == "Expired" {
+        "Expired".to_owned()
+    } else {
+        format!("Expires in {countdown}")
+    };
+    let text = if lease_renewals > 0 {
+        let suffix = if lease_renewals == 1 {
+            "renewal"
+        } else {
+            "renewals"
+        };
+        format!("{base} ({lease_renewals} {suffix})")
+    } else {
+        base
+    };
+    (text, tone)
 }
 
 fn metric_tile(ui: &mut Ui, label: &str, value: &str, tone: Tone, hover: Option<&str>) {
@@ -170,6 +206,28 @@ fn status_card(ui: &mut Ui, m: &Model, out: &mut Vec<Action>) {
                     fp_resp.on_hover_text(full);
                 }
                 ui.end_row();
+
+                if st.lease_expires_at_unix.is_some() || st.enrolled_account.is_some() {
+                    ui.label(RichText::new("Lease").color(theme::MUTED).small());
+                    if let Some(expires_at) = st.lease_expires_at_unix {
+                        let (lease_text, lease_tone) =
+                            format_lease_status(expires_at, unix_now_secs(), st.lease_renewals);
+                        ui.label(
+                            RichText::new(lease_text)
+                                .color(lease_tone.color())
+                                .monospace(),
+                        );
+                    } else {
+                        ui.label(RichText::new("\u{2014}").color(theme::MUTED).monospace());
+                    }
+                    ui.label(RichText::new("Account").color(theme::MUTED).small());
+                    ui.label(
+                        RichText::new(st.enrolled_account.as_deref().unwrap_or("\u{2014}"))
+                            .color(theme::PARCHMENT)
+                            .monospace(),
+                    );
+                    ui.end_row();
+                }
             });
 
         ui.add_space(6.0);
@@ -257,10 +315,85 @@ fn config_card(ui: &mut Ui, m: &mut Model, out: &mut Vec<Action>) {
                 .num_columns(2)
                 .spacing([14.0, 8.0])
                 .show(ui, |ui| {
+                    ui.label("Enrollment");
+                    ui.horizontal(|ui| {
+                        for (mode, label) in [
+                            (
+                                EnrollmentMode::CommunityAutoEnroll,
+                                "Community Auto-Enroll (Account)",
+                            ),
+                            (EnrollmentMode::BundleFile, "Operator Bundle File"),
+                        ] {
+                            if ui.radio(m.host.enrollment_mode == mode, label).clicked() {
+                                m.host.set_enrollment_mode(mode);
+                            }
+                        }
+                    });
+                    ui.end_row();
+
+                    match m.host.enrollment_mode {
+                        EnrollmentMode::CommunityAutoEnroll => {
+                            ui.label("Account Name");
+                            ui.add(
+                                TextEdit::singleline(&mut m.host.account)
+                                    .hint_text("Realm account name")
+                                    .desired_width(260.0),
+                            );
+                            ui.end_row();
+
+                            ui.label("Password");
+                            ui.vertical(|ui| {
+                                ui.add(
+                                    TextEdit::singleline(&mut *m.host.password)
+                                        .password(true)
+                                        .hint_text("Realm account password")
+                                        .desired_width(260.0),
+                                );
+                                ui.label(
+                                    RichText::new("In-memory only \u{2014} never saved to disk")
+                                        .color(theme::MUTED)
+                                        .small(),
+                                );
+                                if !active
+                                    && (m.host.account.trim().is_empty()
+                                        || m.host.password.is_empty())
+                                {
+                                    ui.label(
+                                        RichText::new(
+                                            "Enter your realm account and password to enroll.",
+                                        )
+                                        .color(theme::WARN)
+                                        .small(),
+                                    );
+                                }
+                            });
+                            ui.end_row();
+                        }
+                        EnrollmentMode::BundleFile => {
+                            ui.label("Link bundle");
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    TextEdit::singleline(&mut m.host.bundle_path_text)
+                                        .hint_text("Path to .bundle enrollment file")
+                                        .desired_width(380.0),
+                                );
+                                if ui.button("Browse...").clicked() {
+                                    out.push(Action::HostPickBundle);
+                                }
+                                if !m.host.bundle_path_text.is_empty()
+                                    && ui.button("Clear").clicked()
+                                {
+                                    m.host.bundle_path_text.clear();
+                                }
+                            });
+                            ui.end_row();
+                        }
+                    }
+
                     ui.label("Region");
                     ui.add(
                         TextEdit::singleline(&mut m.host.region)
-                            .hint_text("e.g. us-east, eu-west")
+                            .hint_text("e.g. us-west, eu-west")
                             .desired_width(260.0),
                     );
                     ui.end_row();
@@ -268,25 +401,9 @@ fn config_card(ui: &mut Ui, m: &mut Model, out: &mut Vec<Action>) {
                     ui.label("Label");
                     ui.add(
                         TextEdit::singleline(&mut m.host.label)
-                            .hint_text("Friendly node name")
+                            .hint_text("e.g. My Home Server")
                             .desired_width(260.0),
                     );
-                    ui.end_row();
-
-                    ui.label("Link bundle");
-                    ui.horizontal(|ui| {
-                        ui.add(
-                            TextEdit::singleline(&mut m.host.bundle_path_text)
-                                .hint_text("Path to .bundle enrollment file")
-                                .desired_width(380.0),
-                        );
-                        if ui.button("Browse...").clicked() {
-                            out.push(Action::HostPickBundle);
-                        }
-                        if !m.host.bundle_path_text.is_empty() && ui.button("Clear").clicked() {
-                            m.host.bundle_path_text.clear();
-                        }
-                    });
                     ui.end_row();
 
                     ui.label("Max Games");
@@ -583,5 +700,78 @@ mod tests {
         model.host.status.state = NodeState::Error("hub refused".into());
         let error_texts = render(&mut model);
         assert!(error_texts.iter().any(|t| t.contains("hub refused")));
+    }
+
+    #[test]
+    fn enrollment_modes_and_community_lease_status_render_cleanly() {
+        let mut model = Model::new(test_brand(), PathBuf::from("/data"), Instant::now());
+        model.host.password = node_supervisor::Zeroizing::new("TopSecretPassword42!".into());
+
+        let community_texts = render(&mut model);
+        for expected in [
+            "Community Auto-Enroll (Account)",
+            "Operator Bundle File",
+            "Account Name",
+            "Password",
+            "In-memory only",
+            "Enter your realm account and password to enroll.",
+        ] {
+            assert!(
+                community_texts.iter().any(|t| t.contains(expected)),
+                "missing {expected:?} in {community_texts:?}"
+            );
+        }
+        assert!(
+            !community_texts.iter().any(|t| t.contains("Link bundle")),
+            "community mode should hide bundle path input"
+        );
+        assert!(
+            !community_texts
+                .iter()
+                .any(|t| t.contains("TopSecretPassword42!")),
+            "password must be masked and never rendered in plaintext"
+        );
+
+        model.host.set_enrollment_mode(EnrollmentMode::BundleFile);
+        let bundle_texts = render(&mut model);
+        assert!(bundle_texts.iter().any(|t| t.contains("Link bundle")));
+        assert!(bundle_texts.iter().any(|t| t.contains("Browse...")));
+        assert!(!bundle_texts.iter().any(|t| t.contains("Account Name")));
+
+        model.host.status.state = NodeState::Running;
+        model.host.status.node_id = Some("community-us-west-1".into());
+        model.host.status.gsid = Some(42);
+        model.host.status.enrolled_account = Some("player-one".into());
+        model.host.status.lease_expires_at_unix = Some(unix_now_secs() + 23 * 3600 + 45 * 60 + 30);
+        model.host.status.lease_renewals = 2;
+        let active_texts = render(&mut model);
+        for expected in [
+            "community-us-west-1",
+            "42",
+            "Expires in 23h 45m (2 renewals)",
+            "player-one",
+        ] {
+            assert!(
+                active_texts.iter().any(|t| t.contains(expected)),
+                "missing {expected:?} in {active_texts:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn format_lease_status_formats_countdown_renewals_and_expiry() {
+        let now = 1_800_000_000;
+        assert_eq!(
+            format_lease_status(now + 23 * 3600 + 45 * 60 + 10, now, 0),
+            ("Expires in 23h 45m".to_owned(), Tone::Ok)
+        );
+        assert_eq!(
+            format_lease_status(now + 30 * 60, now, 1),
+            ("Expires in 30m (1 renewal)".to_owned(), Tone::Warn)
+        );
+        assert_eq!(
+            format_lease_status(now, now, 3),
+            ("Expired (3 renewals)".to_owned(), Tone::Error)
+        );
     }
 }

@@ -1,6 +1,7 @@
+use std::fmt;
 use std::path::{Path, PathBuf};
 
-use launcher_core::brand::Brand;
+use launcher_core::brand::{Brand, BrandRealm};
 use launcher_core::datadir;
 use launcher_core::detect;
 use launcher_core::state;
@@ -17,11 +18,12 @@ pub struct DiscoveryOverrides {
     pub mods_dir: Option<PathBuf>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct DiscoveredPaths {
     pub brand_product_id: String,
     pub brand_display_name: String,
     pub realm_host: Option<String>,
+    pub realm: Option<BrandRealm>,
     pub data_dir: PathBuf,
     pub node_dir: PathBuf,
     pub identity_dir: PathBuf,
@@ -32,6 +34,35 @@ pub struct DiscoveredPaths {
     pub mods_dir: Option<PathBuf>,
     pub source_server_exe: Option<PathBuf>,
     pub saved_host_settings: HostNodeSettings,
+    pub cookie_path: Option<PathBuf>,
+    pub machine_guid: Option<String>,
+    pub volume_serial: Option<String>,
+    pub wine_prefix: Option<PathBuf>,
+}
+
+impl fmt::Debug for DiscoveredPaths {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DiscoveredPaths")
+            .field("brand_product_id", &self.brand_product_id)
+            .field("brand_display_name", &self.brand_display_name)
+            .field("realm_host", &self.realm_host)
+            .field("realm", &self.realm)
+            .field("data_dir", &self.data_dir)
+            .field("node_dir", &self.node_dir)
+            .field("identity_dir", &self.identity_dir)
+            .field("d2r_dir", &self.d2r_dir)
+            .field("d2r_build", &self.d2r_build)
+            .field("install_dir", &self.install_dir)
+            .field("install_version", &self.install_version)
+            .field("mods_dir", &self.mods_dir)
+            .field("source_server_exe", &self.source_server_exe)
+            .field("saved_host_settings", &self.saved_host_settings)
+            .field("cookie_path", &self.cookie_path)
+            .field("machine_guid", &self.machine_guid.as_ref().map(|_| "<redacted>"))
+            .field("volume_serial", &self.volume_serial.as_ref().map(|_| "<redacted>"))
+            .field("wine_prefix", &self.wine_prefix)
+            .finish()
+    }
 }
 
 fn build_label(info: Option<D2rBuildInfo>) -> Option<String> {
@@ -119,6 +150,7 @@ pub fn discover(brand: &Brand, overrides: &DiscoveryOverrides) -> Result<Discove
         brand_product_id: brand.product_id.clone(),
         brand_display_name: brand.display_name.clone(),
         realm_host: brand.realm.as_ref().map(|r| r.host.clone()),
+        realm: brand.realm.clone(),
         data_dir,
         node_dir,
         identity_dir,
@@ -129,6 +161,10 @@ pub fn discover(brand: &Brand, overrides: &DiscoveryOverrides) -> Result<Discove
         mods_dir,
         source_server_exe,
         saved_host_settings: state.settings.host_node,
+        cookie_path: state.settings.cookie_path,
+        machine_guid: state.settings.machine_guid,
+        volume_serial: state.settings.volume_serial,
+        wine_prefix: state.settings.prefix,
     })
 }
 
@@ -267,5 +303,40 @@ mod tests {
         .unwrap();
         assert_eq!(found.d2r_dir, None);
         assert_eq!(found.d2r_build, None);
+    }
+
+    #[test]
+    fn discover_populates_auth_fields_and_redacts_debug() {
+        let brand = Brand::embedded().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let data_dir = tmp.path().join("data");
+        let cookie_path = tmp.path().join("cookie.bin");
+        let wine_prefix = tmp.path().join("prefix");
+
+        let mut st = LauncherState::default();
+        st.settings.cookie_path = Some(cookie_path.clone());
+        st.settings.machine_guid = Some("00112233-4455-6677-8899-aabbccddeeff".into());
+        st.settings.volume_serial = Some("DEADBEEF".into());
+        st.settings.prefix = Some(wine_prefix.clone());
+        state::save_state(&data_dir, &st).unwrap();
+
+        let found = discover(
+            &brand,
+            &DiscoveryOverrides {
+                data_dir: Some(data_dir),
+                ..DiscoveryOverrides::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(found.realm, brand.realm);
+        assert_eq!(found.cookie_path, Some(cookie_path));
+        assert_eq!(found.machine_guid.as_deref(), Some("00112233-4455-6677-8899-aabbccddeeff"));
+        assert_eq!(found.volume_serial.as_deref(), Some("DEADBEEF"));
+        assert_eq!(found.wine_prefix, Some(wine_prefix));
+
+        let dbg = format!("{found:?}");
+        assert!(dbg.contains("<redacted>"), "{dbg}");
+        assert!(!dbg.contains("00112233-4455-6677-8899-aabbccddeeff"), "{dbg}");
+        assert!(!dbg.contains("DEADBEEF"), "{dbg}");
     }
 }

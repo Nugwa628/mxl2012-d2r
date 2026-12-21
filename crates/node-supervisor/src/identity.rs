@@ -4,6 +4,24 @@ use std::process::Command;
 
 use crate::error::{Error, Result};
 
+pub const SCRUBBED_PASSWORD_ENV_VARS: &[&str] = &[
+    "NODE_HOST_PASSWORD",
+    "D2R_REALM_PASSWORD",
+    "D2R_REALM_GAME_PASSWORD",
+];
+
+pub fn scrub_child_env(cmd: &mut Command, extra_vars: &[String]) {
+    for var in SCRUBBED_PASSWORD_ENV_VARS {
+        cmd.env_remove(var);
+    }
+    for var in extra_vars {
+        let trimmed = var.trim();
+        if !trimmed.is_empty() {
+            cmd.env_remove(trimmed);
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NodeIdentity {
     pub base_path: PathBuf,
@@ -33,6 +51,14 @@ pub fn parse_fingerprint_output(stdout: &str) -> Result<String> {
 }
 
 pub fn ensure_node_identity(staged_server: &Path, identity_dir: &Path) -> Result<NodeIdentity> {
+    ensure_node_identity_with_scrub(staged_server, identity_dir, &[])
+}
+
+pub fn ensure_node_identity_with_scrub(
+    staged_server: &Path,
+    identity_dir: &Path,
+    extra_scrub_env_vars: &[String],
+) -> Result<NodeIdentity> {
     // d2-server node-identity appends .crt/.key directly and does not create parent directories.
     fs::create_dir_all(identity_dir)?;
     #[cfg(unix)]
@@ -49,6 +75,7 @@ pub fn ensure_node_identity(staged_server: &Path, identity_dir: &Path) -> Result
     cmd.args(["node-identity", "--quic-identity"])
         .arg(&base_path)
         .arg("--print-fp");
+    scrub_child_env(&mut cmd, extra_scrub_env_vars);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -117,5 +144,62 @@ mod tests {
         assert!(matches!(parse_fingerprint_output(&"ab".repeat(31)), Err(Error::Identity(_))));
         assert!(matches!(parse_fingerprint_output(&"ab".repeat(33)), Err(Error::Identity(_))));
         assert!(matches!(parse_fingerprint_output(&"zz".repeat(32)), Err(Error::Identity(_))));
+    }
+
+    #[test]
+    fn scrub_child_env_removes_default_and_custom_password_vars() {
+        let extra = vec![
+            "CUSTOM_HOST_PASS_ENV".to_owned(),
+            "   ".to_owned(),
+            String::new(),
+        ];
+
+        let mut cmd = Command::new("placeholder");
+        cmd.env("NODE_HOST_PASSWORD", "pw1")
+            .env("D2R_REALM_PASSWORD", "pw2")
+            .env("D2R_REALM_GAME_PASSWORD", "pw3")
+            .env("CUSTOM_HOST_PASS_ENV", "pw4")
+            .env("KEEP_UNRELATED_VAR", "keep-value");
+        scrub_child_env(&mut cmd, &extra);
+
+        let env_map: std::collections::HashMap<_, _> = cmd.get_envs().collect();
+        for name in [
+            "NODE_HOST_PASSWORD",
+            "D2R_REALM_PASSWORD",
+            "D2R_REALM_GAME_PASSWORD",
+            "CUSTOM_HOST_PASS_ENV",
+        ] {
+            assert_eq!(
+                env_map.get(std::ffi::OsStr::new(name)),
+                Some(&None),
+                "expected {name} to be marked removed"
+            );
+        }
+        assert_eq!(
+            env_map.get(std::ffi::OsStr::new("KEEP_UNRELATED_VAR")),
+            Some(&Some(std::ffi::OsStr::new("keep-value")))
+        );
+
+        #[cfg(unix)]
+        {
+            let mut probe = Command::new("/bin/sh");
+            probe
+                .args([
+                    "-c",
+                    "printf '%s|%s|%s|%s|%s' \"${NODE_HOST_PASSWORD-unset}\" \"${D2R_REALM_PASSWORD-unset}\" \"${D2R_REALM_GAME_PASSWORD-unset}\" \"${CUSTOM_HOST_PASS_ENV-unset}\" \"${KEEP_UNRELATED_VAR-unset}\"",
+                ])
+                .env("NODE_HOST_PASSWORD", "pw1")
+                .env("D2R_REALM_PASSWORD", "pw2")
+                .env("D2R_REALM_GAME_PASSWORD", "pw3")
+                .env("CUSTOM_HOST_PASS_ENV", "pw4")
+                .env("KEEP_UNRELATED_VAR", "keep-value");
+            scrub_child_env(&mut probe, &extra);
+            let output = probe.output().unwrap();
+            assert!(output.status.success());
+            assert_eq!(
+                String::from_utf8_lossy(&output.stdout),
+                "unset|unset|unset|unset|keep-value"
+            );
+        }
     }
 }

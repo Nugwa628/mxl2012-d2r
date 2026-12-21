@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use egui::{
     Align, Color32, CornerRadius, DragValue, Frame, Grid, Id, LayerId, Layout, Margin, Panel,
@@ -13,14 +13,17 @@ use launcher_core::brand::Brand;
 use launcher_gui::assets::{self, EmbeddedBrandAssets};
 use launcher_gui::theme::{self, Tone};
 use launcher_gui::UiApp;
+use node_supervisor::identity::ensure_node_identity_with_scrub;
+use node_supervisor::supervisor::format_lease_countdown;
 use node_supervisor::{
-    discover, ensure_node_identity, probe_reachability, sync_staged_server, DiscoveredPaths,
-    DiscoveryOverrides, LinkBundle, LinkState, LogStream, NodeConfig, NodeIdentity, NodeState,
-    NodeStatus, NodeSupervisor, ReachabilityReport, ReachabilityStatus, StartParams,
-    MAX_GAME_SLOTS, MAX_SEATS, MIN_GAME_SLOTS, MIN_SEATS, STAGED_SERVER_FILENAME,
+    discover, load_community_meta, probe_reachability, sync_staged_server, DiscoveredPaths,
+    DiscoveryOverrides, EnrollmentCredentials, EnrollmentMode, LinkBundle, LinkState, LogStream,
+    NodeConfig, NodeIdentity, NodeState, NodeStatus, NodeSupervisor, ReachabilityReport,
+    ReachabilityStatus, StartParams, Zeroizing, MAX_GAME_SLOTS, MAX_SEATS, MIN_GAME_SLOTS,
+    MIN_SEATS, STAGED_SERVER_FILENAME,
 };
 
-use crate::cli::CliArgs;
+use crate::cli::{parse_realm_host, CliArgs, EnrollmentOverrides};
 
 static NEXT_CTX_TOKEN: AtomicU64 = AtomicU64::new(1);
 
@@ -46,10 +49,14 @@ pub struct NodeHostApp {
     brand: Brand,
     brand_assets: EmbeddedBrandAssets,
     data_dir_override: Option<PathBuf>,
+    enrollment_overrides: EnrollmentOverrides,
     discovered: DiscoveredPaths,
     d2r_dir_edit: String,
     install_dir_edit: String,
     mods_dir_edit: String,
+    enrollment_mode: EnrollmentMode,
+    account_edit: String,
+    password_edit: Zeroizing<String>,
     region_edit: String,
     label_edit: String,
     bundle_edit: String,
@@ -72,6 +79,12 @@ pub struct NodeHostApp {
     wants_close: bool,
     ctx_token: u64,
     active_ctx_id: Option<u64>,
+}
+
+fn unix_now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 fn opt_path_string(path: Option<&Path>) -> String {
@@ -178,6 +191,18 @@ impl NodeHostApp {
         );
         let bundle_edit = opt_path_string(cfg.bundle_path.as_deref());
         let bundle_preview = preview_bundle(&bundle_edit);
+        let enrollment_mode =
+            cli.resolve_enrollment_mode(discovered.saved_host_settings.bundle_path.as_deref());
+        let account_edit = cli
+            .account
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .or_else(|| {
+                load_community_meta(&discovered.node_dir).and_then(|meta| meta.account)
+            })
+            .unwrap_or_default();
 
         let brand_assets = assets::active_embedded_assets(&brand.product_id);
         let repaint_ctx: Arc<Mutex<Option<egui::Context>>> = Arc::new(Mutex::new(None));
@@ -198,10 +223,14 @@ impl NodeHostApp {
             brand,
             brand_assets,
             data_dir_override: cli.data_dir.clone(),
+            enrollment_overrides: cli.enrollment_overrides(),
             discovered,
             d2r_dir_edit,
             install_dir_edit,
             mods_dir_edit,
+            enrollment_mode,
+            account_edit,
+            password_edit: Zeroizing::new(String::new()),
             region_edit: cfg.region,
             label_edit: cfg.label,
             bundle_edit,
@@ -337,6 +366,7 @@ impl NodeHostApp {
 
         self.identity_checking = true;
         self.identity_error = None;
+        let scrub_env_vars = self.enrollment_overrides.scrub_env_vars();
         let tx = self.bg_tx.clone();
         let repaint = Arc::clone(&self.repaint_ctx);
         thread::spawn(move || {
@@ -348,7 +378,8 @@ impl NodeHostApp {
                 } else {
                     staged_path
                 };
-                ensure_node_identity(&exe, &identity_dir).map_err(|e| e.to_string())
+                ensure_node_identity_with_scrub(&exe, &identity_dir, &scrub_env_vars)
+                    .map_err(|e| e.to_string())
             })();
             let _ = tx.send(BgEvent::Identity(result));
             request_ui_repaint(&repaint);
@@ -378,6 +409,32 @@ impl NodeHostApp {
         }
     }
 
+    fn build_start_params(&self, discovered: DiscoveredPaths) -> std::result::Result<StartParams, String> {
+        let mut config = self.current_config();
+        let credentials = match self.enrollment_mode {
+            EnrollmentMode::CommunityAutoEnroll => {
+                let account = self.account_edit.trim();
+                if account.is_empty() || self.password_edit.is_empty() {
+                    return Err(
+                        "Account sign-in required — enter your realm account and password"
+                            .to_owned(),
+                    );
+                }
+                config.bundle_path = None;
+                Some(EnrollmentCredentials {
+                    account: account.to_owned(),
+                    password: self.password_edit.clone(),
+                })
+            }
+            EnrollmentMode::BundleFile => None,
+        };
+        let mut params = StartParams::new(config, discovered);
+        params.enrollment_mode = self.enrollment_mode;
+        params.credentials = credentials;
+        self.enrollment_overrides.apply_to_start_params(&mut params)?;
+        Ok(params)
+    }
+
     fn start_hosting(&mut self) {
         if self.identity_checking {
             self.ui_error = Some(
@@ -396,8 +453,14 @@ impl NodeHostApp {
             }
         };
         self.discovered = discovered.clone();
-        let config = self.current_config();
-        if let Err(err) = self.supervisor.start(StartParams::new(config, discovered)) {
+        let params = match self.build_start_params(discovered) {
+            Ok(params) => params,
+            Err(err) => {
+                self.ui_error = Some(err);
+                return;
+            }
+        };
+        if let Err(err) = self.supervisor.start(params) {
             self.ui_error = Some(err.to_string());
         }
     }
@@ -415,8 +478,26 @@ impl NodeHostApp {
                     .font(theme::display_font_for(ui.ctx(), 20.0))
                     .color(theme::GOLD),
             );
-            if let Some(realm) = self.discovered.realm_host.as_deref() {
-                ui.label(RichText::new(realm).color(theme::DIM_GOLD).small());
+            let realm_display = self
+                .enrollment_overrides
+                .realm_host
+                .as_deref()
+                .or(self.discovered.realm_host.as_deref());
+            if let Some(realm) = realm_display {
+                let label = match parse_realm_host(realm) {
+                    Ok((host, embedded_port)) => {
+                        match self.enrollment_overrides.realm_port.or(embedded_port) {
+                            Some(port) if host.contains(':') => format!("[{host}]:{port}"),
+                            Some(port) => format!("{host}:{port}"),
+                            None => host,
+                        }
+                    }
+                    Err(_) => match self.enrollment_overrides.realm_port {
+                        Some(port) => format!("{realm}:{port}"),
+                        None => realm.to_owned(),
+                    },
+                };
+                ui.label(RichText::new(label).color(theme::DIM_GOLD).small());
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 theme::badge(ui, status.state.label(), state_tone(&status.state));
@@ -558,50 +639,101 @@ impl NodeHostApp {
                     });
                     ui.end_row();
 
+                    ui.label("Enrollment Mode");
+                    ui.add_enabled_ui(!active, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.selectable_value(
+                                &mut self.enrollment_mode,
+                                EnrollmentMode::CommunityAutoEnroll,
+                                "Community Auto-Enroll (Account)",
+                            );
+                            ui.selectable_value(
+                                &mut self.enrollment_mode,
+                                EnrollmentMode::BundleFile,
+                                "Operator Bundle File",
+                            );
+                        });
+                    });
+                    ui.end_row();
+
                     ui.label("Region & Label");
                     ui.add_enabled_ui(!active, |ui| {
                         ui.horizontal(|ui| {
                             ui.add(
                                 TextEdit::singleline(&mut self.region_edit)
-                                    .hint_text("Region (e.g. us-east)")
+                                    .hint_text("Region (e.g. us-west)")
                                     .desired_width(180.0),
                             );
                             ui.add(
                                 TextEdit::singleline(&mut self.label_edit)
-                                    .hint_text("Label (e.g. home-node)")
+                                    .hint_text("Label (e.g. My Home Server)")
                                     .desired_width(220.0),
                             );
                         });
                     });
                     ui.end_row();
 
-                    ui.label("Link Bundle");
-                    ui.horizontal(|ui| {
-                        ui.add_enabled_ui(!active, |ui| {
-                            let resp = ui.add(
-                                TextEdit::singleline(&mut self.bundle_edit)
-                                    .hint_text("Path to node .bundle file")
-                                    .desired_width(360.0),
-                            );
-                            if resp.changed() {
-                                self.bundle_preview = preview_bundle(&self.bundle_edit);
-                            }
-                            if ui.button("Browse...").clicked() {
-                                self.queue_pick(
-                                    PickTarget::BundleFile,
-                                    "Choose node link bundle file",
+                    match self.enrollment_mode {
+                        EnrollmentMode::CommunityAutoEnroll => {
+                            ui.label("Realm Account");
+                            ui.add_enabled_ui(!active, |ui| {
+                                ui.add(
+                                    TextEdit::singleline(&mut self.account_edit)
+                                        .hint_text("Realm account name")
+                                        .desired_width(240.0),
                                 );
-                            }
-                            if !self.bundle_edit.is_empty() && ui.button("Clear").clicked() {
-                                self.bundle_edit.clear();
-                                self.bundle_preview = None;
-                            }
-                        });
-                    });
-                    ui.end_row();
+                            });
+                            ui.end_row();
+
+                            ui.label("Realm Password");
+                            ui.horizontal(|ui| {
+                                ui.add_enabled_ui(!active, |ui| {
+                                    ui.add(
+                                        TextEdit::singleline(&mut *self.password_edit)
+                                            .password(true)
+                                            .hint_text("Account password")
+                                            .desired_width(240.0),
+                                    );
+                                });
+                                ui.label(
+                                    RichText::new("In-memory only — never saved to disk")
+                                        .color(theme::MUTED)
+                                        .small(),
+                                );
+                            });
+                            ui.end_row();
+                        }
+                        EnrollmentMode::BundleFile => {
+                            ui.label("Link Bundle");
+                            ui.horizontal(|ui| {
+                                ui.add_enabled_ui(!active, |ui| {
+                                    let resp = ui.add(
+                                        TextEdit::singleline(&mut self.bundle_edit)
+                                            .hint_text("Path to node .bundle file")
+                                            .desired_width(360.0),
+                                    );
+                                    if resp.changed() {
+                                        self.bundle_preview = preview_bundle(&self.bundle_edit);
+                                    }
+                                    if ui.button("Browse...").clicked() {
+                                        self.queue_pick(
+                                            PickTarget::BundleFile,
+                                            "Choose node link bundle file",
+                                        );
+                                    }
+                                    if !self.bundle_edit.is_empty() && ui.button("Clear").clicked()
+                                    {
+                                        self.bundle_edit.clear();
+                                        self.bundle_preview = None;
+                                    }
+                                });
+                            });
+                            ui.end_row();
+                        }
+                    }
 
                     ui.label("Enrollment Status");
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         if let (Some(node_id), Some(gsid)) = (&status.node_id, status.gsid) {
                             theme::badge(ui, "Enrolled", Tone::Ok);
                             ui.label(
@@ -609,6 +741,46 @@ impl NodeHostApp {
                                     .monospace()
                                     .small(),
                             );
+                            if let Some(acct) = status.enrolled_account.as_deref() {
+                                ui.label(
+                                    RichText::new(format!("account={acct}"))
+                                        .color(theme::MUTED)
+                                        .small(),
+                                );
+                            }
+                            if let Some(exp) = status.lease_expires_at_unix {
+                                let countdown = format_lease_countdown(exp, unix_now_secs());
+                                let lease_tone =
+                                    if countdown == "Expired" || countdown == "< 1m" {
+                                        Tone::Warn
+                                    } else {
+                                        Tone::Info
+                                    };
+                                let lease_label = if status.lease_renewals > 0 {
+                                    format!("Lease: {countdown} (renewed #{})", status.lease_renewals)
+                                } else {
+                                    format!("Lease: {countdown}")
+                                };
+                                theme::badge(ui, &lease_label, lease_tone);
+                            }
+                        } else if self.enrollment_mode == EnrollmentMode::CommunityAutoEnroll {
+                            if self.account_edit.trim().is_empty() || self.password_edit.is_empty() {
+                                theme::badge(ui, "Sign-In Needed", Tone::Muted);
+                                ui.label(
+                                    RichText::new(
+                                        "Enter your realm account and password to auto-enroll on start.",
+                                    )
+                                    .color(theme::MUTED)
+                                    .small(),
+                                );
+                            } else {
+                                theme::badge(ui, "Ready to Enroll", Tone::Info);
+                                ui.label(
+                                    RichText::new("Will enroll over QUIC when hosting starts.")
+                                        .color(theme::MUTED)
+                                        .small(),
+                                );
+                            }
                         } else {
                             match &self.bundle_preview {
                                 Some(Ok((node_id, gsid, fp))) => {
@@ -1125,5 +1297,95 @@ mod tests {
         }
         app.spawn_identity_refresh();
         assert!(!app.identity_checking);
+    }
+
+    #[test]
+    fn enrollment_mode_defaults_renders_both_modes_and_wires_start_params() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ca_path = tmp.path().join("realm-ca.pem");
+        std::fs::write(&ca_path, b"-----BEGIN CERTIFICATE-----\nTEST\n-----END CERTIFICATE-----\n")
+            .unwrap();
+        let cookie_path = tmp.path().join("cookie.bin");
+        let brand = Brand::embedded().unwrap();
+        let pin_hex = "ab".repeat(32);
+
+        let cli = CliArgs {
+            data_dir: Some(tmp.path().join("data")),
+            account: Some("host-user".to_owned()),
+            realm_host: Some("realm.example.test".to_owned()),
+            realm_port: Some(6115),
+            realm_ca: Some(ca_path),
+            realm_spki_pin: vec![pin_hex],
+            cookie_path: Some(cookie_path.clone()),
+            ..CliArgs::default()
+        };
+        let mut app = NodeHostApp::new(brand.clone(), &cli).unwrap();
+        assert_eq!(app.enrollment_mode, EnrollmentMode::CommunityAutoEnroll);
+        assert_eq!(app.account_edit, "host-user");
+        assert!(app.password_edit.is_empty());
+
+        assert!(app.build_start_params(app.discovered.clone()).is_err());
+
+        app.password_edit = Zeroizing::new("pw-test".to_owned());
+        let params = app.build_start_params(app.discovered.clone()).unwrap();
+        assert_eq!(params.enrollment_mode, EnrollmentMode::CommunityAutoEnroll);
+        let creds = params.credentials.as_ref().unwrap();
+        assert_eq!(creds.account, "host-user");
+        assert_eq!(creds.password.as_str(), "pw-test");
+        assert_eq!(
+            params.realm.as_ref().map(|r| (r.host.as_str(), r.port)),
+            Some(("realm.example.test", Some(6115)))
+        );
+        assert!(params.realm_ca_pem_override.is_some());
+        assert_eq!(params.spki_pins_override, vec![[0xab; 32]]);
+        assert_eq!(params.cookie_inputs.cookie_path, Some(cookie_path));
+
+        {
+            let handle = app.supervisor.status_handle();
+            let mut guard = handle.lock().unwrap();
+            guard.state = NodeState::Running;
+            guard.node_id = Some("node-alpha".to_owned());
+            guard.gsid = Some(77);
+            guard.enrolled_account = Some("host-user".to_owned());
+            guard.lease_expires_at_unix = Some(unix_now_secs() + 3600);
+        }
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| app.update(ui.ctx()));
+        output.textures_delta.clear();
+
+        let bundle_cli = CliArgs {
+            data_dir: Some(tmp.path().join("data-bundle")),
+            bundle: Some(tmp.path().join("node.bundle")),
+            ..CliArgs::default()
+        };
+        let mut bundle_app = NodeHostApp::new(brand, &bundle_cli).unwrap();
+        assert_eq!(bundle_app.enrollment_mode, EnrollmentMode::BundleFile);
+        let bundle_params = bundle_app.build_start_params(bundle_app.discovered.clone()).unwrap();
+        assert_eq!(bundle_params.enrollment_mode, EnrollmentMode::BundleFile);
+        assert!(bundle_params.credentials.is_none());
+        let mut bundle_out = ctx.run_ui(egui::RawInput::default(), |ui| bundle_app.update(ui.ctx()));
+        bundle_out.textures_delta.clear();
+    }
+
+    #[test]
+    fn build_start_params_wires_custom_password_env_scrubbing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let brand = Brand::embedded().unwrap();
+        let env_var = "CUSTOM_GUI_PW";
+        let cli = CliArgs {
+            data_dir: Some(tmp.path().join("data")),
+            account: Some("host-user".to_owned()),
+            password_env: env_var.to_owned(),
+            realm_host: Some("[::1]:6115".to_owned()),
+            ..CliArgs::default()
+        };
+        let mut app = NodeHostApp::new(brand, &cli).unwrap();
+        app.password_edit = Zeroizing::new("pw-test".to_owned());
+        let params = app.build_start_params(app.discovered.clone()).unwrap();
+        assert_eq!(params.scrub_env_vars, vec!["CUSTOM_GUI_PW".to_owned()]);
+        assert_eq!(
+            params.realm.as_ref().map(|r| (r.host.as_str(), r.port)),
+            Some(("::1", Some(6115)))
+        );
     }
 }

@@ -15,8 +15,8 @@ use launcher_core::types::{
     InstallMode, InstallRequest, Options, PrefixSetupRequest, RunnerChoice, Settings,
 };
 use node_supervisor::{
-    DiscoveryOverrides, NodeConfig, NodeSupervisor, ReachabilityReport, ReachabilityStatus,
-    StartParams, DEFAULT_LISTEN_PORT,
+    CookieProofInputs, DiscoveryOverrides, EnrollmentCredentials, EnrollmentMode, NodeConfig,
+    NodeSupervisor, ReachabilityReport, ReachabilityStatus, StartParams, DEFAULT_LISTEN_PORT,
 };
 
 use crate::assets::{self, BrandTextures, EmbeddedBrandAssets};
@@ -263,49 +263,101 @@ impl LauncherApp {
         }
     }
 
+    fn build_host_start_params(&self) -> std::result::Result<StartParams, String> {
+        let host_settings = self.model.host.draft_settings(&self.model.settings.host_node)?;
+        let mut config = NodeConfig::from(&host_settings);
+        let install_dir = self
+            .model
+            .status
+            .as_ref()
+            .map(|s| s.install_dir.clone())
+            .or_else(|| self.model.settings.install_dir.clone());
+        let d2r_dir = self
+            .model
+            .status
+            .as_ref()
+            .and_then(|s| s.d2r.as_ref())
+            .map(|d| d.path.clone())
+            .or_else(|| self.model.settings.game_dir.clone());
+        let overrides = DiscoveryOverrides {
+            data_dir: Some(self.model.data_dir.clone()),
+            install_dir: install_dir.clone(),
+            d2r_dir: d2r_dir.clone(),
+            mods_dir: None,
+        };
+        let discovered = node_supervisor::discover(&self.model.brand, &overrides)
+            .map_err(|err| format!("Could not prepare hosted node: {err}"))?;
+
+        let enrollment_mode = self.model.host.enrollment_mode;
+        let credentials = match enrollment_mode {
+            EnrollmentMode::CommunityAutoEnroll => {
+                config.bundle_path = None;
+                let account = self.model.host.account.trim();
+                let password = self.model.host.password.as_str();
+                (!account.is_empty() || !password.is_empty())
+                    .then(|| EnrollmentCredentials::new(account, password))
+            }
+            EnrollmentMode::BundleFile => None,
+        };
+
+        let mut params = StartParams::new(config, discovered);
+        params.enrollment_mode = enrollment_mode;
+        params.credentials = credentials;
+        if params.realm.is_none() {
+            params.realm = self.model.brand.realm.clone();
+        }
+        if install_dir.is_some() {
+            params.install_dir = install_dir;
+        }
+        let wine_prefix = self
+            .model
+            .settings
+            .prefix
+            .clone()
+            .or_else(|| {
+                d2r_dir.as_deref().and_then(|dir| {
+                    worker::resolve_prefix(&self.model.settings, &self.model.detection, dir)
+                })
+            })
+            .or(params.cookie_inputs.wine_prefix);
+        params.cookie_inputs = CookieProofInputs {
+            cookie_path: self
+                .model
+                .settings
+                .cookie_path
+                .clone()
+                .or(params.cookie_inputs.cookie_path),
+            machine_guid: self
+                .model
+                .settings
+                .machine_guid
+                .clone()
+                .or(params.cookie_inputs.machine_guid),
+            volume_serial: self
+                .model
+                .settings
+                .volume_serial
+                .clone()
+                .or(params.cookie_inputs.volume_serial),
+            wine_prefix,
+            d2r_dir: d2r_dir.or(params.cookie_inputs.d2r_dir),
+        };
+        Ok(params)
+    }
+
     fn start_host_node(&mut self) {
         if self.model.host_start_blocked().is_some() || self.node_supervisor.is_active() {
             return;
         }
-        let host_settings = match self.model.host.draft_settings(&self.model.settings.host_node) {
-            Ok(s) => s,
+        let params = match self.build_host_start_params() {
+            Ok(p) => p,
             Err(err) => {
                 self.model.host.notice = Some(err.clone());
                 self.model.push_log(Tone::Error, err);
                 return;
             }
         };
-        let config = NodeConfig::from(&host_settings);
-        let overrides = DiscoveryOverrides {
-            data_dir: Some(self.model.data_dir.clone()),
-            install_dir: self
-                .model
-                .status
-                .as_ref()
-                .map(|s| s.install_dir.clone())
-                .or_else(|| self.model.settings.install_dir.clone()),
-            d2r_dir: self
-                .model
-                .status
-                .as_ref()
-                .and_then(|s| s.d2r.as_ref())
-                .map(|d| d.path.clone())
-                .or_else(|| self.model.settings.game_dir.clone()),
-            mods_dir: None,
-        };
-        let discovered = match node_supervisor::discover(&self.model.brand, &overrides) {
-            Ok(d) => d,
-            Err(err) => {
-                let msg = format!("Could not prepare hosted node: {err}");
-                self.model.host.notice = Some(msg.clone());
-                self.model.push_log(Tone::Error, msg);
-                return;
-            }
-        };
-        match self
-            .node_supervisor
-            .start(StartParams::new(config, discovered))
-        {
+        match self.node_supervisor.start(params) {
             Ok(()) => {
                 self.node_was_active = true;
                 self.model.host.notice = None;
@@ -428,6 +480,7 @@ impl LauncherApp {
                 };
                 if let Some(path) = picked {
                     self.model.host.bundle_path_text = path.display().to_string();
+                    self.model.host.set_enrollment_mode(EnrollmentMode::BundleFile);
                 }
             }
         }
@@ -2593,5 +2646,99 @@ mod tests {
         assert!(h.m().host.notice.is_some());
         h.app.poll();
         assert!(h.m().host.notice.is_some());
+    }
+
+    #[test]
+    fn build_host_start_params_wires_community_bundle_realm_and_cookie_inputs() {
+        let mut h = Harness::with_realm();
+        h.app.model.settings.cookie_path = Some(PathBuf::from("/opt/pfx/cookie.bin"));
+        h.app.model.settings.machine_guid =
+            Some("00112233-4455-6677-8899-aabbccddeeff".into());
+        h.app.model.settings.volume_serial = Some("DEADBEEF".into());
+        h.app.model.settings.prefix = Some(PathBuf::from("/opt/pfx"));
+        h.app.model.host.bundle_path_text = "/tmp/saved-operator.bundle".into();
+        h.app
+            .model
+            .host
+            .set_enrollment_mode(EnrollmentMode::CommunityAutoEnroll);
+
+        let empty_params = h.app.build_host_start_params().unwrap();
+        assert_eq!(
+            empty_params.enrollment_mode,
+            EnrollmentMode::CommunityAutoEnroll
+        );
+        assert_eq!(empty_params.config.bundle_path, None);
+        assert!(empty_params.credentials.is_none());
+        assert_eq!(
+            empty_params.realm.as_ref().map(|r| r.host.as_str()),
+            Some("realm.example.invalid")
+        );
+        assert_eq!(
+            empty_params.install_dir,
+            Some(PathBuf::from("/games/example"))
+        );
+        assert_eq!(
+            empty_params.cookie_inputs.cookie_path,
+            Some(PathBuf::from("/opt/pfx/cookie.bin"))
+        );
+        assert_eq!(
+            empty_params.cookie_inputs.machine_guid.as_deref(),
+            Some("00112233-4455-6677-8899-aabbccddeeff")
+        );
+        assert_eq!(
+            empty_params.cookie_inputs.volume_serial.as_deref(),
+            Some("DEADBEEF")
+        );
+        assert_eq!(
+            empty_params.cookie_inputs.wine_prefix,
+            Some(PathBuf::from("/opt/pfx"))
+        );
+        assert_eq!(
+            empty_params.cookie_inputs.d2r_dir,
+            Some(PathBuf::from("/d2r"))
+        );
+
+        let sample_pw = "My-Example-Fixture-Pass-123!";
+        h.app.model.host.account = "  player-one  ".into();
+        h.app.model.host.password = node_supervisor::Zeroizing::new(sample_pw.into());
+
+        let community_params = h.app.build_host_start_params().unwrap();
+        assert_eq!(
+            community_params.enrollment_mode,
+            EnrollmentMode::CommunityAutoEnroll
+        );
+        assert_eq!(community_params.config.bundle_path, None);
+        let creds = community_params.credentials.as_ref().unwrap();
+        assert_eq!(creds.account, "player-one");
+        assert_eq!(creds.password.as_str(), sample_pw);
+        let dbg = format!("{community_params:?}");
+        assert!(!dbg.contains(sample_pw), "{dbg}");
+        assert!(!dbg.contains("00112233-4455-6677-8899-aabbccddeeff"), "{dbg}");
+        assert!(!dbg.contains("DEADBEEF"), "{dbg}");
+
+        h.app
+            .model
+            .host
+            .set_enrollment_mode(EnrollmentMode::BundleFile);
+        let bundle_params = h.app.build_host_start_params().unwrap();
+        assert_eq!(bundle_params.enrollment_mode, EnrollmentMode::BundleFile);
+        assert_eq!(
+            bundle_params.config.bundle_path,
+            Some(PathBuf::from("/tmp/saved-operator.bundle"))
+        );
+        assert!(bundle_params.credentials.is_none());
+
+        let host_settings = h
+            .app
+            .model
+            .host
+            .draft_settings(&h.app.model.settings.host_node)
+            .unwrap();
+        h.act(Action::HostSaveSettings(host_settings));
+        assert_eq!(h.m().host.account, "  player-one  ");
+        assert_eq!(h.m().host.password.as_str(), sample_pw);
+        let saved_json =
+            serde_json::to_string(h.state.lock().unwrap().saved_settings.last().unwrap()).unwrap();
+        assert!(!saved_json.contains(sample_pw), "{saved_json}");
     }
 }

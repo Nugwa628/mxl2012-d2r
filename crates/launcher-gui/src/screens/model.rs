@@ -12,8 +12,8 @@ use launcher_core::types::{
     Status, TransportVia,
 };
 use node_supervisor::{
-    NodeStatus, DEFAULT_GAME_SLOTS, DEFAULT_LISTEN_PORT, DEFAULT_MAX_SEATS, MAX_GAME_SLOTS,
-    MAX_SEATS, MIN_GAME_SLOTS, MIN_SEATS,
+    EnrollmentMode, NodeStatus, Zeroizing, DEFAULT_GAME_SLOTS, DEFAULT_LISTEN_PORT,
+    DEFAULT_MAX_SEATS, MAX_GAME_SLOTS, MAX_SEATS, MIN_GAME_SLOTS, MIN_SEATS,
 };
 
 use crate::theme::Tone;
@@ -50,8 +50,11 @@ pub enum PendingAfterDrain {
     Uninstall,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct HostUiState {
+    pub enrollment_mode: EnrollmentMode,
+    pub account: String,
+    pub password: Zeroizing<String>,
     pub region: String,
     pub label: String,
     pub max_seats: u16,
@@ -64,11 +67,37 @@ pub struct HostUiState {
     pub reachability_probing: bool,
     pub closing_after_drain: bool,
     pub pending_after_drain: Option<PendingAfterDrain>,
+    enrollment_mode_user_selected: bool,
+}
+
+impl std::fmt::Debug for HostUiState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HostUiState")
+            .field("enrollment_mode", &self.enrollment_mode)
+            .field("account", &self.account)
+            .field("password", &"<redacted>")
+            .field("region", &self.region)
+            .field("label", &self.label)
+            .field("max_seats", &self.max_seats)
+            .field("game_slots", &self.game_slots)
+            .field("listen_port_text", &self.listen_port_text)
+            .field("auto_start", &self.auto_start)
+            .field("bundle_path_text", &self.bundle_path_text)
+            .field("status", &self.status)
+            .field("notice", &self.notice)
+            .field("reachability_probing", &self.reachability_probing)
+            .field("closing_after_drain", &self.closing_after_drain)
+            .field("pending_after_drain", &self.pending_after_drain)
+            .finish()
+    }
 }
 
 impl Default for HostUiState {
     fn default() -> Self {
         Self {
+            enrollment_mode: EnrollmentMode::CommunityAutoEnroll,
+            account: String::new(),
+            password: Zeroizing::new(String::new()),
             region: String::new(),
             label: String::new(),
             max_seats: DEFAULT_MAX_SEATS,
@@ -81,11 +110,24 @@ impl Default for HostUiState {
             reachability_probing: false,
             closing_after_drain: false,
             pending_after_drain: None,
+            enrollment_mode_user_selected: false,
         }
     }
 }
 
 impl HostUiState {
+    pub fn default_enrollment_mode(bundle_path: Option<&std::path::Path>) -> EnrollmentMode {
+        match bundle_path {
+            Some(path) if !path.to_string_lossy().trim().is_empty() => EnrollmentMode::BundleFile,
+            _ => EnrollmentMode::CommunityAutoEnroll,
+        }
+    }
+
+    pub fn set_enrollment_mode(&mut self, mode: EnrollmentMode) {
+        self.enrollment_mode = mode;
+        self.enrollment_mode_user_selected = true;
+    }
+
     pub fn sync_from_settings(&mut self, settings: &HostNodeSettings) {
         self.region = settings.region.clone();
         self.label = settings.label.clone();
@@ -98,6 +140,9 @@ impl HostUiState {
             .as_ref()
             .map(|p| p.display().to_string())
             .unwrap_or_default();
+        if !self.enrollment_mode_user_selected {
+            self.enrollment_mode = Self::default_enrollment_mode(settings.bundle_path.as_deref());
+        }
     }
 
     pub fn parsed_listen_port(&self) -> Option<u16> {
@@ -1107,5 +1152,67 @@ mod tests {
         model.host.pending_after_drain = None;
         assert!(!model.is_busy());
         assert_eq!(model.busy_reason(), None);
+    }
+
+    #[test]
+    fn host_ui_state_debug_redacts_password_and_draft_settings_never_serializes_it() {
+        let sample_pw = "Ex4mpl3-Host-Fixture-99!";
+        let host = HostUiState {
+            account: "player-one".into(),
+            password: Zeroizing::new(sample_pw.into()),
+            region: "us-west".into(),
+            label: "My Home Server".into(),
+            ..Default::default()
+        };
+
+        let dbg = format!("{host:?}");
+        assert!(dbg.contains("<redacted>"), "{dbg}");
+        assert!(!dbg.contains(sample_pw), "{dbg}");
+
+        let draft = host.draft_settings(&HostNodeSettings::default()).unwrap();
+        let json = serde_json::to_string(&draft).unwrap();
+        assert!(!json.contains(sample_pw), "{json}");
+        assert!(!json.contains("player-one"), "{json}");
+        assert!(!json.contains("password"), "{json}");
+    }
+
+    #[test]
+    fn host_ui_state_enrollment_mode_defaults_from_bundle_path_and_preserves_credentials() {
+        let mut host = HostUiState::default();
+        assert_eq!(host.enrollment_mode, EnrollmentMode::CommunityAutoEnroll);
+
+        host.account = "player-one".into();
+        host.password = Zeroizing::new("in-memory-secret".into());
+
+        host.sync_from_settings(&HostNodeSettings {
+            bundle_path: Some(PathBuf::from("   ")),
+            ..Default::default()
+        });
+        assert_eq!(host.enrollment_mode, EnrollmentMode::CommunityAutoEnroll);
+        assert_eq!(host.account, "player-one");
+        assert_eq!(host.password.as_str(), "in-memory-secret");
+
+        host.sync_from_settings(&HostNodeSettings {
+            bundle_path: Some(PathBuf::from("/tmp/node.bundle")),
+            ..Default::default()
+        });
+        assert_eq!(host.enrollment_mode, EnrollmentMode::BundleFile);
+        assert_eq!(host.account, "player-one");
+        assert_eq!(host.password.as_str(), "in-memory-secret");
+
+        host.sync_from_settings(&HostNodeSettings {
+            bundle_path: None,
+            ..Default::default()
+        });
+        assert_eq!(host.enrollment_mode, EnrollmentMode::CommunityAutoEnroll);
+
+        host.set_enrollment_mode(EnrollmentMode::CommunityAutoEnroll);
+        host.sync_from_settings(&HostNodeSettings {
+            bundle_path: Some(PathBuf::from("/tmp/node.bundle")),
+            ..Default::default()
+        });
+        assert_eq!(host.enrollment_mode, EnrollmentMode::CommunityAutoEnroll);
+        assert_eq!(host.account, "player-one");
+        assert_eq!(host.password.as_str(), "in-memory-secret");
     }
 }

@@ -1,18 +1,31 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use clap::Parser;
 use launcher_core::types::HostNodeSettings;
-use node_host::cli::{should_attach_console, CliArgs};
-use node_supervisor::{DiscoveryOverrides, NodeConfig, DEFAULT_GAME_SLOTS, DEFAULT_LISTEN_PORT, DEFAULT_MAX_SEATS};
+use node_host::cli::{
+    parse_sha256_hex, should_attach_console, CliArgs, DEFAULT_PASSWORD_ENV,
+};
+use node_supervisor::{
+    DiscoveryOverrides, EnrollmentMode, NodeConfig, DEFAULT_GAME_SLOTS, DEFAULT_LISTEN_PORT,
+    DEFAULT_MAX_SEATS,
+};
 
 #[test]
 fn parses_defaults_without_flags() {
     let cli = CliArgs::try_parse_from(["node-host"]).unwrap();
     assert!(!cli.headless);
     assert_eq!(cli.bundle, None);
+    assert_eq!(cli.account, None);
+    assert_eq!(cli.password_env, DEFAULT_PASSWORD_ENV);
+    assert!(!cli.password_stdin);
+    assert_eq!(cli.realm_host, None);
+    assert_eq!(cli.realm_port, None);
+    assert_eq!(cli.realm_ca, None);
+    assert!(cli.realm_spki_pin.is_empty());
+    assert_eq!(cli.cookie_path, None);
     assert_eq!(cli.region, None);
     assert_eq!(cli.label, None);
     assert_eq!(cli.port, None);
@@ -24,6 +37,176 @@ fn parses_defaults_without_flags() {
     assert_eq!(cli.data_dir, None);
     assert_eq!(cli.brand, None);
     assert!(cli.validate().is_ok());
+}
+
+#[test]
+fn parses_community_auto_enroll_flags_and_defaults() {
+    let cli_custom = CliArgs::try_parse_from([
+        "node-host",
+        "--headless",
+        "--account",
+        "myuser",
+        "--password-env",
+        "CUSTOM_PW_VAR",
+    ])
+    .unwrap();
+    assert!(cli_custom.headless);
+    assert_eq!(cli_custom.account.as_deref(), Some("myuser"));
+    assert_eq!(cli_custom.password_env, "CUSTOM_PW_VAR");
+    assert!(!cli_custom.password_stdin);
+    assert_eq!(
+        cli_custom.resolve_enrollment_mode(Some(Path::new("/saved/node.bundle"))),
+        EnrollmentMode::CommunityAutoEnroll
+    );
+    assert!(cli_custom.validate().is_ok());
+
+    let cli_default_env =
+        CliArgs::try_parse_from(["node-host", "--headless", "--account", "myuser"]).unwrap();
+    assert_eq!(cli_default_env.account.as_deref(), Some("myuser"));
+    assert_eq!(cli_default_env.password_env, DEFAULT_PASSWORD_ENV);
+    assert!(!cli_default_env.password_stdin);
+    assert!(cli_default_env.validate().is_ok());
+
+    let cli_stdin = CliArgs::try_parse_from([
+        "node-host",
+        "--headless",
+        "--account",
+        "myuser",
+        "--password-stdin",
+        "--realm-host",
+        "realm.example.test",
+        "--realm-port",
+        "6112",
+        "--realm-ca",
+        "/etc/realm/ca.pem",
+        "--cookie-path",
+        "/var/lib/d2r/cookie.bin",
+    ])
+    .unwrap();
+    assert!(cli_stdin.password_stdin);
+    assert_eq!(cli_stdin.realm_host.as_deref(), Some("realm.example.test"));
+    assert_eq!(cli_stdin.realm_port, Some(6112));
+    assert_eq!(cli_stdin.realm_ca, Some(PathBuf::from("/etc/realm/ca.pem")));
+    assert_eq!(
+        cli_stdin.cookie_path,
+        Some(PathBuf::from("/var/lib/d2r/cookie.bin"))
+    );
+    assert!(cli_stdin.validate().is_ok());
+}
+
+#[test]
+fn rejects_plaintext_password_cli_flag() {
+    assert!(
+        CliArgs::try_parse_from(["node-host", "--headless", "--account", "myuser", "--password", "secret"])
+            .is_err(),
+        "plaintext --password flag must be rejected by clap"
+    );
+    assert!(
+        CliArgs::try_parse_from(["node-host", "--password=secret"]).is_err(),
+        "plaintext --password=<val> flag must be rejected by clap"
+    );
+}
+
+#[test]
+fn bundle_and_account_modes_resolve_and_reject_conflict() {
+    let bundle_cli =
+        CliArgs::try_parse_from(["node-host", "--bundle", "/path/to/node.bundle"]).unwrap();
+    assert_eq!(bundle_cli.bundle, Some(PathBuf::from("/path/to/node.bundle")));
+    assert_eq!(
+        bundle_cli.resolve_enrollment_mode(None),
+        EnrollmentMode::BundleFile
+    );
+    assert!(bundle_cli.validate().is_ok());
+
+    assert!(
+        CliArgs::try_parse_from([
+            "node-host",
+            "--bundle",
+            "/path/to/node.bundle",
+            "--account",
+            "myuser",
+        ])
+        .is_err(),
+        "--bundle and --account must not be accepted together"
+    );
+
+    let conflict_struct = CliArgs {
+        bundle: Some(PathBuf::from("/path/to/node.bundle")),
+        account: Some("myuser".to_owned()),
+        ..CliArgs::default()
+    };
+    assert!(conflict_struct.validate().is_err());
+
+    let empty = CliArgs::default();
+    assert_eq!(
+        empty.resolve_enrollment_mode(None),
+        EnrollmentMode::CommunityAutoEnroll
+    );
+    assert_eq!(
+        empty.resolve_enrollment_mode(Some(Path::new("/saved/node.bundle"))),
+        EnrollmentMode::BundleFile
+    );
+}
+
+#[test]
+fn validates_realm_spki_pin_realm_port_and_password_env() {
+    let valid_pin_a = "0123456789abcdef".repeat(4);
+    let valid_pin_b = "ABCDEF0123456789".repeat(4);
+    let cli = CliArgs::try_parse_from([
+        "node-host",
+        "--account",
+        "myuser",
+        "--realm-spki-pin",
+        &valid_pin_a,
+        "--realm-spki-pin",
+        &valid_pin_b,
+    ])
+    .unwrap();
+    assert_eq!(cli.realm_spki_pin.len(), 2);
+    assert!(cli.validate().is_ok());
+    assert_eq!(parse_sha256_hex(&valid_pin_a).unwrap()[0], 0x01);
+    assert_eq!(parse_sha256_hex(&valid_pin_b).unwrap()[0], 0xab);
+
+    for bad_pin in [
+        "short",
+        &"zz".repeat(32),
+        &"ab".repeat(31),
+        &"ab".repeat(33),
+    ] {
+        let bad_cli = CliArgs::try_parse_from([
+            "node-host",
+            "--account",
+            "myuser",
+            "--realm-spki-pin",
+            bad_pin,
+        ])
+        .unwrap();
+        assert!(
+            bad_cli.validate().is_err(),
+            "expected --realm-spki-pin {bad_pin:?} to be rejected"
+        );
+    }
+
+    assert!(CliArgs::try_parse_from(["node-host", "--realm-port", "0"]).is_err());
+    assert!(CliArgs::try_parse_from(["node-host", "--realm-port", "65536"]).is_err());
+    assert!(CliArgs {
+        realm_port: Some(0),
+        ..CliArgs::default()
+    }
+    .validate()
+    .is_err());
+    assert!(CliArgs {
+        password_env: String::new(),
+        ..CliArgs::default()
+    }
+    .validate()
+    .is_err());
+    assert!(CliArgs {
+        password_env: "BAD=NAME".to_owned(),
+        ..CliArgs::default()
+    }
+    .validate()
+    .is_err());
 }
 
 #[test]
@@ -216,6 +399,14 @@ fn binary_help_and_invalid_flag_execution() {
     for expected in [
         "--headless",
         "--bundle",
+        "--account",
+        "--password-env",
+        "--password-stdin",
+        "--realm-host",
+        "--realm-port",
+        "--realm-ca",
+        "--realm-spki-pin",
+        "--cookie-path",
         "--region",
         "--label",
         "--port",
@@ -235,4 +426,42 @@ fn binary_help_and_invalid_flag_execution() {
 
     let bad_seats = Command::new(bin).args(["--max-seats", "4"]).output().unwrap();
     assert!(!bad_seats.status.success(), "--max-seats 4 must exit non-zero");
+
+    let bad_password = Command::new(bin)
+        .args(["--headless", "--account", "myuser", "--password", "secret"])
+        .output()
+        .unwrap();
+    assert!(
+        !bad_password.status.success(),
+        "--password must be rejected and exit non-zero"
+    );
+
+    let tmp = tempfile::tempdir().unwrap();
+    let missing_creds = Command::new(bin)
+        .args(["--headless", "--data-dir"])
+        .arg(tmp.path().join("data"))
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    assert!(!missing_creds.status.success());
+    let missing_stderr = String::from_utf8_lossy(&missing_creds.stderr);
+    assert!(
+        missing_stderr.contains("--account") && missing_stderr.contains("--bundle"),
+        "expected guidance for --account / --bundle, got: {missing_stderr}"
+    );
+
+    let missing_pw = Command::new(bin)
+        .args(["--headless", "--account", "myuser", "--data-dir"])
+        .arg(tmp.path().join("data"))
+        .env_remove(DEFAULT_PASSWORD_ENV)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    assert!(!missing_pw.status.success());
+    let missing_pw_stderr = String::from_utf8_lossy(&missing_pw.stderr);
+    assert!(
+        missing_pw_stderr.contains(DEFAULT_PASSWORD_ENV)
+            && missing_pw_stderr.contains("--password-stdin"),
+        "expected password env/stdin guidance, got: {missing_pw_stderr}"
+    );
 }

@@ -1,13 +1,16 @@
+use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use launcher_core::brand::Brand;
 use launcher_core::types::HostNodeSettings;
+use node_supervisor::supervisor::format_lease_countdown;
 use node_supervisor::{
-    discover, probe_reachability, LogEntry, LogStream, NodeConfig, NodeState, NodeSupervisor,
-    StartParams, DEFAULT_DRAIN_TIMEOUT, DEFAULT_LISTEN_PORT,
+    discover, probe_reachability, DiscoveredPaths, EnrollmentCredentials, EnrollmentMode, LogEntry,
+    LogStream, NodeConfig, NodeState, NodeStatus, NodeSupervisor, StartParams, Zeroizing,
+    DEFAULT_DRAIN_TIMEOUT, DEFAULT_LISTEN_PORT,
 };
 
 use crate::cli::CliArgs;
@@ -142,6 +145,198 @@ fn drain_logs(supervisor: &NodeSupervisor) {
     }
 }
 
+fn unix_now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+fn read_password_line<R: BufRead>(mut reader: R) -> Result<Zeroizing<String>, String> {
+    let mut line = Zeroizing::new(String::new());
+    reader
+        .read_line(&mut line)
+        .map_err(|e| format!("failed to read realm password from stdin: {e}"))?;
+    while line.ends_with(['\n', '\r']) {
+        line.pop();
+    }
+    if line.is_empty() {
+        return Err("realm password from stdin is empty".to_owned());
+    }
+    Ok(line)
+}
+
+#[cfg(unix)]
+fn prompt_password_no_echo(password_env: &str) -> Result<Zeroizing<String>, String> {
+    struct EchoRestoreGuard {
+        orig: libc::termios,
+    }
+    impl Drop for EchoRestoreGuard {
+        fn drop(&mut self) {
+            // SAFETY: restores the saved termios flags on STDIN_FILENO.
+            unsafe {
+                libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &self.orig);
+            }
+        }
+    }
+
+    let mut orig: libc::termios = unsafe { std::mem::zeroed() };
+    if unsafe { libc::tcgetattr(libc::STDIN_FILENO, &mut orig) } != 0 {
+        return Err(format!(
+            "cannot disable terminal echo for password prompt; set {password_env} or pass --password-stdin"
+        ));
+    }
+    let mut no_echo = orig;
+    no_echo.c_lflag &= !libc::ECHO;
+    if unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &no_echo) } != 0 {
+        return Err(format!(
+            "cannot disable terminal echo for password prompt; set {password_env} or pass --password-stdin"
+        ));
+    }
+    let _restore = EchoRestoreGuard { orig };
+
+    let mut stderr = io::stderr();
+    let _ = write!(stderr, "Realm password: ");
+    let _ = stderr.flush();
+    let res = read_password_line(io::stdin().lock());
+    let _ = writeln!(stderr);
+    res
+}
+
+#[cfg(windows)]
+fn prompt_password_no_echo(password_env: &str) -> Result<Zeroizing<String>, String> {
+    use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Console::{
+        GetConsoleMode, GetStdHandle, SetConsoleMode, ENABLE_ECHO_INPUT, STD_INPUT_HANDLE,
+    };
+
+    struct EchoRestoreGuard {
+        handle: HANDLE,
+        orig_mode: u32,
+    }
+    impl Drop for EchoRestoreGuard {
+        fn drop(&mut self) {
+            // SAFETY: restores the saved console input mode on the stdin handle.
+            unsafe {
+                SetConsoleMode(self.handle, self.orig_mode);
+            }
+        }
+    }
+
+    let handle = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
+    if handle.is_null() || handle == INVALID_HANDLE_VALUE {
+        return Err(format!(
+            "cannot disable console echo for password prompt; set {password_env} or pass --password-stdin"
+        ));
+    }
+    let mut orig_mode: u32 = 0;
+    if unsafe { GetConsoleMode(handle, &mut orig_mode) } == 0 {
+        return Err(format!(
+            "cannot disable console echo for password prompt; set {password_env} or pass --password-stdin"
+        ));
+    }
+    if unsafe { SetConsoleMode(handle, orig_mode & !ENABLE_ECHO_INPUT) } == 0 {
+        return Err(format!(
+            "cannot disable console echo for password prompt; set {password_env} or pass --password-stdin"
+        ));
+    }
+    let _restore = EchoRestoreGuard { handle, orig_mode };
+
+    let mut stderr = io::stderr();
+    let _ = write!(stderr, "Realm password: ");
+    let _ = stderr.flush();
+    let res = read_password_line(io::stdin().lock());
+    let _ = writeln!(stderr);
+    res
+}
+
+#[cfg(not(any(unix, windows)))]
+fn prompt_password_no_echo(password_env: &str) -> Result<Zeroizing<String>, String> {
+    Err(format!(
+        "interactive password prompt without echo is unsupported on this platform; set {password_env} or pass --password-stdin"
+    ))
+}
+
+fn resolve_password_with<R, FEnv, FPrompt>(
+    cli: &CliArgs,
+    stdin_reader: R,
+    stdin_is_tty: bool,
+    get_env: FEnv,
+    prompt_tty: FPrompt,
+) -> Result<Zeroizing<String>, String>
+where
+    R: BufRead,
+    FEnv: FnOnce(&str) -> Option<String>,
+    FPrompt: FnOnce(&str) -> Result<Zeroizing<String>, String>,
+{
+    if cli.password_stdin {
+        return read_password_line(stdin_reader);
+    }
+    if let Some(val) = get_env(&cli.password_env) {
+        let pw = Zeroizing::new(val);
+        if !pw.is_empty() {
+            return Ok(pw);
+        }
+    }
+    if stdin_is_tty {
+        return prompt_tty(&cli.password_env);
+    }
+    Err(format!(
+        "Realm password required: set {} or pass --password-stdin (never pass passwords as CLI flags)",
+        cli.password_env
+    ))
+}
+
+fn resolve_password(cli: &CliArgs) -> Result<Zeroizing<String>, String> {
+    let stdin_is_tty = io::stdin().is_terminal();
+    resolve_password_with(
+        cli,
+        io::stdin().lock(),
+        stdin_is_tty,
+        |var| std::env::var(var).ok(),
+        prompt_password_no_echo,
+    )
+}
+
+type AnnouncedEnrollment = (Option<String>, Option<u32>, Option<u64>, u32);
+
+fn format_enrollment_status(status: &NodeStatus, now_unix: u64) -> Option<String> {
+    let (node_id, gsid) = (status.node_id.as_deref()?, status.gsid?);
+    let mut parts = vec![format!("node_id={node_id}"), format!("gsid={gsid}")];
+    if let Some(acct) = status.enrolled_account.as_deref() {
+        parts.push(format!("account={acct}"));
+    }
+    if let Some(exp) = status.lease_expires_at_unix {
+        let countdown = format_lease_countdown(exp, now_unix);
+        if status.lease_renewals > 0 {
+            parts.push(format!(
+                "lease_expires_in={countdown} (renewed #{})",
+                status.lease_renewals
+            ));
+        } else {
+            parts.push(format!("lease_expires_in={countdown}"));
+        }
+    }
+    Some(format!("[node] Enrolled: {}", parts.join("  ")))
+}
+
+fn maybe_report_enrollment(status: &NodeStatus, last: &mut Option<AnnouncedEnrollment>) {
+    if status.node_id.is_none() || status.gsid.is_none() {
+        return;
+    }
+    let key = (
+        status.node_id.clone(),
+        status.gsid,
+        status.lease_expires_at_unix,
+        status.lease_renewals,
+    );
+    if last.as_ref() != Some(&key) {
+        if let Some(line) = format_enrollment_status(status, unix_now_secs()) {
+            eprintln!("{line}");
+        }
+        *last = Some(key);
+    }
+}
+
 fn format_opt_path(path: Option<&Path>) -> String {
     path.map_or_else(|| "<not found>".to_owned(), |p| p.display().to_string())
 }
@@ -155,6 +350,20 @@ fn resolve_headless_config(saved: &HostNodeSettings, cli: &CliArgs) -> Result<No
     }
     config.headless = true;
     Ok(config)
+}
+
+fn build_start_params(
+    config: NodeConfig,
+    discovered: DiscoveredPaths,
+    enrollment_mode: EnrollmentMode,
+    credentials: Option<EnrollmentCredentials>,
+    cli: &CliArgs,
+) -> Result<StartParams, String> {
+    let mut start_params = StartParams::new(config, discovered);
+    start_params.enrollment_mode = enrollment_mode;
+    start_params.credentials = credentials;
+    cli.enrollment_overrides().apply_to_start_params(&mut start_params)?;
+    Ok(start_params)
 }
 
 pub fn run(cli: &CliArgs) -> i32 {
@@ -185,11 +394,42 @@ pub fn run(cli: &CliArgs) -> i32 {
         }
     };
 
-    let config = match resolve_headless_config(&discovered.saved_host_settings, cli) {
+    let mut config = match resolve_headless_config(&discovered.saved_host_settings, cli) {
         Ok(config) => config,
         Err(err) => {
             eprintln!("node-host: {err}");
             return 1;
+        }
+    };
+
+    let enrollment_mode =
+        cli.resolve_enrollment_mode(discovered.saved_host_settings.bundle_path.as_deref());
+    let credentials = match enrollment_mode {
+        EnrollmentMode::BundleFile => None,
+        EnrollmentMode::CommunityAutoEnroll => {
+            let Some(account) = cli
+                .account
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                eprintln!(
+                    "node-host: Account sign-in required — pass --account <NAME> for community auto-enrollment or --bundle <PATH> for operator bundle mode"
+                );
+                return 1;
+            };
+            let password = match resolve_password(cli) {
+                Ok(pw) => pw,
+                Err(err) => {
+                    eprintln!("node-host: {err}");
+                    return 1;
+                }
+            };
+            config.bundle_path = None;
+            Some(EnrollmentCredentials {
+                account: account.to_owned(),
+                password,
+            })
         }
     };
 
@@ -203,6 +443,20 @@ pub fn run(cli: &CliArgs) -> i32 {
         brand.display_name
     );
     println!("  Brand:        {} ({})", brand.display_name, brand.product_id);
+    match enrollment_mode {
+        EnrollmentMode::CommunityAutoEnroll => {
+            let acct = credentials
+                .as_ref()
+                .map_or("<none>", |c| c.account.as_str());
+            println!("  Enrollment:   Community Auto-Enroll (account={acct})");
+        }
+        EnrollmentMode::BundleFile => {
+            println!(
+                "  Enrollment:   Operator Bundle File ({})",
+                format_opt_path(config.bundle_path.as_deref())
+            );
+        }
+    }
     println!("  D2R Dir:      {}", format_opt_path(effective_d2r));
     println!("  Mods Dir:     {}", format_opt_path(effective_mods));
     println!("  Install Dir:  {}", format_opt_path(discovered.install_dir.as_deref()));
@@ -220,16 +474,29 @@ pub fn run(cli: &CliArgs) -> i32 {
         reachability.detail
     );
 
+    let start_params =
+        match build_start_params(config, discovered, enrollment_mode, credentials, cli) {
+            Ok(params) => params,
+            Err(err) => {
+                eprintln!("node-host: {err}");
+                return 1;
+            }
+        };
+
     let supervisor = NodeSupervisor::with_on_change(Arc::new(notify_main_wake));
     supervisor.set_reachability(reachability);
 
-    if let Err(err) = supervisor.start(StartParams::new(config, discovered)) {
+    if let Err(err) = supervisor.start(start_params) {
         eprintln!("node-host: failed to start supervisor: {err}");
         return 1;
     }
 
+    let mut announced_enrollment: Option<AnnouncedEnrollment> = None;
+
     loop {
         drain_logs(&supervisor);
+        let snapshot = supervisor.status_snapshot();
+        maybe_report_enrollment(&snapshot, &mut announced_enrollment);
 
         if stop_requested() {
             println!("[node] Shutdown signal received; draining active games...");
@@ -254,6 +521,7 @@ pub fn run(cli: &CliArgs) -> i32 {
         if !supervisor.is_active() {
             drain_logs(&supervisor);
             let status = supervisor.status_snapshot();
+            maybe_report_enrollment(&status, &mut announced_enrollment);
             return match status.state {
                 NodeState::Stopped => 0,
                 NodeState::Error(msg) => {
@@ -281,6 +549,8 @@ pub fn run(cli: &CliArgs) -> i32 {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Cursor;
+
     use super::*;
 
     #[test]
@@ -315,5 +585,121 @@ mod tests {
         let waiter = std::thread::spawn(|| wait_for_shutdown_done(Duration::from_secs(2)));
         drop(guard);
         assert!(waiter.join().unwrap());
+    }
+
+    #[test]
+    fn resolve_password_supports_stdin_env_tty_and_error() {
+        let stdin_cli = CliArgs {
+            password_stdin: true,
+            ..CliArgs::default()
+        };
+        let pw = resolve_password_with(
+            &stdin_cli,
+            Cursor::new(b"pw-stdin\r\nsecond-line\n"),
+            false,
+            |_| Some("env-ignored".to_owned()),
+            |_| panic!("should not prompt tty when --password-stdin is set"),
+        )
+        .unwrap();
+        assert_eq!(pw.as_str(), "pw-stdin");
+
+        let empty_stdin = resolve_password_with(
+            &stdin_cli,
+            Cursor::new(b"\r\n"),
+            false,
+            |_| None,
+            |_| panic!("should not prompt"),
+        );
+        assert!(empty_stdin.is_err());
+
+        let env_cli = CliArgs {
+            password_env: "HOST_PW_ENV".to_owned(),
+            ..CliArgs::default()
+        };
+        let pw = resolve_password_with(
+            &env_cli,
+            Cursor::new(b""),
+            false,
+            |var| {
+                assert_eq!(var, "HOST_PW_ENV");
+                Some("pw-env".to_owned())
+            },
+            |_| panic!("should not prompt tty when env is set"),
+        )
+        .unwrap();
+        assert_eq!(pw.as_str(), "pw-env");
+
+        let pw = resolve_password_with(
+            &env_cli,
+            Cursor::new(b""),
+            true,
+            |_| Some(String::new()),
+            |var| {
+                assert_eq!(var, "HOST_PW_ENV");
+                Ok(Zeroizing::new("pw-tty".to_owned()))
+            },
+        )
+        .unwrap();
+        assert_eq!(pw.as_str(), "pw-tty");
+
+        let err = resolve_password_with(
+            &env_cli,
+            Cursor::new(b""),
+            false,
+            |_| None,
+            |_| panic!("should not prompt when not tty"),
+        )
+        .unwrap_err();
+        assert!(err.contains("HOST_PW_ENV"), "{err}");
+        assert!(err.contains("--password-stdin"), "{err}");
+    }
+
+    #[test]
+    fn format_enrollment_status_includes_node_id_gsid_and_lease_countdown() {
+        let now = 1_700_000_000;
+        let mut st = NodeStatus::default();
+        assert_eq!(format_enrollment_status(&st, now), None);
+
+        st.node_id = Some("node-home".to_owned());
+        st.gsid = Some(42);
+        st.enrolled_account = Some("player1".to_owned());
+        st.lease_expires_at_unix = Some(now + 2 * 3600 + 15 * 60);
+        let line = format_enrollment_status(&st, now).unwrap();
+        assert!(line.contains("node_id=node-home"), "{line}");
+        assert!(line.contains("gsid=42"), "{line}");
+        assert!(line.contains("account=player1"), "{line}");
+        assert!(line.contains("lease_expires_in=2h 15m"), "{line}");
+
+        st.lease_renewals = 2;
+        let renewed = format_enrollment_status(&st, now).unwrap();
+        assert!(renewed.contains("renewed #2"), "{renewed}");
+    }
+
+    #[test]
+    fn build_start_params_wires_custom_password_env_scrubbing_and_realm_host() {
+        let tmp = tempfile::tempdir().unwrap();
+        let brand = Brand::embedded().unwrap();
+        let env_var = "CUSTOM_HEADLESS_PW";
+        let cli = CliArgs {
+            data_dir: Some(tmp.path().join("data")),
+            password_env: env_var.to_owned(),
+            realm_host: Some("[::1]:6115".to_owned()),
+            ..CliArgs::default()
+        };
+        let discovered = discover(&brand, &cli.discovery_overrides()).unwrap();
+        let config = resolve_headless_config(&discovered.saved_host_settings, &cli).unwrap();
+        let params = build_start_params(
+            config,
+            discovered,
+            EnrollmentMode::CommunityAutoEnroll,
+            None,
+            &cli,
+        )
+        .unwrap();
+        assert_eq!(params.scrub_env_vars, vec!["CUSTOM_HEADLESS_PW".to_owned()]);
+        assert_eq!(
+            params.realm.as_ref().map(|r| (r.host.as_str(), r.port)),
+            Some(("::1", Some(6115)))
+        );
     }
 }

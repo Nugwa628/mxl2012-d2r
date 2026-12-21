@@ -1,6 +1,8 @@
 use std::collections::HashSet;
+use std::io::Write;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::error::{Error, Result};
 
@@ -9,6 +11,8 @@ pub const MAX_BUNDLE_FILE_LEN: u64 = 64 * 1024;
 const MIN_LEASE_TTL_MS: u32 = 5_000;
 const MAX_LEASE_TTL_MS: u32 = 120_000;
 const MAX_NODE_ID_LEN: usize = 15;
+const MAX_TEMP_ATTEMPTS: usize = 32;
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkBundle {
@@ -175,14 +179,31 @@ impl LinkBundle {
 
     pub fn save_file(&self, path: &Path) -> Result<()> {
         let text = self.encode_text()?;
+        if path.file_name().is_none() {
+            return bad(format!("bundle path {} has no file name", path.display()));
+        }
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent)?;
         }
-        let mut tmp = path.as_os_str().to_owned();
-        tmp.push(".tmp");
-        let tmp = PathBuf::from(tmp);
-        std::fs::write(&tmp, text)?;
-        if let Err(e) = std::fs::rename(&tmp, path) {
+        let (tmp, mut file) = create_temp_file(path)?;
+        let write_result = (|| -> std::io::Result<()> {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+            }
+            file.write_all(text.as_bytes())?;
+            file.sync_all()?;
+            drop(file);
+            replace_file(&tmp, path)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+            }
+            Ok(())
+        })();
+        if let Err(e) = write_result {
             let _ = std::fs::remove_file(&tmp);
             return Err(Error::Bundle(format!(
                 "failed to save bundle {}: {e}",
@@ -191,6 +212,66 @@ impl LinkBundle {
         }
         Ok(())
     }
+}
+
+fn create_temp_file(path: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
+    let pid = std::process::id();
+    for _ in 0..MAX_TEMP_ATTEMPTS {
+        let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let mut tmp_os = path.as_os_str().to_owned();
+        tmp_os.push(format!(".{pid}.{seq}.tmp"));
+        let tmp = PathBuf::from(tmp_os);
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        match opts.open(&tmp) {
+            Ok(file) => return Ok((tmp, file)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        format!("unable to allocate unique temp file beside {}", path.display()),
+    ))
+}
+
+#[cfg(not(windows))]
+fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::rename(from, to)
+}
+
+#[cfg(windows)]
+fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_REPLACE_EXISTING};
+
+    let encode = |p: &Path| -> std::io::Result<Vec<u16>> {
+        let mut wide = Vec::new();
+        for unit in p.as_os_str().encode_wide() {
+            if unit == 0 {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "path contains interior NUL",
+                ));
+            }
+            wide.push(unit);
+        }
+        wide.push(0);
+        Ok(wide)
+    };
+    let src = encode(from)?;
+    let dst = encode(to)?;
+    // SAFETY: `src` and `dst` are valid NUL-terminated UTF-16 paths for the duration of the call.
+    let ok = unsafe { MoveFileExW(src.as_ptr(), dst.as_ptr(), MOVEFILE_REPLACE_EXISTING) };
+    if ok == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -290,5 +371,64 @@ mod tests {
         std::fs::write(&path, vec![b'#'; (MAX_BUNDLE_FILE_LEN + 1) as usize]).unwrap();
         assert!(matches!(LinkBundle::load_file(&path), Err(Error::Bundle(_))));
         assert!(matches!(LinkBundle::load_file(&tmp.path().join("missing")), Err(Error::Io(_))));
+    }
+
+    #[test]
+    fn save_file_overwrites_atomically_and_leaves_no_tmp_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("bundles");
+        let path = dir.join("community.bundle");
+
+        let first = sample();
+        first.save_file(&path).unwrap();
+
+        let mut second = sample();
+        second.node_id = "node-b".into();
+        second.gsid = 42;
+        second.save_file(&path).unwrap();
+
+        assert_eq!(LinkBundle::load_file(&path).unwrap(), second);
+
+        let entries: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(entries, vec!["community.bundle".to_owned()]);
+    }
+
+    #[test]
+    fn save_file_cleans_up_temp_file_on_replace_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        let target_dir = tmp.path().join("existing-dir");
+        std::fs::create_dir_all(&target_dir).unwrap();
+
+        let err = sample().save_file(&target_dir).unwrap_err();
+        assert!(matches!(err, Error::Bundle(_)));
+
+        let leftover_tmps: Vec<String> = std::fs::read_dir(tmp.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".tmp"))
+            .collect();
+        assert!(leftover_tmps.is_empty(), "leftover tmp files: {leftover_tmps:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_file_sets_owner_only_mode_0600() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("owner-only.bundle");
+        let bundle = sample();
+        bundle.save_file(&path).unwrap();
+
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        bundle.save_file(&path).unwrap();
+        let overwritten_mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(overwritten_mode, 0o600);
     }
 }
