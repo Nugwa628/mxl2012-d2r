@@ -359,7 +359,7 @@ fn game_and_install_card(ui: &mut Ui, m: &mut Model, busy: bool, out: &mut Vec<A
                     ui.horizontal(|ui| {
                         ui.add_enabled_ui(!busy, |ui| {
                             let response = ui.add(
-                                TextEdit::singleline(&mut m.install_dir_edit).desired_width(440.0),
+                                TextEdit::singleline(&mut m.install_dir_edit).desired_width(360.0),
                             );
                             if response.lost_focus() {
                                 let typed = PathBuf::from(m.install_dir_edit.trim());
@@ -373,6 +373,26 @@ fn game_and_install_card(ui: &mut Ui, m: &mut Model, busy: bool, out: &mut Vec<A
                                 out.push(Action::BrowseInstallDir);
                             }
                         });
+                        let open_blocked = m.open_install_folder_blocked();
+                        let open_resp = ui.add_enabled(
+                            open_blocked.is_none(),
+                            egui::Button::new("Open Folder"),
+                        );
+                        if let Some(reason) = open_blocked {
+                            open_resp.on_disabled_hover_text(format!(
+                                "Open Folder is unavailable: {reason}"
+                            ));
+                        } else {
+                            let open_resp = match m.install_dir() {
+                                Some(dir) => {
+                                    open_resp.on_hover_text(format!("Open {}", dir.display()))
+                                }
+                                None => open_resp,
+                            };
+                            if open_resp.clicked() {
+                                out.push(Action::OpenInstallFolder);
+                            }
+                        }
                     });
                     if m.status.as_ref().is_some_and(|s| s.foreign_install) {
                         theme::status_line(
@@ -845,6 +865,7 @@ mod tests {
             "Game & Installation",
             "D2R folder",
             "Install folder",
+            "Open Folder",
         ] {
             assert!(
                 has_text(&texts, expected),
@@ -892,6 +913,7 @@ mod tests {
             "Game & Installation",
             "D2R folder",
             "Install folder",
+            "Open Folder",
         ] {
             assert!(
                 has_text(&texts, expected),
@@ -971,6 +993,7 @@ mod tests {
             "Game & Installation",
             "D2R folder",
             "Install folder",
+            "Open Folder",
             "Download",
             "Automatically update the launcher",
             "Off by default.",
@@ -1001,5 +1024,87 @@ mod tests {
             max_right <= 926.0,
             "settings text overflowed card inner width (926px): max_right={max_right}"
         );
+    }
+
+    #[test]
+    fn open_folder_button_in_settings_emits_action_only_when_folder_exists() {
+        let temp = unique_temp_dir("open-folder-click");
+        let missing = temp.0.join("missing");
+
+        let find_open_folder_center = |shapes: &[egui::epaint::ClippedShape]| -> Option<Pos2> {
+            fn find(shape: &Shape) -> Option<Pos2> {
+                match shape {
+                    Shape::Text(text) if text.galley.job.text == "Open Folder" => {
+                        Some(text.pos + text.galley.rect.center().to_vec2())
+                    }
+                    Shape::Vec(shapes) => shapes.iter().find_map(find),
+                    _ => None,
+                }
+            }
+            shapes.iter().find_map(|c| find(&c.shape))
+        };
+
+        let click_open_folder = |model: &mut Model| -> Vec<Action> {
+            let ctx = egui::Context::default();
+            theme::apply(&ctx);
+            let base = || egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(960.0, 960.0))),
+                ..Default::default()
+            };
+            let mut actions = Vec::new();
+            let mut pos = None;
+            for _ in 0..2 {
+                let mut output = ctx.run_ui(base(), |ui| {
+                    egui::CentralPanel::default()
+                        .frame(
+                            Frame::NONE
+                                .fill(theme::BG)
+                                .inner_margin(Margin::symmetric(18, 12)),
+                        )
+                        .show(ui, |ui| show(ui, model, &mut actions));
+                });
+                pos = find_open_folder_center(&output.shapes);
+                output.textures_delta.clear();
+            }
+            let pos = pos.expect("Open Folder button should be rendered");
+            let mut down = base();
+            down.events.push(egui::Event::PointerMoved(pos));
+            down.events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            });
+            let mut up = base();
+            up.events.push(egui::Event::PointerMoved(pos));
+            up.events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            });
+            for raw in [down, up] {
+                let mut output = ctx.run_ui(raw, |ui| {
+                    egui::CentralPanel::default()
+                        .frame(
+                            Frame::NONE
+                                .fill(theme::BG)
+                                .inner_margin(Margin::symmetric(18, 12)),
+                        )
+                        .show(ui, |ui| show(ui, model, &mut actions));
+                });
+                output.textures_delta.clear();
+            }
+            actions
+        };
+
+        let mut model = Model::new(test_brand(), PathBuf::from("/data"), Instant::now());
+        model.status = Some(test_status(missing));
+        model.sync_edits();
+        assert!(click_open_folder(&mut model).is_empty());
+
+        model.status = Some(test_status(temp.0.clone()));
+        model.sync_edits();
+        assert_eq!(click_open_folder(&mut model), vec![Action::OpenInstallFolder]);
     }
 }

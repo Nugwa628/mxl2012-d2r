@@ -611,6 +611,13 @@ impl LauncherApp {
                 let dir = datadir::save_copies_dir(&self.model.data_dir);
                 self.start(Command::OpenFolder(dir));
             }
+            Action::OpenInstallFolder => {
+                if self.model.open_install_folder_blocked().is_none() {
+                    if let Some(dir) = self.model.install_dir() {
+                        self.start(Command::OpenFolder(dir));
+                    }
+                }
+            }
             Action::SetSite(site) => {
                 self.save_settings(|s| s.site = Some(site));
             }
@@ -1562,6 +1569,104 @@ mod tests {
     }
 
     #[test]
+    fn open_install_folder_resolves_active_dir_and_guards_missing_and_busy() {
+        struct TempDirGuard(PathBuf);
+        impl Drop for TempDirGuard {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let make_temp = |label: &str| {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos();
+            let dir = std::env::temp_dir().join(format!(
+                "launcher-gui-open-install-{label}-{}-{nanos}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            TempDirGuard(dir)
+        };
+
+        let status_dir = make_temp("status");
+        let settings_dir = make_temp("settings");
+        let missing_dir = status_dir.0.join("not-installed-yet");
+
+        let mut h = Harness::with(|s| {
+            s.status.install_dir = status_dir.0.clone();
+            s.settings.install_dir = Some(settings_dir.0.clone());
+        });
+        assert_eq!(h.m().install_dir().as_deref(), Some(status_dir.0.as_path()));
+        assert_eq!(h.m().open_install_folder_blocked(), None);
+        h.act(Action::OpenInstallFolder);
+        assert_eq!(
+            h.state.lock().unwrap().opened_folders,
+            vec![status_dir.0.clone()]
+        );
+
+        h.app.model.status = None;
+        assert_eq!(
+            h.m().install_dir().as_deref(),
+            Some(settings_dir.0.as_path())
+        );
+        assert_eq!(h.m().open_install_folder_blocked(), None);
+        h.act(Action::OpenInstallFolder);
+        assert_eq!(
+            h.state.lock().unwrap().opened_folders,
+            vec![status_dir.0.clone(), settings_dir.0.clone()]
+        );
+
+        h.app.model.settings.install_dir = None;
+        assert_eq!(
+            h.m().install_dir(),
+            datadir::default_install_dir(&h.m().brand).ok()
+        );
+
+        h.state.lock().unwrap().status.install_dir = missing_dir.clone();
+        h.state.lock().unwrap().status.installed_version = None;
+        h.act(Action::Refresh);
+        assert_eq!(
+            h.m().open_install_folder_blocked().as_deref(),
+            Some("install folder does not exist yet")
+        );
+        let opened_before = h.state.lock().unwrap().opened_folders.len();
+        h.act(Action::OpenInstallFolder);
+        assert_eq!(h.state.lock().unwrap().opened_folders.len(), opened_before);
+        assert_eq!(h.m().last_action_error, None);
+
+        let mut busy_h = Harness::with(|s| {
+            s.status.install_dir = status_dir.0.clone();
+            s.block_install = true;
+        });
+        busy_h.app.apply(Action::Install);
+        assert_eq!(
+            busy_h.started.recv_timeout(Duration::from_secs(10)),
+            Ok("install")
+        );
+        assert!(busy_h
+            .m()
+            .open_install_folder_blocked()
+            .as_deref()
+            .is_some_and(|r| r.contains("in progress")));
+        busy_h.app.apply(Action::OpenInstallFolder);
+        busy_h.app.apply(Action::Stop);
+        busy_h.settle();
+        assert!(busy_h.state.lock().unwrap().opened_folders.is_empty());
+
+        h.state.lock().unwrap().status.install_dir = status_dir.0.clone();
+        h.state.lock().unwrap().status.installed_version = Some("1.0.0".into());
+        h.act(Action::Refresh);
+        h.state.lock().unwrap().fail = Some("open_folder");
+        h.act(Action::OpenInstallFolder);
+        assert!(h
+            .m()
+            .last_action_error
+            .as_deref()
+            .is_some_and(|e| e.contains("Cannot open")));
+    }
+
+    #[test]
     fn self_update_banner_then_restart_prompt() {
         let mut h = Harness::new();
         h.act(Action::UpdateLauncher);
@@ -2350,7 +2455,7 @@ mod tests {
             !main_texts.iter().any(|(text, _)| text == "Main"),
             "Main screen must not render a redundant Main tab label"
         );
-        for label in ["Host", "Saves", "Settings"] {
+        for label in ["Install Folder", "Host", "Saves", "Settings"] {
             let bottom_hit = main_texts
                 .iter()
                 .any(|(text, pos)| text == label && pos.y > 500.0);
