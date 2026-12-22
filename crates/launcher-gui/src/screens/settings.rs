@@ -9,6 +9,7 @@ use launcher_core::types::{PlayMode, RunnerChoice, TransportVia, WinePrefix};
 use super::model::linux_auth_status_label;
 use super::{card, gated, Action, Model};
 use crate::theme::{self, Tone};
+use crate::worker::Op;
 
 fn via_label(via: TransportVia) -> &'static str {
     match via {
@@ -566,6 +567,60 @@ fn maintenance_card(ui: &mut Ui, busy: Option<&str>, out: &mut Vec<Action>) {
     });
 }
 
+fn diagnostics_card(ui: &mut Ui, m: &Model, busy: Option<&str>, out: &mut Vec<Action>) {
+    card(ui, "Diagnostics & Logs", |ui| {
+        ui.add(
+            egui::Label::new(
+                RichText::new(
+                    "Launcher logs store client-*.log run output and gathered support bundles. Client logs open the client settings folder containing perf-log.txt, net-log.txt, and logs/crash-*.log.",
+                )
+                .small()
+                .color(theme::MUTED),
+            )
+            .wrap(),
+        );
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .button("Open Launcher Logs")
+                .on_hover_text("Open the launcher logs folder (client run logs and support bundles)")
+                .clicked()
+            {
+                out.push(Action::OpenLauncherLogs);
+            }
+            if ui
+                .button("Open Client Logs")
+                .on_hover_text(
+                    "Open the client settings folder (perf-log.txt, net-log.txt, and logs/crash-*.log)",
+                )
+                .clicked()
+            {
+                out.push(Action::OpenClientLogs);
+            }
+            if gated(
+                ui,
+                egui::Button::new("Gather Support Logs"),
+                busy,
+                "Gather Support Logs",
+            ) {
+                out.push(Action::GatherSupportLogs);
+            }
+        });
+        if m.busy == Some(Op::GatherSupportLogs) {
+            ui.add_space(4.0);
+            ui.add(
+                egui::Label::new(
+                    RichText::new("Gathering support logs...").color(Tone::Info.color()),
+                )
+                .wrap(),
+            );
+        } else if let Some((text, tone)) = &m.diagnostics_status {
+            ui.add_space(4.0);
+            ui.add(egui::Label::new(RichText::new(text).color(tone.color())).wrap());
+        }
+    });
+}
+
 fn about_card(ui: &mut Ui, m: &Model, out: &mut Vec<Action>) {
     card(ui, "About", |ui| {
         if let Some(status) = &m.status {
@@ -636,6 +691,8 @@ pub fn show(ui: &mut Ui, m: &mut Model, out: &mut Vec<Action>) {
             download_card(ui, m, busy.is_some(), out);
             ui.add_space(10.0);
             maintenance_card(ui, busy.as_deref(), out);
+            ui.add_space(10.0);
+            diagnostics_card(ui, m, busy.as_deref(), out);
             ui.add_space(10.0);
             about_card(ui, m, out);
         });
@@ -1026,85 +1083,165 @@ mod tests {
         );
     }
 
+    fn find_text_center(shape: &Shape, exact: &str) -> Option<Pos2> {
+        match shape {
+            Shape::Text(text) if text.galley.job.text == exact => {
+                Some(text.pos + text.galley.rect.center().to_vec2())
+            }
+            Shape::Vec(shapes) => shapes.iter().find_map(|s| find_text_center(s, exact)),
+            _ => None,
+        }
+    }
+
+    fn click_settings_button(model: &mut Model, label: &str) -> Vec<Action> {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(960.0, 1400.0));
+        let mut actions = Vec::new();
+        let mut button_pos = None;
+        for _ in 0..2 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::CentralPanel::default()
+                        .frame(
+                            Frame::NONE
+                                .fill(theme::BG)
+                                .inner_margin(Margin::symmetric(18, 12)),
+                        )
+                        .show(ui, |ui| {
+                            show(ui, model, &mut actions);
+                        });
+                },
+            );
+            output.textures_delta.clear();
+            button_pos = output
+                .shapes
+                .iter()
+                .find_map(|c| find_text_center(&c.shape, label));
+        }
+        let pos = button_pos.unwrap_or_else(|| panic!("button {label:?} not found"));
+        actions.clear();
+        for pressed in [true, false] {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events: vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::CentralPanel::default()
+                        .frame(
+                            Frame::NONE
+                                .fill(theme::BG)
+                                .inner_margin(Margin::symmetric(18, 12)),
+                        )
+                        .show(ui, |ui| {
+                            show(ui, model, &mut actions);
+                        });
+                },
+            );
+            output.textures_delta.clear();
+        }
+        actions
+    }
+
     #[test]
     fn open_folder_button_in_settings_emits_action_only_when_folder_exists() {
         let temp = unique_temp_dir("open-folder-click");
         let missing = temp.0.join("missing");
 
-        let find_open_folder_center = |shapes: &[egui::epaint::ClippedShape]| -> Option<Pos2> {
-            fn find(shape: &Shape) -> Option<Pos2> {
-                match shape {
-                    Shape::Text(text) if text.galley.job.text == "Open Folder" => {
-                        Some(text.pos + text.galley.rect.center().to_vec2())
-                    }
-                    Shape::Vec(shapes) => shapes.iter().find_map(find),
-                    _ => None,
-                }
-            }
-            shapes.iter().find_map(|c| find(&c.shape))
-        };
-
-        let click_open_folder = |model: &mut Model| -> Vec<Action> {
-            let ctx = egui::Context::default();
-            theme::apply(&ctx);
-            let base = || egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(960.0, 960.0))),
-                ..Default::default()
-            };
-            let mut actions = Vec::new();
-            let mut pos = None;
-            for _ in 0..2 {
-                let mut output = ctx.run_ui(base(), |ui| {
-                    egui::CentralPanel::default()
-                        .frame(
-                            Frame::NONE
-                                .fill(theme::BG)
-                                .inner_margin(Margin::symmetric(18, 12)),
-                        )
-                        .show(ui, |ui| show(ui, model, &mut actions));
-                });
-                pos = find_open_folder_center(&output.shapes);
-                output.textures_delta.clear();
-            }
-            let pos = pos.expect("Open Folder button should be rendered");
-            let mut down = base();
-            down.events.push(egui::Event::PointerMoved(pos));
-            down.events.push(egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed: true,
-                modifiers: egui::Modifiers::NONE,
-            });
-            let mut up = base();
-            up.events.push(egui::Event::PointerMoved(pos));
-            up.events.push(egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed: false,
-                modifiers: egui::Modifiers::NONE,
-            });
-            for raw in [down, up] {
-                let mut output = ctx.run_ui(raw, |ui| {
-                    egui::CentralPanel::default()
-                        .frame(
-                            Frame::NONE
-                                .fill(theme::BG)
-                                .inner_margin(Margin::symmetric(18, 12)),
-                        )
-                        .show(ui, |ui| show(ui, model, &mut actions));
-                });
-                output.textures_delta.clear();
-            }
-            actions
-        };
-
         let mut model = Model::new(test_brand(), PathBuf::from("/data"), Instant::now());
         model.status = Some(test_status(missing));
         model.sync_edits();
-        assert!(click_open_folder(&mut model).is_empty());
+        assert!(click_settings_button(&mut model, "Open Folder").is_empty());
 
         model.status = Some(test_status(temp.0.clone()));
         model.sync_edits();
-        assert_eq!(click_open_folder(&mut model), vec![Action::OpenInstallFolder]);
+        assert_eq!(
+            click_settings_button(&mut model, "Open Folder"),
+            vec![Action::OpenInstallFolder]
+        );
+    }
+
+    #[test]
+    fn diagnostics_card_renders_buttons_emits_actions_and_shows_busy_and_status() {
+        let mut model = Model::new(test_brand(), PathBuf::from("/data"), Instant::now());
+        model.platform_is_windows = true;
+        model.status = Some(test_status(PathBuf::from("/install")));
+        model.sync_edits();
+
+        let (texts, max_right) = render_settings(&mut model);
+        for expected in [
+            "Diagnostics & Logs",
+            "perf-log.txt",
+            "net-log.txt",
+            "crash-*.log",
+            "Open Launcher Logs",
+            "Open Client Logs",
+            "Gather Support Logs",
+        ] {
+            assert!(
+                has_text(&texts, expected),
+                "expected {expected:?} in rendered texts: {texts:?}"
+            );
+        }
+        assert!(
+            max_right <= 926.0,
+            "diagnostics card overflowed card inner width (926px): max_right={max_right}"
+        );
+
+        assert_eq!(
+            click_settings_button(&mut model, "Open Launcher Logs"),
+            vec![Action::OpenLauncherLogs]
+        );
+        assert_eq!(
+            click_settings_button(&mut model, "Open Client Logs"),
+            vec![Action::OpenClientLogs]
+        );
+        assert_eq!(
+            click_settings_button(&mut model, "Gather Support Logs"),
+            vec![Action::GatherSupportLogs]
+        );
+
+        model.busy = Some(Op::GatherSupportLogs);
+        let (busy_texts, busy_max_right) = render_settings(&mut model);
+        assert!(has_text(&busy_texts, "Gathering support logs..."), "{busy_texts:?}");
+        assert!(busy_max_right <= 926.0, "max_right={busy_max_right}");
+        assert!(
+            click_settings_button(&mut model, "Gather Support Logs").is_empty(),
+            "Gather Support Logs must be disabled while busy"
+        );
+        assert_eq!(
+            click_settings_button(&mut model, "Open Launcher Logs"),
+            vec![Action::OpenLauncherLogs]
+        );
+        assert_eq!(
+            click_settings_button(&mut model, "Open Client Logs"),
+            vec![Action::OpenClientLogs]
+        );
+
+        model.busy = None;
+        model.diagnostics_status = Some((
+            "Gathered 4 support logs into /data/logs/support-20261222-120000.".into(),
+            Tone::Ok,
+        ));
+        let (done_texts, done_max_right) = render_settings(&mut model);
+        assert!(
+            has_text(&done_texts, "Gathered 4 support logs into /data/logs/support-20261222-120000."),
+            "{done_texts:?}"
+        );
+        assert!(done_max_right <= 926.0, "max_right={done_max_right}");
     }
 }
