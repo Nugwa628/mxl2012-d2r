@@ -1386,7 +1386,7 @@ dependencies = [
 
 [[package]]
 name = "launcher-cli"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "clap",
  "launcher-core",
@@ -1395,7 +1395,7 @@ dependencies = [
 
 [[package]]
 name = "launcher-core"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "dirs",
  "filetime",
@@ -1417,7 +1417,7 @@ dependencies = [
 
 [[package]]
 name = "launcher-gui"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "bytemuck",
  "egui",
@@ -1652,7 +1652,7 @@ dependencies = [
 
 [[package]]
 name = "node-host"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "clap",
  "egui",
@@ -1669,7 +1669,7 @@ dependencies = [
 
 [[package]]
 name = "node-supervisor"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "bnet-crypt-vm",
  "d2-bnet",
