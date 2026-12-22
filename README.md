@@ -88,6 +88,9 @@ headless mode show "No expiry" and never enroll again while it runs. A realm tha
 the old behaviour, a countdown and automatic renewal. If the realm's admins revoke the node or the account, the
 server stops with exit code 75 and enrolling again is refused.
 
+`node-host --headless` exits with the server's own code for 75 (replaced or revoked), 76 (the hub did not answer)
+and 78 (version refused), and with 1 for any other failure. Under systemd, set `RestartPreventExitStatus=75`.
+
 ## Manifest format
 
 See [docs/manifest-v3.md](docs/manifest-v3.md).

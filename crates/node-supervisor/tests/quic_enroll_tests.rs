@@ -667,6 +667,9 @@ fn a_node_without_expiry_runs_end_to_end_and_never_renews() {
 /// `expires_at` is what the realm sends, `shown_expiry` what the launcher makes of it.
 #[cfg(unix)]
 fn host_community_node_end_to_end(expires_at: u64, shown_expiry: Option<u64>) {
+    // One at a time: a process forked while the other test still writes its server script keeps that file busy.
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     use std::os::unix::fs::PermissionsExt;
     use std::time::Instant;
 

@@ -32,9 +32,10 @@ pub const LOG_RING_CAPACITY: usize = 500;
 
 const MAX_ADVERTISE_IPV6_ADDRS: usize = 4;
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
-const EXIT_CODE_SUPERSEDED: i32 = 75;
-const EXIT_CODE_WELCOME_TIMEOUT: i32 = 76;
-const EXIT_CODE_VERSION_REFUSED: i32 = 78;
+/// The server's exit codes with a meaning of their own. A headless host exits with the same one.
+pub const EXIT_CODE_SUPERSEDED: i32 = 75;
+pub const EXIT_CODE_WELCOME_TIMEOUT: i32 = 76;
+pub const EXIT_CODE_VERSION_REFUSED: i32 = 78;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogStream {

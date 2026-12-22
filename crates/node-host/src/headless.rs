@@ -10,7 +10,8 @@ use node_supervisor::supervisor::format_lease_countdown;
 use node_supervisor::{
     discover, probe_reachability, DiscoveredPaths, EnrollmentCredentials, EnrollmentMode, LogEntry,
     LogStream, NodeConfig, NodeState, NodeStatus, NodeSupervisor, StartParams, Zeroizing,
-    DEFAULT_DRAIN_TIMEOUT, DEFAULT_LISTEN_PORT,
+    DEFAULT_DRAIN_TIMEOUT, DEFAULT_LISTEN_PORT, EXIT_CODE_SUPERSEDED,
+    EXIT_CODE_VERSION_REFUSED, EXIT_CODE_WELCOME_TIMEOUT,
 };
 
 use crate::cli::CliArgs;
@@ -368,6 +369,20 @@ fn build_start_params(
     Ok(start_params)
 }
 
+/// A finished node's exit code. The server's own codes pass through, so a service manager can tell a replaced or
+/// revoked node (75) from a crash, and not restart it.
+fn exit_code(status: &NodeStatus) -> i32 {
+    match &status.state {
+        NodeState::Stopped => 0,
+        NodeState::Error(msg) => {
+            eprintln!("node-host: {msg}");
+            let own = [EXIT_CODE_SUPERSEDED, EXIT_CODE_WELCOME_TIMEOUT, EXIT_CODE_VERSION_REFUSED];
+            status.exit_code.filter(|code| own.contains(code)).unwrap_or(1)
+        }
+        _ => 1,
+    }
+}
+
 pub fn run(cli: &CliArgs) -> i32 {
     let _shutdown_guard = ShutdownDoneGuard::enter();
     install_signal_handlers();
@@ -510,28 +525,14 @@ pub fn run(cli: &CliArgs) -> i32 {
                 return 1;
             }
             let status = supervisor.status_snapshot();
-            return match status.state {
-                NodeState::Stopped => 0,
-                NodeState::Error(msg) => {
-                    eprintln!("node-host: {msg}");
-                    1
-                }
-                _ => 1,
-            };
+            return exit_code(&status);
         }
 
         if !supervisor.is_active() {
             drain_logs(&supervisor);
             let status = supervisor.status_snapshot();
             maybe_report_enrollment(&status, &mut announced_enrollment);
-            return match status.state {
-                NodeState::Stopped => 0,
-                NodeState::Error(msg) => {
-                    eprintln!("node-host: {msg}");
-                    1
-                }
-                _ => 1,
-            };
+            return exit_code(&status);
         }
 
         let (lock, cvar) = main_wake();
