@@ -611,6 +611,17 @@ impl LauncherApp {
                 let dir = datadir::save_copies_dir(&self.model.data_dir);
                 self.start(Command::OpenFolder(dir));
             }
+            Action::OpenLauncherLogs => {
+                self.start(Command::OpenLauncherLogs);
+            }
+            Action::OpenClientLogs => {
+                self.start(Command::OpenClientLogs);
+            }
+            Action::GatherSupportLogs => {
+                if self.start(Command::GatherSupportLogs) {
+                    self.model.diagnostics_status = None;
+                }
+            }
             Action::SetSite(site) => {
                 self.save_settings(|s| s.site = Some(site));
             }
@@ -845,7 +856,10 @@ impl LauncherApp {
             Outcome::Failed(error) => {
                 let message = format!("{} failed: {error}", op.label());
                 m.push_log(Tone::Error, message.clone());
-                m.last_action_error = Some(message);
+                m.last_action_error = Some(message.clone());
+                if op == Op::GatherSupportLogs {
+                    m.diagnostics_status = Some((message, Tone::Error));
+                }
             }
             Outcome::Done(done) => self.done(*done),
         }
@@ -950,6 +964,28 @@ impl LauncherApp {
                 m.push_log(Tone::Ok, format!("Restored the saves from {name}."))
             }
             Done::PrefixReady(report) => m.push_log(Tone::Ok, report.message),
+            Done::SupportLogsGathered { bundle, open_error } => {
+                let count = bundle.copied_files.len();
+                let path = bundle.bundle_dir.display();
+                let summary = match count {
+                    0 => format!("Created support log folder at {path} (no log files found yet)."),
+                    1 => format!("Gathered 1 support log into {path}."),
+                    n => format!("Gathered {n} support logs into {path}."),
+                };
+                match open_error {
+                    None => {
+                        m.push_log(Tone::Ok, summary.clone());
+                        m.diagnostics_status = Some((summary, Tone::Ok));
+                    }
+                    Some(err) => {
+                        let message =
+                            format!("{summary} Could not open folder automatically: {err}");
+                        m.push_log(Tone::Warn, message.clone());
+                        m.diagnostics_status = Some((message, Tone::Warn));
+                        m.last_action_error = Some(format!("Cannot open {path}: {err}"));
+                    }
+                }
+            }
         }
     }
 
@@ -2740,5 +2776,153 @@ mod tests {
         let saved_json =
             serde_json::to_string(h.state.lock().unwrap().saved_settings.last().unwrap()).unwrap();
         assert!(!saved_json.contains(sample_pw), "{saved_json}");
+    }
+
+    #[test]
+    fn diagnostics_open_log_folders_and_surface_errors() {
+        let mut h = Harness::new();
+        h.act(Action::OpenLauncherLogs);
+        h.act(Action::OpenClientLogs);
+        assert_eq!(
+            h.state.lock().unwrap().opened_folders,
+            vec![
+                PathBuf::from("/data/logs"),
+                PathBuf::from("/home/user/.d2r-client"),
+            ]
+        );
+        assert!(!h.app.is_busy());
+        assert_eq!(h.m().last_action_error, None);
+
+        h.state.lock().unwrap().fail = Some("client_settings_dir");
+        h.act(Action::OpenClientLogs);
+        assert!(h
+            .m()
+            .last_action_error
+            .as_deref()
+            .is_some_and(|e| e.contains("Cannot locate client logs folder")));
+        assert!(h.log_has("Cannot locate client logs folder"));
+
+        h.state.lock().unwrap().fail = Some("open_folder");
+        h.act(Action::OpenLauncherLogs);
+        assert!(h
+            .m()
+            .last_action_error
+            .as_deref()
+            .is_some_and(|e| e.contains("/data/logs") && e.contains("refused")));
+    }
+
+    #[test]
+    fn gather_support_logs_runs_in_background_updates_status_and_handles_errors() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut h = Harness::with(|s| {
+            s.gather_gate = Some(rx);
+            s.support_bundle = Some(datadir::SupportLogBundle {
+                bundle_dir: PathBuf::from("/data/logs/support-20261222-120000"),
+                copied_files: vec!["launcher.log".into(), "perf-log.txt".into()],
+            });
+        });
+
+        h.app.apply(Action::GatherSupportLogs);
+        assert_eq!(
+            h.started.recv_timeout(Duration::from_secs(10)),
+            Ok("gather_support_logs")
+        );
+        assert_eq!(h.m().busy, Some(Op::GatherSupportLogs));
+        assert!(h.app.is_busy());
+        assert_eq!(h.m().diagnostics_status, None);
+        h.app.apply(Action::CleanCache);
+        assert!(!h.called("clean_cache"));
+
+        tx.send(()).unwrap();
+        h.settle();
+        assert_eq!(h.m().busy, None);
+        assert_eq!(
+            h.state.lock().unwrap().opened_folders,
+            vec![PathBuf::from("/data/logs/support-20261222-120000")]
+        );
+        assert!(h.log_has("Gathered 2 support logs into /data/logs/support-20261222-120000."));
+        assert_eq!(
+            h.m().diagnostics_status,
+            Some((
+                "Gathered 2 support logs into /data/logs/support-20261222-120000.".into(),
+                Tone::Ok
+            ))
+        );
+
+        h.state.lock().unwrap().support_bundle = Some(datadir::SupportLogBundle {
+            bundle_dir: PathBuf::from("/data/logs/support-20261222-120001"),
+            copied_files: vec!["launcher.log".into()],
+        });
+        h.act(Action::GatherSupportLogs);
+        assert_eq!(
+            h.m().diagnostics_status,
+            Some((
+                "Gathered 1 support log into /data/logs/support-20261222-120001.".into(),
+                Tone::Ok
+            ))
+        );
+
+        h.state.lock().unwrap().support_bundle = Some(datadir::SupportLogBundle {
+            bundle_dir: PathBuf::from("/data/logs/support-20261222-120002"),
+            copied_files: Vec::new(),
+        });
+        h.state.lock().unwrap().fail = Some("open_folder");
+        h.act(Action::GatherSupportLogs);
+        let (msg, tone) = h.m().diagnostics_status.as_ref().unwrap();
+        assert_eq!(*tone, Tone::Warn);
+        assert!(msg.contains("no log files found yet"), "{msg}");
+        assert!(msg.contains("Could not open folder automatically"), "{msg}");
+        assert!(h
+            .m()
+            .last_action_error
+            .as_deref()
+            .is_some_and(|e| e.contains("/data/logs/support-20261222-120002")));
+
+        h.state.lock().unwrap().fail = Some("gather_support_logs");
+        h.act(Action::GatherSupportLogs);
+        let (err_msg, err_tone) = h.m().diagnostics_status.as_ref().unwrap();
+        assert_eq!(*err_tone, Tone::Error);
+        assert!(err_msg.contains("Gathering support logs failed:"), "{err_msg}");
+        assert!(h.log_has("Gathering support logs failed:"));
+        assert!(h
+            .m()
+            .last_action_error
+            .as_deref()
+            .is_some_and(|e| e.contains("Gathering support logs failed:")));
+    }
+
+    #[test]
+    fn opening_logs_while_install_runs_succeeds_immediately_and_preserves_stop() {
+        let mut h = Harness::with(|s| s.block_install = true);
+        h.app.apply(Action::Install);
+        assert_eq!(
+            h.started.recv_timeout(Duration::from_secs(10)),
+            Ok("install")
+        );
+
+        h.app.apply(Action::OpenLauncherLogs);
+        h.app.apply(Action::OpenClientLogs);
+        while h.app.worker.in_flight() > 1 {
+            let msg = h
+                .app
+                .worker
+                .recv_timeout(Duration::from_secs(5))
+                .expect("silent log opens must not stall behind install");
+            h.app.handle(msg);
+        }
+        assert_eq!(
+            h.state.lock().unwrap().opened_folders,
+            vec![
+                PathBuf::from("/data/logs"),
+                PathBuf::from("/home/user/.d2r-client"),
+            ]
+        );
+        assert_eq!(h.m().busy, Some(Op::Install(InstallMode::Update)));
+
+        h.app.apply(Action::Stop);
+        h.settle();
+        assert!(h.state.lock().unwrap().install_cancelled);
+        assert_eq!(h.m().busy, None);
+        assert!(h.log_has("was cancelled"));
     }
 }
