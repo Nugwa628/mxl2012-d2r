@@ -140,6 +140,13 @@ fn show_activity_log(ctx: &egui::Context, m: &Model, out: &mut Vec<Action>) {
                     if ui.button("Close").clicked() {
                         out.push(Action::SetLogOpen(false));
                     }
+                    if ui
+                        .button("Open Logs Folder")
+                        .on_hover_text("Open the launcher logs folder")
+                        .clicked()
+                    {
+                        out.push(Action::OpenLauncherLogs);
+                    }
                 });
             });
             ui.add_space(6.0);
@@ -176,5 +183,104 @@ fn show_activity_log(ctx: &egui::Context, m: &Model, out: &mut Vec<Action>) {
         });
     if response.should_close() {
         out.push(Action::SetLogOpen(false));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::time::Instant;
+
+    use egui::{Pos2, Rect, Shape};
+    use launcher_core::brand::Brand;
+
+    use super::*;
+
+    fn test_brand() -> Brand {
+        Brand::from_str(
+            r#"{
+                "schemaVersion": 1, "productId": "example-mod", "displayName": "Example Mod",
+                "launcherName": "Example Mod Launcher", "exeBaseName": "Example-Mod-Launcher",
+                "userAgent": "Example-Mod-Launcher", "site": "https://example.invalid/example-mod/",
+                "defaultChannel": "stable", "channels": ["stable"], "dataFolder": "example-mod-launcher",
+                "installFolder": "Example Mod", "archiveBase": "example-mod", "requiredMods": ["example-mod"],
+                "links": { "homepage": "https://example.invalid/", "issues": "", "source": "" }
+            }"#,
+        )
+        .unwrap()
+    }
+
+    fn find_text_center(shape: &Shape, exact: &str) -> Option<Pos2> {
+        match shape {
+            Shape::Text(text) if text.galley.job.text == exact => {
+                Some(text.pos + text.galley.rect.center().to_vec2())
+            }
+            Shape::Vec(shapes) => shapes.iter().find_map(|s| find_text_center(s, exact)),
+            _ => None,
+        }
+    }
+
+    fn click_dialog_button(model: &Model, label: &str) -> Vec<Action> {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(960.0, 640.0));
+        let mut actions = Vec::new();
+        let mut button_pos = None;
+        for _ in 0..2 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                },
+                |_ui| {
+                    show(&ctx, model, &mut actions);
+                },
+            );
+            output.textures_delta.clear();
+            button_pos = output
+                .shapes
+                .iter()
+                .find_map(|c| find_text_center(&c.shape, label));
+        }
+        let pos = button_pos.unwrap_or_else(|| panic!("dialog button {label:?} not found"));
+        actions.clear();
+        for pressed in [true, false] {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events: vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                    ..Default::default()
+                },
+                |_ui| {
+                    show(&ctx, model, &mut actions);
+                },
+            );
+            output.textures_delta.clear();
+        }
+        actions
+    }
+
+    #[test]
+    fn activity_log_modal_open_logs_folder_and_close_emit_actions() {
+        let mut model = Model::new(test_brand(), PathBuf::from("/data"), Instant::now());
+        model.log_open = true;
+        model.push_log(Tone::Info, "Started launcher.");
+
+        assert_eq!(
+            click_dialog_button(&model, "Open Logs Folder"),
+            vec![Action::OpenLauncherLogs]
+        );
+        assert_eq!(
+            click_dialog_button(&model, "Close"),
+            vec![Action::SetLogOpen(false)]
+        );
     }
 }

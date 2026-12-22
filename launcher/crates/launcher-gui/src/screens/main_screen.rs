@@ -297,10 +297,10 @@ fn paint_secondary_row(ui: &mut Ui, canvas: Rect, m: &Model, actions: &mut Vec<A
         .is_some_and(|s| s.installed_version.is_some());
     let update_available = has_update_available(m);
 
-    let btn_w = 100.0;
+    let btn_w = 104.0;
     let btn_h = 34.0;
-    let gap = 8.0;
-    let count = 7.0;
+    let gap = 6.0;
+    let count = 8.0;
     let total_w = count * btn_w + (count - 1.0) * gap;
     let start_x = (CANVAS_W - total_w) * 0.5;
     let y = 516.0;
@@ -350,9 +350,20 @@ fn paint_secondary_row(ui: &mut Ui, canvas: Rect, m: &Model, actions: &mut Vec<A
         show_tooltip(resp, &reason);
     }
 
+    let folder_blocked = m.open_install_folder_blocked();
+    let folder_enabled = folder_blocked.is_none();
+    let resp = theme::gothic_small_button(ui, slot(3), "Install Folder", folder_enabled, false);
+    if resp.clicked() && folder_enabled {
+        actions.push(Action::OpenInstallFolder);
+    } else if let Some(reason) = folder_blocked {
+        show_tooltip(resp, &reason);
+    } else if let Some(dir) = m.install_dir() {
+        show_tooltip(resp, &format!("Open {}", dir.display()));
+    }
+
     let host_active = m.host.status.state.is_active();
     let host_label = if host_active { "Host (Live)" } else { "Host" };
-    let resp = theme::gothic_small_button(ui, slot(3), host_label, true, host_active);
+    let resp = theme::gothic_small_button(ui, slot(4), host_label, true, host_active);
     if resp.clicked() {
         actions.push(Action::SelectTab(Tab::Host));
     } else if host_active {
@@ -362,12 +373,12 @@ fn paint_secondary_row(ui: &mut Ui, canvas: Rect, m: &Model, actions: &mut Vec<A
         );
     }
 
-    let resp = theme::gothic_small_button(ui, slot(4), "Saves", true, false);
+    let resp = theme::gothic_small_button(ui, slot(5), "Saves", true, false);
     if resp.clicked() {
         actions.push(Action::SelectTab(Tab::Saves));
     }
 
-    let resp = theme::gothic_small_button(ui, slot(5), "Settings", true, false);
+    let resp = theme::gothic_small_button(ui, slot(6), "Settings", true, false);
     if resp.clicked() {
         actions.push(Action::SelectTab(Tab::Settings));
     }
@@ -378,7 +389,7 @@ fn paint_secondary_row(ui: &mut Ui, canvas: Rect, m: &Model, actions: &mut Vec<A
         format!("Log ({})", m.log.len())
     };
     let log_highlight = m.log_open || active_error(m).is_some();
-    let resp = theme::gothic_small_button(ui, slot(6), &log_label, true, log_highlight);
+    let resp = theme::gothic_small_button(ui, slot(7), &log_label, true, log_highlight);
     if resp.clicked() {
         actions.push(Action::ToggleLog);
     }
@@ -826,5 +837,103 @@ mod tests {
             assert!(actions.is_empty());
             output.drop_without_applying_deltas();
         }
+    }
+
+    #[test]
+    fn secondary_row_buttons_fit_cleanly_within_slots_and_canvas() {
+        let embedded = crate::assets::EMBEDDED_BRAND_ASSETS;
+        for (name, assets) in [
+            ("default", crate::assets::EmbeddedBrandAssets::default()),
+            ("embedded", embedded),
+        ] {
+            let ctx = egui::Context::default();
+            theme::apply_with_assets(&ctx, &assets);
+            let raw_input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(
+                    Pos2::ZERO,
+                    egui::vec2(CANVAS_W, CANVAS_H),
+                )),
+                ..Default::default()
+            };
+            let output = ctx.run_ui(raw_input, |ui| {
+                let font = theme::display_font_for(ui.ctx(), 14.5);
+                for label in [
+                    "Update",
+                    "Repair",
+                    "Verify",
+                    "Install Folder",
+                    "Host (Live)",
+                    "Saves",
+                    "Settings",
+                    "Log (200)",
+                ] {
+                    let w = text_width(ui.painter(), label, &font);
+                    assert!(
+                        w <= 96.0,
+                        "{name} font: label {label:?} width {w:.1}px exceeds inner slot width 96px"
+                    );
+                }
+            });
+            output.drop_without_applying_deltas();
+        }
+    }
+
+    #[test]
+    fn install_folder_button_emits_action_only_when_folder_exists() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let existing = std::env::temp_dir().join(format!(
+            "launcher-gui-main-folder-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&existing).unwrap();
+        let missing = existing.join("missing");
+
+        let click_slot_3 = |m: &mut Model| -> Vec<Action> {
+            let ctx = egui::Context::default();
+            theme::apply(&ctx);
+            let textures = BrandTextures::new();
+            let pos = egui::pos2(43.0 + 3.0 * (104.0 + 6.0) + 52.0, 516.0 + 17.0);
+            let mut actions = Vec::new();
+            let base = || egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(
+                    Pos2::ZERO,
+                    egui::vec2(CANVAS_W, CANVAS_H),
+                )),
+                ..Default::default()
+            };
+            let mut down = base();
+            down.events.push(egui::Event::PointerMoved(pos));
+            down.events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            });
+            let mut up = base();
+            up.events.push(egui::Event::PointerMoved(pos));
+            up.events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            });
+            for raw in [base(), down, up] {
+                let out = ctx.run_ui(raw, |ui| show(ui, m, &textures, &mut actions));
+                out.drop_without_applying_deltas();
+            }
+            actions
+        };
+
+        let mut m = healthy_model(false, true);
+        m.status.as_mut().unwrap().install_dir = missing;
+        assert!(click_slot_3(&mut m).is_empty());
+
+        m.status.as_mut().unwrap().install_dir = existing.clone();
+        assert_eq!(click_slot_3(&mut m), vec![Action::OpenInstallFolder]);
+
+        let _ = std::fs::remove_dir_all(&existing);
     }
 }

@@ -5,10 +5,11 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use launcher_core::brand::BrandRealm;
-use launcher_core::datadir;
+use launcher_core::confine;
+use launcher_core::datadir::{self, SupportLogBundle};
 use launcher_core::error::{Error, Result};
 use launcher_core::events::{Cancel, Event, Sink};
 use launcher_core::ops::{self, Launcher};
@@ -18,6 +19,23 @@ use launcher_core::types::{
     PlayReport, PlayRequest, PrefixReport, PrefixSetupRequest, Runner, RunnerChoice, SaveCopy,
     SelfUpdateReport, Settings, Status, VerifyReport,
 };
+
+/// Lightweight thread-safe opener for silent URL/folder actions so they never queue behind long ops.
+pub trait SilentRunner: Send + Sync {
+    fn open_url(&self, url: &str) -> Result<()>;
+    fn open_folder(&self, dir: &Path) -> Result<()>;
+    fn ensure_and_open_folder(&self, dir: &Path) -> Result<()> {
+        self.open_folder(dir)
+    }
+    fn open_launcher_logs(&self) -> Result<()> {
+        let dir = datadir::logs_dir(&self.data_dir());
+        self.ensure_and_open_folder(&dir)
+    }
+    fn client_settings_dir(&self) -> Result<PathBuf> {
+        datadir::client_settings_dir()
+    }
+    fn data_dir(&self) -> PathBuf;
+}
 
 /// What the worker needs from `ops::Launcher`; tests plug in a fake.
 pub trait Backend: Send {
@@ -44,9 +62,137 @@ pub trait Backend: Send {
     fn set_settings(&mut self, settings: Settings) -> Result<()>;
     fn open_url(&self, url: &str) -> Result<()>;
     fn open_folder(&self, dir: &Path) -> Result<()>;
+    fn ensure_and_open_folder(&self, dir: &Path) -> Result<()> {
+        self.open_folder(dir)
+    }
+    fn open_launcher_logs(&self) -> Result<()> {
+        let dir = datadir::logs_dir(&self.data_dir());
+        self.ensure_and_open_folder(&dir)
+    }
+    fn client_settings_dir(&self) -> Result<PathBuf> {
+        datadir::client_settings_dir()
+    }
+    fn gather_support_logs(&self) -> Result<SupportLogBundle> {
+        let client_dir = self.client_settings_dir()?;
+        datadir::gather_support_logs(&self.data_dir(), &client_dir, SystemTime::now())
+    }
+    fn silent_runner(&self) -> Option<Arc<dyn SilentRunner>> {
+        None
+    }
     fn game_running(&self, install_dir: &Path) -> bool;
     /// The launcher data folder (`save-copies` lives below it).
     fn data_dir(&self) -> PathBuf;
+}
+
+fn check_existing_real_dir(path: &Path, meta: &std::fs::Metadata) -> Result<()> {
+    if confine::is_link(meta) {
+        return Err(Error::Refused(format!(
+            "{} is a symlink or reparse point and will not be opened",
+            path.display()
+        )));
+    }
+    if !meta.file_type().is_dir() {
+        return Err(Error::Refused(format!("{} is not a folder", path.display())));
+    }
+    Ok(())
+}
+
+fn ensure_real_dir(dir: &Path) -> Result<()> {
+    match std::fs::symlink_metadata(dir) {
+        Ok(meta) => return check_existing_real_dir(dir, &meta),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+
+    let mut missing = Vec::new();
+    let mut cur = dir;
+    let ancestor = loop {
+        match std::fs::symlink_metadata(cur) {
+            Ok(meta) => {
+                check_existing_real_dir(cur, &meta)?;
+                break cur;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let Some(name) = cur.file_name().and_then(|n| n.to_str()) else {
+                    return Err(Error::Refused(format!("cannot safely create {}", dir.display())));
+                };
+                missing.push(name.to_owned());
+                match cur.parent() {
+                    Some(parent) if !parent.as_os_str().is_empty() => cur = parent,
+                    Some(_) => {
+                        let dot = Path::new(".");
+                        let meta = std::fs::symlink_metadata(dot)?;
+                        check_existing_real_dir(dot, &meta)?;
+                        break dot;
+                    }
+                    None => return Err(e.into()),
+                }
+            }
+            Err(e) => return Err(e.into()),
+        }
+    };
+    missing.reverse();
+    let rel = missing.join("/");
+    confine::ensure_dir(ancestor, &rel)?;
+
+    let meta = std::fs::symlink_metadata(dir)?;
+    check_existing_real_dir(dir, &meta)
+}
+
+pub(crate) fn open_existing_folder(
+    dir: &Path,
+    open: impl FnOnce(&Path) -> Result<()>,
+) -> Result<()> {
+    let meta = std::fs::symlink_metadata(dir)?;
+    check_existing_real_dir(dir, &meta)?;
+    open(dir)
+}
+
+pub(crate) fn ensure_folder_and_open(
+    dir: &Path,
+    open: impl FnOnce(&Path) -> Result<()>,
+) -> Result<()> {
+    ensure_real_dir(dir)?;
+    open(dir)
+}
+
+pub(crate) fn ensure_sub_folder_and_open(
+    root: &Path,
+    rel: &str,
+    open: impl FnOnce(&Path) -> Result<()>,
+) -> Result<()> {
+    ensure_real_dir(root)?;
+    let dir = confine::ensure_dir(root, rel)?;
+    let meta = std::fs::symlink_metadata(&dir)?;
+    check_existing_real_dir(&dir, &meta)?;
+    open(&dir)
+}
+
+struct RealSilentRunner {
+    platform: &'static dyn Platform,
+    data_dir: PathBuf,
+}
+
+impl SilentRunner for RealSilentRunner {
+    fn open_url(&self, url: &str) -> Result<()> {
+        self.platform.open_url(url)
+    }
+
+    fn open_folder(&self, dir: &Path) -> Result<()> {
+        open_existing_folder(dir, |d| self.platform.open_folder(d))
+    }
+
+    fn ensure_and_open_folder(&self, dir: &Path) -> Result<()> {
+        ensure_folder_and_open(dir, |d| self.platform.open_folder(d))
+    }
+
+    fn open_launcher_logs(&self) -> Result<()> {
+        ensure_sub_folder_and_open(&self.data_dir, "logs", |d| self.platform.open_folder(d))
+    }
+
+    fn data_dir(&self) -> PathBuf {
+        self.data_dir.clone()
+    }
 }
 
 /// `ops::Launcher` plus the platform of this build.
@@ -149,7 +295,22 @@ impl Backend for RealBackend {
     }
 
     fn open_folder(&self, dir: &Path) -> Result<()> {
-        self.platform.open_folder(dir)
+        open_existing_folder(dir, |d| self.platform.open_folder(d))
+    }
+
+    fn ensure_and_open_folder(&self, dir: &Path) -> Result<()> {
+        ensure_folder_and_open(dir, |d| self.platform.open_folder(d))
+    }
+
+    fn open_launcher_logs(&self) -> Result<()> {
+        ensure_sub_folder_and_open(&self.data_dir, "logs", |d| self.platform.open_folder(d))
+    }
+
+    fn silent_runner(&self) -> Option<Arc<dyn SilentRunner>> {
+        Some(Arc::new(RealSilentRunner {
+            platform: self.platform,
+            data_dir: self.data_dir.clone(),
+        }))
     }
 
     fn game_running(&self, install_dir: &Path) -> bool {
@@ -254,6 +415,7 @@ pub enum Op {
     RestoreSave,
     SaveSettings,
     SetupPrefix,
+    GatherSupportLogs,
 }
 
 impl Op {
@@ -278,6 +440,7 @@ impl Op {
             Op::RestoreSave => "Restoring saves",
             Op::SaveSettings => "Saving settings",
             Op::SetupPrefix => "Setting up the Wine prefix",
+            Op::GatherSupportLogs => "Gathering support logs",
         }
     }
 }
@@ -305,6 +468,9 @@ pub enum Command {
     SetupPrefix(PrefixSetupRequest),
     OpenUrl(String),
     OpenFolder(PathBuf),
+    OpenLauncherLogs,
+    OpenClientLogs,
+    GatherSupportLogs,
 }
 
 impl Command {
@@ -323,11 +489,25 @@ impl Command {
             Command::RestoreSave(_) => Op::RestoreSave,
             Command::SaveSettings(_) => Op::SaveSettings,
             Command::SetupPrefix(_) => Op::SetupPrefix,
+            Command::GatherSupportLogs => Op::GatherSupportLogs,
             Command::PollGame(_)
             | Command::RefreshSaves
             | Command::OpenUrl(_)
-            | Command::OpenFolder(_) => return None,
+            | Command::OpenFolder(_)
+            | Command::OpenLauncherLogs
+            | Command::OpenClientLogs => return None,
         })
+    }
+
+    /// True for silent OS-shell actions safe to dispatch off the serialized long-op queue.
+    pub fn is_silent_shell(&self) -> bool {
+        matches!(
+            self,
+            Command::OpenUrl(_)
+                | Command::OpenFolder(_)
+                | Command::OpenLauncherLogs
+                | Command::OpenClientLogs
+        )
     }
 }
 
@@ -346,6 +526,10 @@ pub enum Done {
     Restored(String),
     SettingsSaved,
     PrefixReady(PrefixReport),
+    SupportLogsGathered {
+        bundle: SupportLogBundle,
+        open_error: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -496,11 +680,80 @@ fn run_command(
             }
             return None;
         }
+        Command::OpenLauncherLogs => {
+            if let Err(e) = backend.open_launcher_logs() {
+                let dir = datadir::logs_dir(&backend.data_dir());
+                emit(Msg::Notice(format!("Cannot open {}: {e}", dir.display())));
+            }
+            return None;
+        }
+        Command::OpenClientLogs => {
+            match backend.client_settings_dir() {
+                Ok(dir) => {
+                    if let Err(e) = backend.ensure_and_open_folder(&dir) {
+                        emit(Msg::Notice(format!("Cannot open {}: {e}", dir.display())));
+                    }
+                }
+                Err(e) => {
+                    emit(Msg::Notice(format!("Cannot locate client logs folder: {e}")));
+                }
+            }
+            return None;
+        }
+        Command::GatherSupportLogs => match backend.gather_support_logs() {
+            Ok(bundle) => {
+                let open_error = backend
+                    .open_folder(&bundle.bundle_dir)
+                    .err()
+                    .map(|e| e.to_string());
+                Outcome::Done(Box::new(Done::SupportLogsGathered { bundle, open_error }))
+            }
+            Err(Error::Cancelled) => Outcome::Cancelled,
+            Err(e) => Outcome::Failed(e.to_string()),
+        },
     })
+}
+
+fn execute_silent(runner: &dyn SilentRunner, cmd: Command, emit: Emit) {
+    match cmd {
+        Command::OpenUrl(url) => {
+            if let Err(e) = runner.open_url(&url) {
+                emit(Msg::Notice(format!("Cannot open {url}: {e}")));
+            }
+        }
+        Command::OpenFolder(dir) => {
+            if let Err(e) = runner.open_folder(&dir) {
+                emit(Msg::Notice(format!("Cannot open {}: {e}", dir.display())));
+            }
+        }
+        Command::OpenLauncherLogs => {
+            if let Err(e) = runner.open_launcher_logs() {
+                let dir = datadir::logs_dir(&runner.data_dir());
+                emit(Msg::Notice(format!("Cannot open {}: {e}", dir.display())));
+            }
+        }
+        Command::OpenClientLogs => match runner.client_settings_dir() {
+            Ok(dir) => {
+                if let Err(e) = runner.ensure_and_open_folder(&dir) {
+                    emit(Msg::Notice(format!("Cannot open {}: {e}", dir.display())));
+                }
+            }
+            Err(e) => {
+                emit(Msg::Notice(format!("Cannot locate client logs folder: {e}")));
+            }
+        },
+        _ => {}
+    }
+    emit(Msg::Idle);
 }
 
 enum Job {
     Run(Box<Command>, Cancel),
+    Shutdown,
+}
+
+enum SilentJob {
+    Run(Box<Command>),
     Shutdown,
 }
 
@@ -509,11 +762,13 @@ type RepaintHook = Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>;
 /// Handle to the worker thread; dropping it cancels the running job and joins the thread.
 pub struct Worker {
     jobs: Sender<Job>,
+    silent_jobs: Option<Sender<SilentJob>>,
     msgs: Receiver<Msg>,
     current: Option<Cancel>,
     in_flight: usize,
     repaint: RepaintHook,
     thread: Option<JoinHandle<()>>,
+    silent_thread: Option<JoinHandle<()>>,
 }
 
 impl Worker {
@@ -521,6 +776,38 @@ impl Worker {
         let (jobs, job_rx) = mpsc::channel::<Job>();
         let (msg_tx, msgs) = mpsc::channel::<Msg>();
         let repaint: RepaintHook = Arc::new(Mutex::new(None));
+        let silent_runner = backend.silent_runner();
+
+        let (silent_jobs, silent_thread) = match silent_runner {
+            Some(runner) => {
+                let (silent_tx, silent_rx) = mpsc::channel::<SilentJob>();
+                let silent_msg_tx = msg_tx.clone();
+                let silent_hook = Arc::clone(&repaint);
+                let handle = std::thread::Builder::new()
+                    .name("launcher-shell".into())
+                    .spawn(move || {
+                        let emit = move |msg: Msg| {
+                            let _ = silent_msg_tx.send(msg);
+                            if let Some(wake) = silent_hook.lock().ok().and_then(|g| g.clone()) {
+                                wake();
+                            }
+                        };
+                        while let Ok(SilentJob::Run(cmd)) = silent_rx.recv() {
+                            let ran = catch_unwind(AssertUnwindSafe(|| {
+                                execute_silent(runner.as_ref(), *cmd, &emit)
+                            }));
+                            if ran.is_err() {
+                                emit(Msg::Notice("internal error: shell action crashed".into()));
+                                emit(Msg::Idle);
+                            }
+                        }
+                    })
+                    .expect("spawn the launcher shell worker thread");
+                (Some(silent_tx), Some(handle))
+            }
+            None => (None, None),
+        };
+
         let hook = Arc::clone(&repaint);
         let thread = std::thread::Builder::new()
             .name("launcher-worker".into())
@@ -552,11 +839,13 @@ impl Worker {
             .expect("spawn the launcher worker thread");
         Worker {
             jobs,
+            silent_jobs,
             msgs,
             current: None,
             in_flight: 0,
             repaint,
             thread: Some(thread),
+            silent_thread,
         }
     }
 
@@ -568,8 +857,19 @@ impl Worker {
     }
 
     pub fn submit(&mut self, cmd: Command) {
+        if cmd.is_silent_shell() {
+            if let Some(silent_jobs) = &self.silent_jobs {
+                self.in_flight += 1;
+                if silent_jobs.send(SilentJob::Run(Box::new(cmd))).is_err() {
+                    self.in_flight -= 1;
+                }
+                return;
+            }
+        }
         let cancel = Cancel::new();
-        self.current = Some(cancel.clone());
+        if cmd.op().is_some() {
+            self.current = Some(cancel.clone());
+        }
         self.in_flight += 1;
         if self.jobs.send(Job::Run(Box::new(cmd), cancel)).is_err() {
             self.in_flight -= 1;
@@ -616,7 +916,13 @@ impl Drop for Worker {
     fn drop(&mut self) {
         self.stop();
         let _ = self.jobs.send(Job::Shutdown);
+        if let Some(silent_jobs) = &self.silent_jobs {
+            let _ = silent_jobs.send(SilentJob::Shutdown);
+        }
         if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+        if let Some(thread) = self.silent_thread.take() {
             let _ = thread.join();
         }
     }
@@ -650,6 +956,10 @@ pub(crate) mod fake {
         pub saved_settings: Vec<Settings>,
         pub opened_urls: Vec<String>,
         pub opened_folders: Vec<PathBuf>,
+        pub data_dir: PathBuf,
+        pub client_settings_dir: PathBuf,
+        pub support_bundle: Option<SupportLogBundle>,
+        pub gather_gate: Option<Receiver<()>>,
         pub block_install: bool,
         pub install_cancelled: bool,
         pub self_update_report: SelfUpdateReport,
@@ -717,6 +1027,13 @@ pub(crate) mod fake {
             saved_settings: Vec::new(),
             opened_urls: Vec::new(),
             opened_folders: Vec::new(),
+            data_dir: PathBuf::from("/data"),
+            client_settings_dir: PathBuf::from("/home/user/.d2r-client"),
+            support_bundle: Some(SupportLogBundle {
+                bundle_dir: PathBuf::from("/data/logs/support-20261220-120000"),
+                copied_files: vec!["launcher.log".into(), "perf-log.txt".into()],
+            }),
+            gather_gate: None,
             block_install: false,
             install_cancelled: false,
             self_update_report: SelfUpdateReport::default(),
@@ -732,14 +1049,49 @@ pub(crate) mod fake {
         )
     }
 
-    impl FakeBackend {
-        fn note(&self, call: &str) -> Result<()> {
-            let mut s = self.state.lock().unwrap();
-            s.calls.push(call.to_string());
-            match s.fail {
+    impl FakeState {
+        fn note(&mut self, call: &str) -> Result<()> {
+            self.calls.push(call.to_string());
+            match self.fail {
                 Some(op) if call.starts_with(op) => Err(Error::Refused(format!("{op} refused"))),
                 _ => Ok(()),
             }
+        }
+    }
+
+    struct FakeSilentRunner {
+        state: Arc<Mutex<FakeState>>,
+    }
+
+    impl SilentRunner for FakeSilentRunner {
+        fn open_url(&self, url: &str) -> Result<()> {
+            let mut s = self.state.lock().unwrap();
+            s.note("open_url")?;
+            s.opened_urls.push(url.to_string());
+            Ok(())
+        }
+
+        fn open_folder(&self, dir: &Path) -> Result<()> {
+            let mut s = self.state.lock().unwrap();
+            s.note("open_folder")?;
+            s.opened_folders.push(dir.to_path_buf());
+            Ok(())
+        }
+
+        fn client_settings_dir(&self) -> Result<PathBuf> {
+            let mut s = self.state.lock().unwrap();
+            s.note("client_settings_dir")?;
+            Ok(s.client_settings_dir.clone())
+        }
+
+        fn data_dir(&self) -> PathBuf {
+            self.state.lock().unwrap().data_dir.clone()
+        }
+    }
+
+    impl FakeBackend {
+        fn note(&self, call: &str) -> Result<()> {
+            self.state.lock().unwrap().note(call)
         }
     }
 
@@ -936,12 +1288,46 @@ pub(crate) mod fake {
             Ok(())
         }
 
+        fn ensure_and_open_folder(&self, dir: &Path) -> Result<()> {
+            self.open_folder(dir)
+        }
+
+        fn client_settings_dir(&self) -> Result<PathBuf> {
+            self.note("client_settings_dir")?;
+            Ok(self.state.lock().unwrap().client_settings_dir.clone())
+        }
+
+        fn gather_support_logs(&self) -> Result<SupportLogBundle> {
+            self.note("gather_support_logs")?;
+            let (scripted, data_dir, gate) = {
+                let mut s = self.state.lock().unwrap();
+                (s.support_bundle.clone(), s.data_dir.clone(), s.gather_gate.take())
+            };
+            if let Some(rx) = gate {
+                let _ = self.started.send("gather_support_logs");
+                let _ = rx.recv_timeout(Duration::from_secs(10));
+            }
+            match scripted {
+                Some(bundle) => Ok(bundle),
+                None => {
+                    let client_dir = self.client_settings_dir()?;
+                    datadir::gather_support_logs(&data_dir, &client_dir, SystemTime::now())
+                }
+            }
+        }
+
+        fn silent_runner(&self) -> Option<Arc<dyn SilentRunner>> {
+            Some(Arc::new(FakeSilentRunner {
+                state: Arc::clone(&self.state),
+            }))
+        }
+
         fn game_running(&self, _install_dir: &Path) -> bool {
             self.state.lock().unwrap().status.game_running
         }
 
         fn data_dir(&self) -> PathBuf {
-            PathBuf::from("/data")
+            self.state.lock().unwrap().data_dir.clone()
         }
     }
 }
@@ -1192,5 +1578,282 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(err, Error::Refused(m) if m.contains("already running")));
+    }
+
+    struct TempDirGuard(PathBuf);
+
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn unique_temp_dir(label: &str) -> TempDirGuard {
+        let nanos = SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "launcher-gui-worker-{label}-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        TempDirGuard(dir)
+    }
+
+    #[test]
+    fn ensure_folder_and_open_creates_missing_dir_and_rejects_files() {
+        let temp = unique_temp_dir("ensure-open");
+        let missing = temp.0.join("nested").join("logs");
+        assert!(!missing.exists());
+
+        let mut opened = None;
+        ensure_folder_and_open(&missing, |d| {
+            assert!(d.is_dir());
+            opened = Some(d.to_path_buf());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(opened.as_deref(), Some(missing.as_path()));
+
+        let file = temp.0.join("not-a-dir");
+        std::fs::write(&file, b"x").unwrap();
+        let err = ensure_folder_and_open(&file, |_| panic!("must not open regular file"))
+            .unwrap_err();
+        assert!(matches!(err, Error::Refused(_)));
+
+        let open_err = ensure_folder_and_open(&missing, |_| Err(Error::Launch("boom".into())))
+            .unwrap_err();
+        assert!(matches!(open_err, Error::Launch(m) if m == "boom"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ensure_folder_and_open_refuses_symlinks_without_opening() {
+        use std::os::unix::fs::symlink;
+
+        let temp = unique_temp_dir("symlink-refuse");
+        let target = temp.0.join("outside");
+        std::fs::create_dir_all(&target).unwrap();
+
+        let linked_dir = temp.0.join("linked-client");
+        symlink(&target, &linked_dir).unwrap();
+        let err = ensure_folder_and_open(&linked_dir, |_| panic!("must not open symlink target"))
+            .unwrap_err();
+        assert!(matches!(err, Error::Refused(_)), "{err:?}");
+
+        let dangling = temp.0.join("dangling");
+        symlink(temp.0.join("nonexistent"), &dangling).unwrap();
+        let err = ensure_folder_and_open(&dangling, |_| panic!("must not open dangling symlink"))
+            .unwrap_err();
+        assert!(matches!(err, Error::Refused(_)), "{err:?}");
+
+        let nested_under_link = linked_dir.join("child");
+        let err = ensure_folder_and_open(&nested_under_link, |_| {
+            panic!("must not traverse symlinked ancestor")
+        })
+        .unwrap_err();
+        assert!(matches!(err, Error::Refused(_)), "{err:?}");
+        assert!(!target.join("child").exists());
+
+        let data_dir = temp.0.join("data");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        symlink(&target, data_dir.join("logs")).unwrap();
+        let err = ensure_sub_folder_and_open(&data_dir, "logs", |_| {
+            panic!("must not open symlinked logs dir")
+        })
+        .unwrap_err();
+        assert!(matches!(err, Error::Refused(_)), "{err:?}");
+
+        let linked_data = temp.0.join("linked-data");
+        symlink(&target, &linked_data).unwrap();
+        let err = ensure_sub_folder_and_open(&linked_data, "logs", |_| {
+            panic!("must not traverse symlinked data_dir")
+        })
+        .unwrap_err();
+        assert!(matches!(err, Error::Refused(_)), "{err:?}");
+    }
+
+    #[test]
+    fn silent_log_opens_run_immediately_while_busy_without_breaking_stop() {
+        let (backend, state, started) = fake::new();
+        state.lock().unwrap().block_install = true;
+        let mut worker = Worker::spawn(Box::new(backend));
+
+        worker.submit(Command::Install(InstallRequest::default()));
+        assert_eq!(started.recv_timeout(Duration::from_secs(10)), Ok("install"));
+
+        worker.submit(Command::OpenLauncherLogs);
+        worker.submit(Command::OpenClientLogs);
+
+        let mut idles = 0;
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while idles < 2 && std::time::Instant::now() < deadline {
+            match worker.recv_timeout(Duration::from_secs(5)) {
+                Some(Msg::Idle) => idles += 1,
+                Some(Msg::Event(_)) => {}
+                other => panic!("unexpected message while install blocked: {other:?}"),
+            }
+        }
+        assert_eq!(idles, 2, "both silent opens must complete while install is still blocked");
+        assert_eq!(
+            state.lock().unwrap().opened_folders,
+            vec![
+                PathBuf::from("/data/logs"),
+                PathBuf::from("/home/user/.d2r-client"),
+            ]
+        );
+        assert_eq!(worker.in_flight(), 1, "install is still active");
+
+        worker.stop();
+        let mut outcome = None;
+        while worker.in_flight() > 0 {
+            if let Some(Msg::Finished { outcome: o, .. }) =
+                worker.recv_timeout(Duration::from_secs(10))
+            {
+                outcome = Some(o);
+            }
+        }
+        assert_eq!(outcome, Some(Outcome::Cancelled));
+        assert!(state.lock().unwrap().install_cancelled);
+    }
+
+    #[test]
+    fn open_launcher_and_client_logs_commands_open_expected_dirs_and_report_errors() {
+        let (msgs, state) = run(Command::OpenLauncherLogs, None);
+        assert_eq!(msgs, vec![Msg::Idle]);
+        assert_eq!(
+            state.lock().unwrap().opened_folders,
+            vec![PathBuf::from("/data/logs")]
+        );
+
+        let (msgs, _) = run(Command::OpenLauncherLogs, Some("open_folder"));
+        assert!(matches!(&msgs[0], Msg::Notice(n) if n.contains("/data/logs") && n.contains("refused")));
+
+        let (msgs, state) = run(Command::OpenClientLogs, None);
+        assert_eq!(msgs, vec![Msg::Idle]);
+        assert_eq!(
+            state.lock().unwrap().opened_folders,
+            vec![PathBuf::from("/home/user/.d2r-client")]
+        );
+
+        let (msgs, _) = run(Command::OpenClientLogs, Some("client_settings_dir"));
+        assert!(matches!(
+            &msgs[0],
+            Msg::Notice(n) if n.contains("Cannot locate client logs folder") && n.contains("refused")
+        ));
+
+        let (msgs, _) = run(Command::OpenClientLogs, Some("open_folder"));
+        assert!(matches!(
+            &msgs[0],
+            Msg::Notice(n) if n.contains(".d2r-client") && n.contains("refused")
+        ));
+    }
+
+    #[test]
+    fn gather_support_logs_command_gathers_opens_bundle_and_propagates_errors() {
+        let temp = unique_temp_dir("gather-logs");
+        let data = temp.0.join("data");
+        let client = temp.0.join("client");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir_all(client.join("logs")).unwrap();
+        std::fs::write(datadir::log_file(&data), b"launcher log").unwrap();
+        std::fs::write(client.join("perf-log.txt"), b"perf log").unwrap();
+        std::fs::write(client.join("logs/crash-01.log"), b"crash log").unwrap();
+
+        let (mut backend, state, _rx) = fake::new();
+        {
+            let mut s = state.lock().unwrap();
+            s.data_dir = data.clone();
+            s.client_settings_dir = client.clone();
+            s.support_bundle = None;
+        }
+        let out = Mutex::new(Vec::new());
+        execute(&mut backend, Command::GatherSupportLogs, &Cancel::new(), &|m| {
+            out.lock().unwrap().push(m);
+        });
+        let msgs = out.into_inner().unwrap();
+        let finished = msgs
+            .iter()
+            .find_map(|m| match m {
+                Msg::Finished {
+                    op: Op::GatherSupportLogs,
+                    outcome: Outcome::Done(done),
+                } => match done.as_ref() {
+                    Done::SupportLogsGathered { bundle, open_error } => {
+                        Some((bundle.clone(), open_error.clone()))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            })
+            .expect("SupportLogsGathered outcome");
+        assert!(finished.0.bundle_dir.is_dir());
+        assert!(finished.0.bundle_dir.starts_with(datadir::logs_dir(&data)));
+        assert_eq!(
+            finished.0.copied_files,
+            vec!["launcher.log", "perf-log.txt", "crash-01.log"]
+        );
+        assert_eq!(finished.1, None);
+        assert_eq!(state.lock().unwrap().opened_folders, vec![finished.0.bundle_dir]);
+
+        let (msgs, _) = run(Command::GatherSupportLogs, Some("open_folder"));
+        assert!(msgs.iter().any(|m| matches!(
+            m,
+            Msg::Finished {
+                op: Op::GatherSupportLogs,
+                outcome: Outcome::Done(done),
+            } if matches!(done.as_ref(), Done::SupportLogsGathered { open_error: Some(err), .. } if err.contains("refused"))
+        )));
+
+        let (msgs, _) = run(Command::GatherSupportLogs, Some("gather_support_logs"));
+        assert!(msgs.iter().any(|m| matches!(
+            m,
+            Msg::Finished {
+                op: Op::GatherSupportLogs,
+                outcome: Outcome::Failed(err),
+            } if err.contains("refused")
+        )));
+    }
+
+    #[test]
+    fn open_existing_folder_opens_real_dir_and_refuses_missing_and_files() {
+        let temp = unique_temp_dir("open-existing");
+        let missing = temp.0.join("missing");
+
+        let mut opened = None;
+        open_existing_folder(&temp.0, |d| {
+            opened = Some(d.to_path_buf());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(opened.as_deref(), Some(temp.0.as_path()));
+
+        let err = open_existing_folder(&missing, |_| panic!("must not open missing dir"))
+            .unwrap_err();
+        assert!(matches!(err, Error::Io(e) if e.kind() == std::io::ErrorKind::NotFound));
+        assert!(!missing.exists());
+
+        let file = temp.0.join("not-a-dir");
+        std::fs::write(&file, b"x").unwrap();
+        let err = open_existing_folder(&file, |_| panic!("must not open regular file"))
+            .unwrap_err();
+        assert!(matches!(err, Error::Refused(_)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn open_existing_folder_refuses_symlinks_without_opening() {
+        use std::os::unix::fs::symlink;
+
+        let temp = unique_temp_dir("open-existing-symlink");
+        let target = temp.0.join("outside");
+        std::fs::create_dir_all(&target).unwrap();
+
+        let linked_dir = temp.0.join("linked-install");
+        symlink(&target, &linked_dir).unwrap();
+        let err = open_existing_folder(&linked_dir, |_| panic!("must not open symlink target"))
+            .unwrap_err();
+        assert!(matches!(err, Error::Refused(_)), "{err:?}");
     }
 }

@@ -226,6 +226,10 @@ pub enum Action {
     AskRestore(String),
     ConfirmRestore,
     OpenSavesFolder,
+    OpenInstallFolder,
+    OpenLauncherLogs,
+    OpenClientLogs,
+    GatherSupportLogs,
     SetSite(String),
     SetChannel(String),
     SetVia(TransportVia),
@@ -278,6 +282,10 @@ impl std::fmt::Debug for Action {
             Self::AskRestore(v) => f.debug_tuple("AskRestore").field(v).finish(),
             Self::ConfirmRestore => f.write_str("ConfirmRestore"),
             Self::OpenSavesFolder => f.write_str("OpenSavesFolder"),
+            Self::OpenInstallFolder => f.write_str("OpenInstallFolder"),
+            Self::OpenLauncherLogs => f.write_str("OpenLauncherLogs"),
+            Self::OpenClientLogs => f.write_str("OpenClientLogs"),
+            Self::GatherSupportLogs => f.write_str("GatherSupportLogs"),
             Self::SetSite(v) => f.debug_tuple("SetSite").field(v).finish(),
             Self::SetChannel(v) => f.debug_tuple("SetChannel").field(v).finish(),
             Self::SetVia(v) => f.debug_tuple("SetVia").field(v).finish(),
@@ -329,6 +337,7 @@ pub struct Model {
     pub progress: Option<Progress>,
     pub log: VecDeque<LogLine>,
     pub log_open: bool,
+    pub diagnostics_status: Option<(String, Tone)>,
     pub dialog: Option<Dialog>,
     pub game_dir_error: Option<String>,
     /// Text field buffers, synced from the backend and committed on focus loss.
@@ -363,6 +372,7 @@ impl Model {
             progress: None,
             log: VecDeque::new(),
             log_open: false,
+            diagnostics_status: None,
             dialog: None,
             game_dir_error: None,
             install_dir_edit: String::new(),
@@ -504,6 +514,33 @@ impl Model {
             Some(s) if s.d2r.is_none() => Some("no Diablo II: Resurrected folder selected".into()),
             _ => None,
         })
+    }
+
+    pub fn install_dir(&self) -> Option<PathBuf> {
+        self.status
+            .as_ref()
+            .map(|s| s.install_dir.clone())
+            .filter(|p| !p.as_os_str().is_empty())
+            .or_else(|| {
+                self.settings
+                    .install_dir
+                    .clone()
+                    .filter(|p| !p.as_os_str().is_empty())
+            })
+            .or_else(|| launcher_core::datadir::default_install_dir(&self.brand).ok())
+    }
+
+    pub fn open_install_folder_blocked(&self) -> Option<String> {
+        if let Some(reason) = self.busy_reason() {
+            return Some(reason);
+        }
+        let Some(dir) = self.install_dir() else {
+            return Some("no install folder is configured".into());
+        };
+        if !dir.is_dir() {
+            return Some("install folder does not exist yet".into());
+        }
+        None
     }
 
     pub fn host_start_blocked(&self) -> Option<String> {
