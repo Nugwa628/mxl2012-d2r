@@ -7,7 +7,7 @@ No D2RLoader and no injected DLLs: the game client, server, realm gateway, proto
 launcher in [`launcher/`](launcher/). Median XL 2012's content is loaded as ordinary data mods on top of your own
 Diablo II: Resurrected install.
 
-> **Beta release.** The current game release is **`beta-1.0.2`** (with separate launcher & standalone server version **`1.1.0`**).
+> **Beta release.** The current game release is **`beta-1.0.3`** (with separate launcher & standalone server version **`1.1.1`**).
 > Expect rough edges and report them in the [issue tracker](https://github.com/Nugwa628/mxl2012-d2r/issues).
 
 > **Looking for the D2RLoader-based version?** The previous port (a D2RLoader / OpenLoader mod with C++ plugins) is
@@ -19,25 +19,25 @@ Diablo II: Resurrected install.
 You need your own, legitimate retail **Diablo II: Resurrected** installed through Battle.net (game version 3.4, build
 95032), and Windows x64 with DirectX 12. Nothing is copied out of or written into your Diablo II: Resurrected folder.
 
-1. Download **`Median-XL-2012-Launcher.exe`** (launcher **`1.1.0`**, with built-in **Host** tab) from
-   <https://files.wyrd.games/median-xl-2012/launcher/1.1.0/Median-XL-2012-Launcher.exe> (or from the
+1. Download **`Median-XL-2012-Launcher.exe`** (launcher **`1.1.1`**, with built-in **Host** tab) from
+   <https://files.wyrd.games/median-xl-2012/launcher/1.1.1/Median-XL-2012-Launcher.exe> (or from the
    [GitHub Releases](https://github.com/Nugwa628/mxl2012-d2r/releases) page). The executable is Authenticode-signed by
    Wyrd.
-2. Optional: check the download against the SHA-256 published next to it. For launcher **`1.1.0`** it is
-   `21af78307d796d27b7cc5fe3be6ba6b2e460a36ccb8a397d3c0cd6208f3bf7ce`.
+2. Optional: check the download against the SHA-256 published next to it. For launcher **`1.1.1`** it is
+   `148842eab093ec8ab8ccfec6c4af3cbcae4ef91d6bf72cb3a8fd21a49280b0b2`.
 3. Start the launcher, let it find your Diablo II: Resurrected install (or point it at the folder), and click **Install**.
-   The launcher downloads game release **`beta-1.0.2`** (the client stack and mod packages) into its own folder, about
+   The launcher downloads game release **`beta-1.0.3`** (the client stack and mod packages) into its own folder, about
    1.7 GB unpacked (~297 MiB download).
 4. Click **Play** (or open the **Host** tab to host a community game node).
 
 Standalone community server: if you want to host a dedicated community game node without the full launcher UI (supports
-both GUI and `--headless` CLI mode), download **`Median-XL-2012-Server.exe`** (**`1.1.0`**, Wyrd-signed) from
-<https://files.wyrd.games/median-xl-2012/launcher/1.1.0/Median-XL-2012-Server.exe> (SHA-256
-`f13dece3682b4fa22fbe26075874f7f8ca1f80181e30af2610a0c5ecd9a649ab`; also attached on GitHub Releases).
+both GUI and `--headless` CLI mode), download **`Median-XL-2012-Server.exe`** (**`1.1.1`**, Wyrd-signed) from
+<https://files.wyrd.games/median-xl-2012/launcher/1.1.1/Median-XL-2012-Server.exe> (SHA-256
+`5168baa950f12e857dc419de23dca7cdfe656add62c1ad8dd405b86635ae5af0`; also attached on GitHub Releases).
 
-Manual download: if you prefer to download the `beta-1.0.2` release archive directly from the CDN, it is hosted at
-<https://files.wyrd.games/median-xl-2012/releases/beta-1.0.2/median-xl-2012-beta-1.0.2.7z> (SHA-256
-`a911539b01a46388ec8a119518352ad256b73b7c99109b4c2112a4c797ba386b`; see
+Manual download: if you prefer to download the `beta-1.0.3` release archive directly from the CDN, it is hosted at
+<https://files.wyrd.games/median-xl-2012/releases/beta-1.0.3/median-xl-2012-beta-1.0.3.7z> (SHA-256
+`c80422dd76fb0b7580ac8aa7c12fa2255fe0c6883d365cc5f09f9f2c8b828748`; see
 <https://files.wyrd.games/median-xl-2012/channels/stable.json> for current game and launcher versions and SHA-256
 checksums).
 
@@ -51,10 +51,10 @@ write, remove or ship player data, and your normal Diablo II: Resurrected saves 
 
 ### Platforms
 
-| Platform | Status in `beta-1.0.2` (launcher & server `1.1.0`) |
+| Platform | Status in `beta-1.0.3` (launcher & server `1.1.1`) |
 |---|---|
-| Windows x64 | Supported. Wyrd-signed launcher (`1.1.0`), standalone server (`1.1.0`), `d2r-client.exe`, `d2-server.exe` and shader translator. |
-| Linux x64 | Experimental. Unsigned Linux launcher and standalone server (`1.1.0`) are published on the CDN; the launcher runs the Windows client through Wine, Proton or `umu-run`. The Rust crates are cross-platform and build from source with Cargo. On Linux, `d2r-client` needs your Battle.net session details passed on its command line; its README explains how (`ids.sh`). |
+| Windows x64 | Supported. Wyrd-signed launcher (`1.1.1`), standalone server (`1.1.1`), `d2r-client.exe`, `d2-server.exe` and shader translator. |
+| Linux x64 | Experimental. Unsigned Linux launcher and standalone server (`1.1.1`) are published on the CDN; the launcher runs the Windows client through Wine, Proton or `umu-run`. The Rust crates are cross-platform and build from source with Cargo. On Linux, `d2r-client` needs your Battle.net session details passed on its command line; its README explains how (`ids.sh`). |
 | macOS | No release package. |
 
 ## Game modes
@@ -76,8 +76,8 @@ and game lists live on the realm; the developer menu and other cheats are not av
 Multi-node realms & community hosting: when creating a game, the **Region** selector defaults to **Auto (Lowest Ping)**
 with live `d2-ping/1` latency measurements and opt-in `[Community: <host>]` nodes. You can host a community game node
 directly from the launcher's **Host** tab or with the standalone `Median-XL-2012-Server.exe` (GUI or `--headless`),
-using `0xE6`+`0xE7` community auto-enrollment, `d2-reach` UDP hole-punching / IPv6 auto-discovery, and tamper-evident
-`D2JR` audit logging.
+using `0xE6`+`0xE7` community auto-enrollment (no 24-hour expiry), dual-stack IPv4/IPv6 `d2-reach` (`D2RC` + `D2PN`)
+UDP hole-punching with zero port-forwarding required, and tamper-evident `D2JR` audit logging.
 
 Battle.net check: at startup `d2r-client` verifies your Diablo II: Resurrected entitlement locally from your Battle.net
 session file. For the realm only a session-bound zero-knowledge proof is sent; the cookie signature never leaves your
