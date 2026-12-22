@@ -664,12 +664,16 @@ fn a_node_without_expiry_runs_end_to_end_and_never_renews() {
     host_community_node_end_to_end(node_supervisor::NEVER_EXPIRES_UNIX, None);
 }
 
+#[cfg(unix)]
+static SCRIPT_EXEC_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// `expires_at` is what the realm sends, `shown_expiry` what the launcher makes of it.
 #[cfg(unix)]
 fn host_community_node_end_to_end(expires_at: u64, shown_expiry: Option<u64>) {
-    // One at a time: a process forked while the other test still writes its server script keeps that file busy.
-    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _guard = LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    // One at a time: a process forked while another test still writes its server script keeps that file busy.
+    let _guard = SCRIPT_EXEC_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     use std::os::unix::fs::PermissionsExt;
     use std::time::Instant;
 
@@ -873,4 +877,145 @@ fn host_community_node_end_to_end(expires_at: u64, shown_expiry: Option<u64>) {
     assert_eq!(seen_enroll.label, "West Community Node");
     assert_eq!(seen_enroll.max_seats, 24);
     assert_eq!(seen_enroll.mod_manifest_sha256, expected_manifest_sha);
+}
+
+#[cfg(unix)]
+#[test]
+fn supervisor_sets_permanent_exit_code_on_banned_or_disabled_enrollment_and_none_on_transient() {
+    let _guard = SCRIPT_EXEC_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::Instant;
+
+    use launcher_core::types::HostNodeSettings;
+    use node_supervisor::{
+        DiscoveredPaths, NodeState, NodeSupervisor, StartParams, EXIT_CODE_SUPERSEDED,
+        STAGED_SERVER_FILENAME,
+    };
+
+    for (code, expected_exit_code, expected_substr) in [
+        (
+            EnrollCommunityNodeError::AccountBanned,
+            Some(EXIT_CODE_SUPERSEDED),
+            "not permitted to host community nodes",
+        ),
+        (
+            EnrollCommunityNodeError::Disabled,
+            Some(EXIT_CODE_SUPERSEDED),
+            "currently disabled on this realm",
+        ),
+        (
+            EnrollCommunityNodeError::RateLimited,
+            None,
+            "Rate limited",
+        ),
+        (
+            EnrollCommunityNodeError::InternalError,
+            None,
+            "Realm enrollment service error",
+        ),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let data_dir = tmp.path().join("data");
+        let node_dir = data_dir.join("node");
+        let identity_dir = node_dir.join("identity");
+        let d2r_dir = tmp.path().join("d2r");
+        let install_dir = tmp.path().join("install");
+        let mods_dir = install_dir.join("client").join("mods");
+        let source_server = install_dir.join("client").join(STAGED_SERVER_FILENAME);
+
+        fs::create_dir_all(&d2r_dir).unwrap();
+        fs::create_dir_all(&mods_dir).unwrap();
+        write_test_mods(&mods_dir);
+
+        let fp = sample_fingerprint();
+        let script = format!(
+            "#!/bin/sh\n\
+             set -eu\n\
+             if [ \"${{1:-}}\" = \"node-identity\" ]; then\n\
+                 shift\n\
+                 base=\"\"\n\
+                 while [ \"$#\" -gt 0 ]; do\n\
+                     if [ \"$1\" = \"--quic-identity\" ]; then\n\
+                         base=\"$2\"\n\
+                         shift 2\n\
+                     else\n\
+                         shift\n\
+                     fi\n\
+                 done\n\
+                 printf 'fake-cert' > \"${{base}}.crt\"\n\
+                 printf 'fake-key' > \"${{base}}.key\"\n\
+                 printf '%s\\n' '{fp}'\n\
+                 exit 0\n\
+             fi\n\
+             exit 99\n"
+        );
+        fs::write(&source_server, script).unwrap();
+        fs::set_permissions(&source_server, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let gw = MockQuicGateway::start(GatewayBehavior {
+            expected_account: "community-host".to_owned(),
+            expected_password: "test-password".to_owned(),
+            identity_result: bs::RealmIdentityResult::Ok,
+            enroll_reply: bs::EnrollCommunityNode::Err {
+                code,
+                message: "gateway refusal detail".to_owned(),
+            },
+        });
+
+        let discovered = DiscoveredPaths {
+            brand_product_id: "test-brand".into(),
+            brand_display_name: "Test Brand".into(),
+            realm_host: Some(gw.addr.to_string()),
+            realm: None,
+            data_dir,
+            node_dir: node_dir.clone(),
+            identity_dir,
+            d2r_dir: Some(d2r_dir),
+            d2r_build: Some("95032".into()),
+            install_dir: Some(install_dir),
+            install_version: Some("1.0.0".into()),
+            mods_dir: Some(mods_dir),
+            source_server_exe: Some(source_server),
+            saved_host_settings: HostNodeSettings::default(),
+            cookie_path: None,
+            machine_guid: None,
+            volume_serial: None,
+            wine_prefix: None,
+        };
+
+        let config = NodeConfig {
+            region: "us-west".into(),
+            label: "West Community Node".into(),
+            max_seats: 24,
+            bundle_path: None,
+            ..NodeConfig::default()
+        };
+
+        let mut params = StartParams::new(config, discovered);
+        params.credentials = Some(EnrollmentCredentials::new("community-host", "test-password"));
+        params.realm_ca_pem_override = Some(gw.ca_pem.clone());
+        params.spki_pins_override = vec![gw.leaf_spki_pin];
+        params.enrollment = Some(Arc::new(QuicCommunityEnrollmentProvider::with_prover(
+            test_prover(),
+        )));
+
+        let supervisor = NodeSupervisor::new();
+        supervisor.start(params).unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while supervisor.is_active() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(20));
+        }
+
+        let st = supervisor.status_snapshot();
+        let _ = gw.join();
+        assert_eq!(st.exit_code, expected_exit_code, "code={code:?}, status={st:?}");
+        assert!(
+            matches!(st.state, NodeState::Error(ref m) if m.contains(expected_substr)),
+            "code={code:?}, state={:?}",
+            st.state
+        );
+    }
 }

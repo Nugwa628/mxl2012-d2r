@@ -491,9 +491,14 @@ impl SupervisorContext {
     }
 
     fn fail(&self, message: impl Into<String>) {
+        self.fail_with_exit_code(message, None);
+    }
+
+    fn fail_with_exit_code(&self, message: impl Into<String>, exit_code: Option<i32>) {
         let message = message.into();
         self.update(|st| {
             st.pid = None;
+            st.exit_code = exit_code;
             st.state = NodeState::Error(message.clone());
             st.link_state = LinkState::Disconnected;
             st.last_error = Some(message.clone());
@@ -995,6 +1000,14 @@ impl Drop for LeaseRenewer {
     }
 }
 
+fn fail_enrollment(ctx: &SupervisorContext, err: Error) {
+    let exit_code = match &err {
+        Error::EnrollmentRefused(_) => Some(EXIT_CODE_SUPERSEDED),
+        _ => None,
+    };
+    ctx.fail_with_exit_code(err.to_string(), exit_code);
+}
+
 fn run_supervisor(ctx: SupervisorContext, mut params: StartParams) {
     let d2r_dir = match params
         .config
@@ -1118,7 +1131,7 @@ fn run_supervisor(ctx: SupervisorContext, mut params: StartParams) {
             if abort_if_stopped(&ctx) {
                 return;
             }
-            ctx.fail(err.to_string());
+            fail_enrollment(&ctx, err);
             return;
         }
     };
@@ -1730,5 +1743,32 @@ mod tests {
             "expected clock-skew warning in logs: {:?}",
             st.logs
         );
+    }
+
+    #[test]
+    fn fail_enrollment_sets_permanent_exit_code_only_for_refused_errors() {
+        let make_ctx = || SupervisorContext {
+            status: Arc::new(Mutex::new(NodeStatus {
+                state: NodeState::Starting,
+                ..NodeStatus::default()
+            })),
+            stop_flag: Arc::new(AtomicBool::new(false)),
+            on_change: None,
+        };
+
+        let refused_ctx = make_ctx();
+        fail_enrollment(
+            &refused_ctx,
+            Error::EnrollmentRefused("This account is not permitted to host community nodes".into()),
+        );
+        let refused_st = refused_ctx.status.lock().unwrap();
+        assert_eq!(refused_st.exit_code, Some(EXIT_CODE_SUPERSEDED));
+        assert!(matches!(refused_st.state, NodeState::Error(ref m) if m.contains("not permitted")));
+
+        let transient_ctx = make_ctx();
+        fail_enrollment(&transient_ctx, Error::Enrollment("Timed out connecting to realm gateway".into()));
+        let transient_st = transient_ctx.status.lock().unwrap();
+        assert_eq!(transient_st.exit_code, None);
+        assert!(matches!(transient_st.state, NodeState::Error(ref m) if m.contains("Timed out")));
     }
 }

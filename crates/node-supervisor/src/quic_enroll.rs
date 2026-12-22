@@ -130,7 +130,7 @@ fn enroll_over_quic(
 
     match enroll_reply {
         bs::EnrollCommunityNode::Err { code, message } => {
-            Err(Error::Enrollment(friendly_enroll_error(code, &message)))
+            Err(enroll_reply_error(code, &message))
         }
         bs::EnrollCommunityNode::Ok {
             node_id,
@@ -168,6 +168,29 @@ fn enroll_over_quic(
                 enrolled_account: Some(account.to_owned()),
             })
         }
+    }
+}
+
+pub fn is_permanent_enroll_refusal(code: EnrollCommunityNodeError) -> bool {
+    match code {
+        EnrollCommunityNodeError::AccountBanned | EnrollCommunityNodeError::Disabled => true,
+        EnrollCommunityNodeError::IdentityRequired
+        | EnrollCommunityNodeError::ManifestMismatch
+        | EnrollCommunityNodeError::RateLimited
+        | EnrollCommunityNodeError::InvalidRegion
+        | EnrollCommunityNodeError::InvalidLabel
+        | EnrollCommunityNodeError::InvalidMaxSeats
+        | EnrollCommunityNodeError::NodeLimitReached
+        | EnrollCommunityNodeError::InternalError => false,
+    }
+}
+
+fn enroll_reply_error(code: EnrollCommunityNodeError, server_message: &str) -> Error {
+    let msg = friendly_enroll_error(code, server_message);
+    if is_permanent_enroll_refusal(code) {
+        Error::EnrollmentRefused(msg)
+    } else {
+        Error::Enrollment(msg)
     }
 }
 
@@ -705,6 +728,39 @@ mod tests {
     }
 
     #[test]
+    fn enroll_reply_error_marks_only_permanent_refusals() {
+        for code in [
+            EnrollCommunityNodeError::AccountBanned,
+            EnrollCommunityNodeError::Disabled,
+        ] {
+            assert!(is_permanent_enroll_refusal(code), "{code:?}");
+            let err = enroll_reply_error(code, "admin ban");
+            assert!(
+                matches!(err, Error::EnrollmentRefused(ref m) if m.contains("admin ban")),
+                "code={code:?}, err={err:?}"
+            );
+        }
+
+        for code in [
+            EnrollCommunityNodeError::IdentityRequired,
+            EnrollCommunityNodeError::ManifestMismatch,
+            EnrollCommunityNodeError::RateLimited,
+            EnrollCommunityNodeError::InvalidRegion,
+            EnrollCommunityNodeError::InvalidLabel,
+            EnrollCommunityNodeError::InvalidMaxSeats,
+            EnrollCommunityNodeError::NodeLimitReached,
+            EnrollCommunityNodeError::InternalError,
+        ] {
+            assert!(!is_permanent_enroll_refusal(code), "{code:?}");
+            let err = enroll_reply_error(code, "retryable");
+            assert!(
+                matches!(err, Error::Enrollment(ref m) if m.contains("retryable")),
+                "code={code:?}, err={err:?}"
+            );
+        }
+    }
+
+    #[test]
     fn preflight_rejects_missing_or_empty_credentials() {
         let mut req = sample_request();
         req.credentials = None;
@@ -1162,6 +1218,48 @@ mod tests {
             "{err}"
         );
         assert!(!community_bundle_path(&req.node_dir).exists());
+
+        for (code, expected_substr, subdir) in [
+            (
+                EnrollCommunityNodeError::AccountBanned,
+                "not permitted to host community nodes",
+                "node-banned",
+            ),
+            (
+                EnrollCommunityNodeError::Disabled,
+                "currently disabled on this realm",
+                "node-disabled",
+            ),
+        ] {
+            let gw_refused = spawn_mock_quic_gateway(bs::EnrollCommunityNode::Err {
+                code,
+                message: "revoked by admin".to_owned(),
+            });
+            let mut req_refused = sample_request();
+            req_refused.realm = None;
+            req_refused.realm_host = Some(gw_refused.addr.to_string());
+            req_refused.node_dir = tmp.path().join(subdir);
+            req_refused.realm_ca_pem_override = Some(gw_refused.ca_pem);
+            let (h, p) = resolve_gateway(&req_refused).unwrap();
+            let t = build_server_trust(&req_refused, &h).unwrap();
+            let refused = enroll_over_quic(
+                &req_refused,
+                "player-one",
+                "s3cr3t-pass",
+                node_fp,
+                manifest_sha,
+                &format_endpoint(&h, p),
+                t,
+                &prover,
+            )
+            .unwrap_err();
+            gw_refused.handle.join().unwrap();
+            assert!(
+                matches!(refused, Error::EnrollmentRefused(ref m) if m.contains(expected_substr) && m.contains("revoked by admin")),
+                "code={code:?}, err={refused:?}"
+            );
+            assert!(!community_bundle_path(&req_refused.node_dir).exists());
+        }
 
         let tampered_bundle = LinkBundle {
             version: LINK_PROTOCOL_VERSION,

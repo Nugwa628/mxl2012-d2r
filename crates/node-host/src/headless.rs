@@ -369,8 +369,7 @@ fn build_start_params(
     Ok(start_params)
 }
 
-/// A finished node's exit code. The server's own codes pass through, so a service manager can tell a replaced or
-/// revoked node (75) from a crash, and not restart it.
+/// Returns 0 on clean stop, passes through known non-generic codes (75, 76, 78), and 1 otherwise.
 fn exit_code(status: &NodeStatus) -> i32 {
     match &status.state {
         NodeState::Stopped => 0,
@@ -715,5 +714,52 @@ mod tests {
             params.realm.as_ref().map(|r| (r.host.as_str(), r.port)),
             Some(("::1", Some(6115)))
         );
+    }
+
+    #[test]
+    fn exit_code_propagates_permanent_refusal_and_maps_transient_errors_to_one() {
+        let stopped = NodeStatus {
+            state: NodeState::Stopped,
+            exit_code: Some(0),
+            ..NodeStatus::default()
+        };
+        assert_eq!(exit_code(&stopped), 0);
+
+        let banned = NodeStatus {
+            state: NodeState::Error(
+                "node enrollment refused: This account is not permitted to host community nodes".into(),
+            ),
+            exit_code: Some(EXIT_CODE_SUPERSEDED),
+            ..NodeStatus::default()
+        };
+        assert_eq!(exit_code(&banned), EXIT_CODE_SUPERSEDED);
+
+        let timeout = NodeStatus {
+            state: NodeState::Error("Hub did not welcome this node in time (exit code 76)".into()),
+            exit_code: Some(EXIT_CODE_WELCOME_TIMEOUT),
+            ..NodeStatus::default()
+        };
+        assert_eq!(exit_code(&timeout), EXIT_CODE_WELCOME_TIMEOUT);
+
+        let version_refused = NodeStatus {
+            state: NodeState::Error("Hub refused this node's version (exit code 78)".into()),
+            exit_code: Some(EXIT_CODE_VERSION_REFUSED),
+            ..NodeStatus::default()
+        };
+        assert_eq!(exit_code(&version_refused), EXIT_CODE_VERSION_REFUSED);
+
+        let transient = NodeStatus {
+            state: NodeState::Error("node enrollment error: Timed out connecting to realm gateway".into()),
+            exit_code: None,
+            ..NodeStatus::default()
+        };
+        assert_eq!(exit_code(&transient), 1);
+
+        let other_exit = NodeStatus {
+            state: NodeState::Error("Server exited unexpectedly with code 2".into()),
+            exit_code: Some(2),
+            ..NodeStatus::default()
+        };
+        assert_eq!(exit_code(&other_exit), 1);
     }
 }
