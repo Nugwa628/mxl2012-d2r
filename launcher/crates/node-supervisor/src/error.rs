@@ -16,6 +16,8 @@ pub enum Error {
     Identity(String),
     #[error("node enrollment error: {0}")]
     Enrollment(String),
+    #[error("node enrollment refused: {0}")]
+    EnrollmentRefused(String),
     #[error("node process error: {0}")]
     Process(String),
     #[error("node drain timed out: {0}")]

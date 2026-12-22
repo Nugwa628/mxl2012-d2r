@@ -465,3 +465,66 @@ fn binary_help_and_invalid_flag_execution() {
         "expected password env/stdin guidance, got: {missing_pw_stderr}"
     );
 }
+
+/// The whole way: a server that exits with `code` under the real `node-host --headless`.
+#[cfg(unix)]
+#[test]
+fn headless_passes_the_servers_own_exit_codes_through() {
+    use std::os::unix::fs::PermissionsExt;
+
+    use node_supervisor::{LinkBundle, LINK_PROTOCOL_VERSION, STAGED_SERVER_FILENAME};
+
+    let run = |server_code: i32| {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = |name: &str| {
+            let path = tmp.path().join(name);
+            std::fs::create_dir_all(&path).unwrap();
+            path
+        };
+        let (data, d2r, install) = (dir("data"), dir("d2r"), dir("install"));
+        let mods = dir("install/client/mods");
+        let server = install.join("client").join(STAGED_SERVER_FILENAME);
+        let script = format!(
+            "#!/bin/sh\n\
+             if [ \"$1\" = node-identity ]; then\n\
+                 while [ $# -gt 0 ]; do [ \"$1\" = --quic-identity ] && base=$2; shift; done\n\
+                 echo cert > \"$base.crt\"; echo key > \"$base.key\"; echo {}\n\
+                 exit 0\n\
+             fi\n\
+             exit {server_code}\n",
+            "22".repeat(32)
+        );
+        std::fs::write(&server, script).unwrap();
+        std::fs::set_permissions(&server, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let bundle = data.join("node.bundle");
+        LinkBundle {
+            version: LINK_PROTOCOL_VERSION,
+            node_id: "node-alpha".into(),
+            gsid: 42,
+            hub_addrs: vec!["203.0.113.10:6114".parse().unwrap()],
+            hub_cert_sha256: [0xaa; 32],
+            node_cert_sha256: [0x22; 32],
+            lease_ttl_ms: 30_000,
+            fence_margin_ms: 5_000,
+            heartbeat_ms: 2_000,
+        }
+        .save_file(&bundle)
+        .unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_node-host"))
+            .arg("--headless")
+            .args([Path::new("--bundle"), &bundle])
+            .args([Path::new("--data-dir"), &data])
+            .args([Path::new("--d2r-dir"), &d2r])
+            .args([Path::new("--install-dir"), &install])
+            .args([Path::new("--mods-dir"), &mods])
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        (out.status.code(), said)
+    };
+    for (server, host) in [(75, 75), (76, 76), (78, 78), (3, 1), (0, 0)] {
+        let (code, said) = run(server);
+        assert_eq!(code, Some(host), "server exit {server}: {said}");
+        assert!(host == 0 || said.contains(&format!("code {server}")), "{said}");
+    }
+}

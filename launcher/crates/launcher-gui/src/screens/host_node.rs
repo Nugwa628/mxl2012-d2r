@@ -217,6 +217,12 @@ fn status_card(ui: &mut Ui, m: &Model, out: &mut Vec<Action>) {
                                 .color(lease_tone.color())
                                 .monospace(),
                         );
+                    } else if st.never_expires() {
+                        ui.label(
+                            RichText::new("No expiry")
+                                .color(Tone::Ok.color())
+                                .monospace(),
+                        );
                     } else {
                         ui.label(RichText::new("\u{2014}").color(theme::MUTED).monospace());
                     }
@@ -756,6 +762,14 @@ mod tests {
                 "missing {expected:?} in {active_texts:?}"
             );
         }
+
+        model.host.status.enrollment_source =
+            Some(node_supervisor::EnrollmentSource::CommunityEnrollment);
+        model.host.status.lease_expires_at_unix = None;
+        model.host.status.lease_renewals = 0;
+        let never_texts = render(&mut model);
+        assert!(never_texts.iter().any(|t| t == "No expiry"), "{never_texts:?}");
+        assert!(!never_texts.iter().any(|t| t.contains("Expires in")), "{never_texts:?}");
     }
 
     #[test]

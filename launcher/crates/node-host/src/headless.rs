@@ -10,7 +10,8 @@ use node_supervisor::supervisor::format_lease_countdown;
 use node_supervisor::{
     discover, probe_reachability, DiscoveredPaths, EnrollmentCredentials, EnrollmentMode, LogEntry,
     LogStream, NodeConfig, NodeState, NodeStatus, NodeSupervisor, StartParams, Zeroizing,
-    DEFAULT_DRAIN_TIMEOUT, DEFAULT_LISTEN_PORT,
+    DEFAULT_DRAIN_TIMEOUT, DEFAULT_LISTEN_PORT, EXIT_CODE_SUPERSEDED,
+    EXIT_CODE_VERSION_REFUSED, EXIT_CODE_WELCOME_TIMEOUT,
 };
 
 use crate::cli::CliArgs;
@@ -315,6 +316,8 @@ fn format_enrollment_status(status: &NodeStatus, now_unix: u64) -> Option<String
         } else {
             parts.push(format!("lease_expires_in={countdown}"));
         }
+    } else if status.never_expires() {
+        parts.push("lease=no-expiry".to_owned());
     }
     Some(format!("[node] Enrolled: {}", parts.join("  ")))
 }
@@ -364,6 +367,19 @@ fn build_start_params(
     start_params.credentials = credentials;
     cli.enrollment_overrides().apply_to_start_params(&mut start_params)?;
     Ok(start_params)
+}
+
+/// Returns 0 on clean stop, passes through known non-generic codes (75, 76, 78), and 1 otherwise.
+fn exit_code(status: &NodeStatus) -> i32 {
+    match &status.state {
+        NodeState::Stopped => 0,
+        NodeState::Error(msg) => {
+            eprintln!("node-host: {msg}");
+            let own = [EXIT_CODE_SUPERSEDED, EXIT_CODE_WELCOME_TIMEOUT, EXIT_CODE_VERSION_REFUSED];
+            status.exit_code.filter(|code| own.contains(code)).unwrap_or(1)
+        }
+        _ => 1,
+    }
 }
 
 pub fn run(cli: &CliArgs) -> i32 {
@@ -508,28 +524,14 @@ pub fn run(cli: &CliArgs) -> i32 {
                 return 1;
             }
             let status = supervisor.status_snapshot();
-            return match status.state {
-                NodeState::Stopped => 0,
-                NodeState::Error(msg) => {
-                    eprintln!("node-host: {msg}");
-                    1
-                }
-                _ => 1,
-            };
+            return exit_code(&status);
         }
 
         if !supervisor.is_active() {
             drain_logs(&supervisor);
             let status = supervisor.status_snapshot();
             maybe_report_enrollment(&status, &mut announced_enrollment);
-            return match status.state {
-                NodeState::Stopped => 0,
-                NodeState::Error(msg) => {
-                    eprintln!("node-host: {msg}");
-                    1
-                }
-                _ => 1,
-            };
+            return exit_code(&status);
         }
 
         let (lock, cvar) = main_wake();
@@ -673,6 +675,17 @@ mod tests {
         st.lease_renewals = 2;
         let renewed = format_enrollment_status(&st, now).unwrap();
         assert!(renewed.contains("renewed #2"), "{renewed}");
+
+        st.lease_expires_at_unix = None;
+        st.lease_renewals = 0;
+        st.enrollment_source = Some(node_supervisor::EnrollmentSource::CommunityEnrollment);
+        let never = format_enrollment_status(&st, now).unwrap();
+        assert!(never.ends_with("lease=no-expiry"), "{never}");
+        assert!(!never.contains("lease_expires_in"), "{never}");
+
+        st.enrollment_source = Some(node_supervisor::EnrollmentSource::BundleFile("a.bundle".into()));
+        let bundle = format_enrollment_status(&st, now).unwrap();
+        assert!(!bundle.contains("lease"), "{bundle}");
     }
 
     #[test]
@@ -701,5 +714,52 @@ mod tests {
             params.realm.as_ref().map(|r| (r.host.as_str(), r.port)),
             Some(("::1", Some(6115)))
         );
+    }
+
+    #[test]
+    fn exit_code_propagates_permanent_refusal_and_maps_transient_errors_to_one() {
+        let stopped = NodeStatus {
+            state: NodeState::Stopped,
+            exit_code: Some(0),
+            ..NodeStatus::default()
+        };
+        assert_eq!(exit_code(&stopped), 0);
+
+        let banned = NodeStatus {
+            state: NodeState::Error(
+                "node enrollment refused: This account is not permitted to host community nodes".into(),
+            ),
+            exit_code: Some(EXIT_CODE_SUPERSEDED),
+            ..NodeStatus::default()
+        };
+        assert_eq!(exit_code(&banned), EXIT_CODE_SUPERSEDED);
+
+        let timeout = NodeStatus {
+            state: NodeState::Error("Hub did not welcome this node in time (exit code 76)".into()),
+            exit_code: Some(EXIT_CODE_WELCOME_TIMEOUT),
+            ..NodeStatus::default()
+        };
+        assert_eq!(exit_code(&timeout), EXIT_CODE_WELCOME_TIMEOUT);
+
+        let version_refused = NodeStatus {
+            state: NodeState::Error("Hub refused this node's version (exit code 78)".into()),
+            exit_code: Some(EXIT_CODE_VERSION_REFUSED),
+            ..NodeStatus::default()
+        };
+        assert_eq!(exit_code(&version_refused), EXIT_CODE_VERSION_REFUSED);
+
+        let transient = NodeStatus {
+            state: NodeState::Error("node enrollment error: Timed out connecting to realm gateway".into()),
+            exit_code: None,
+            ..NodeStatus::default()
+        };
+        assert_eq!(exit_code(&transient), 1);
+
+        let other_exit = NodeStatus {
+            state: NodeState::Error("Server exited unexpectedly with code 2".into()),
+            exit_code: Some(2),
+            ..NodeStatus::default()
+        };
+        assert_eq!(exit_code(&other_exit), 1);
     }
 }

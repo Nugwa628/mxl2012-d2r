@@ -23,7 +23,7 @@ pub use enrollment::{
     BundleFileEnrollmentProvider, CommunityEnrollmentMeta, CookieProofInputs,
     EnrollmentCredentials, EnrollmentMode, EnrollmentProvider, EnrollmentRequest, EnrollmentResult,
     EnrollmentSource, QuicCommunityEnrollmentProvider, COMMUNITY_BUNDLE_FILENAME,
-    COMMUNITY_META_FILENAME, DEFAULT_RENEWAL_MARGIN_SECS,
+    COMMUNITY_META_FILENAME, DEFAULT_RENEWAL_MARGIN_SECS, NEVER_EXPIRES_UNIX,
 };
 pub use error::{Error, Result};
 pub use identity::{
@@ -39,6 +39,7 @@ pub use staging::{file_sha256_hex, sync_staged_server, StagedServer, STAGED_SERV
 pub use supervisor::{
     build_serve_realm_args, compute_next_renewal_unix, format_lease_countdown,
     parse_server_log_line, LinkState, LogEntry, LogStream, NodeState, NodeStatus, NodeSupervisor,
-    ServeRealmArgsInput, StartParams, DEFAULT_DRAIN_TIMEOUT, LOG_RING_CAPACITY,
+    ServeRealmArgsInput, StartParams, DEFAULT_DRAIN_TIMEOUT, EXIT_CODE_SUPERSEDED,
+    EXIT_CODE_VERSION_REFUSED, EXIT_CODE_WELCOME_TIMEOUT, LOG_RING_CAPACITY,
 };
 pub use zeroize::Zeroizing;

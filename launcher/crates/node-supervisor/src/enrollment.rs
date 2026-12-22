@@ -78,10 +78,14 @@ impl fmt::Debug for CookieProofInputs {
     }
 }
 
+/// The `expires_at_unix` a realm sends for a node that never expires. Older realms send a real time.
+pub const NEVER_EXPIRES_UNIX: u64 = u64::MAX;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CommunityEnrollmentMeta {
     pub node_id: String,
     pub gsid: u16,
+    /// As the realm sent it: [`NEVER_EXPIRES_UNIX`] for a node without expiry.
     pub expires_at_unix: u64,
     pub node_fp: String,
     pub hub_endpoint: String,
@@ -167,6 +171,7 @@ pub struct EnrollmentResult {
     pub bundle: LinkBundle,
     pub bundle_path: PathBuf,
     pub source: EnrollmentSource,
+    /// `None`: no expiry, so nothing to renew.
     pub expires_at_unix: Option<u64>,
     pub enrolled_account: Option<String>,
 }

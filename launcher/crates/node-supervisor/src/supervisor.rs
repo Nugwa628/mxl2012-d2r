@@ -32,9 +32,10 @@ pub const LOG_RING_CAPACITY: usize = 500;
 
 const MAX_ADVERTISE_IPV6_ADDRS: usize = 4;
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
-const EXIT_CODE_SUPERSEDED: i32 = 75;
-const EXIT_CODE_WELCOME_TIMEOUT: i32 = 76;
-const EXIT_CODE_VERSION_REFUSED: i32 = 78;
+/// The server's exit codes with a meaning of their own. A headless host exits with the same one.
+pub const EXIT_CODE_SUPERSEDED: i32 = 75;
+pub const EXIT_CODE_WELCOME_TIMEOUT: i32 = 76;
+pub const EXIT_CODE_VERSION_REFUSED: i32 = 78;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogStream {
@@ -151,6 +152,14 @@ impl Default for NodeStatus {
             logs: VecDeque::with_capacity(LOG_RING_CAPACITY),
             exit_code: None,
         }
+    }
+}
+
+impl NodeStatus {
+    /// Enrolled as a community node on a realm that sets no expiry.
+    pub fn never_expires(&self) -> bool {
+        self.enrollment_source == Some(EnrollmentSource::CommunityEnrollment)
+            && self.lease_expires_at_unix.is_none()
     }
 }
 
@@ -482,9 +491,14 @@ impl SupervisorContext {
     }
 
     fn fail(&self, message: impl Into<String>) {
+        self.fail_with_exit_code(message, None);
+    }
+
+    fn fail_with_exit_code(&self, message: impl Into<String>, exit_code: Option<i32>) {
         let message = message.into();
         self.update(|st| {
             st.pid = None;
+            st.exit_code = exit_code;
             st.state = NodeState::Error(message.clone());
             st.link_state = LinkState::Disconnected;
             st.last_error = Some(message.clone());
@@ -766,7 +780,7 @@ fn apply_exit_status(ctx: &SupervisorContext, exit_status: ExitStatus, drain_tim
                 st.push_log(LogStream::System, "Server stopped cleanly (exit code 0).");
             }
             Some(EXIT_CODE_SUPERSEDED) => {
-                let msg = "Node superseded by another instance (exit code 75)".to_owned();
+                let msg = "Node replaced by another instance or revoked by the realm (exit code 75)".to_owned();
                 st.state = NodeState::Error(msg.clone());
                 st.link_state = LinkState::Disconnected;
                 st.last_error = Some(msg.clone());
@@ -925,7 +939,7 @@ impl LeaseRenewer {
                     st.lease_renewals = st.lease_renewals.saturating_add(1);
                     let expires_label = renewed
                         .expires_at_unix
-                        .map_or_else(|| "none".to_owned(), |exp| exp.to_string());
+                        .map_or_else(|| "never".to_owned(), |exp| exp.to_string());
                     st.push_log(
                         LogStream::System,
                         format!(
@@ -984,6 +998,14 @@ impl Drop for LeaseRenewer {
     fn drop(&mut self) {
         self.shutdown();
     }
+}
+
+fn fail_enrollment(ctx: &SupervisorContext, err: Error) {
+    let exit_code = match &err {
+        Error::EnrollmentRefused(_) => Some(EXIT_CODE_SUPERSEDED),
+        _ => None,
+    };
+    ctx.fail_with_exit_code(err.to_string(), exit_code);
 }
 
 fn run_supervisor(ctx: SupervisorContext, mut params: StartParams) {
@@ -1109,7 +1131,7 @@ fn run_supervisor(ctx: SupervisorContext, mut params: StartParams) {
             if abort_if_stopped(&ctx) {
                 return;
             }
-            ctx.fail(err.to_string());
+            fail_enrollment(&ctx, err);
             return;
         }
     };
@@ -1124,6 +1146,7 @@ fn run_supervisor(ctx: SupervisorContext, mut params: StartParams) {
                 ", lease expires in {}",
                 format_lease_countdown(exp, unix_now_secs())
             ),
+            None if st.never_expires() => ", no expiry".to_owned(),
             None => String::new(),
         };
         st.push_log(
@@ -1495,6 +1518,75 @@ mod tests {
         );
     }
 
+    /// A node enrolled before the realm dropped expiry renews once, learns it never expires, and stops renewing.
+    #[test]
+    fn lease_renewer_stops_once_the_realm_sends_no_expiry() {
+        struct NeverExpires(AtomicU32);
+        impl EnrollmentProvider for NeverExpires {
+            fn name(&self) -> &'static str {
+                "never-expires"
+            }
+            fn enroll(&self, _req: &EnrollmentRequest) -> Result<EnrollmentResult> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                Ok(EnrollmentResult {
+                    bundle: sample_bundle("node-a", 42),
+                    bundle_path: PathBuf::from("/tmp/community.bundle"),
+                    source: EnrollmentSource::CommunityEnrollment,
+                    expires_at_unix: None,
+                    enrolled_account: Some("tester".into()),
+                })
+            }
+        }
+
+        let provider = Arc::new(NeverExpires(AtomicU32::new(0)));
+        let mut initial = EnrollmentResult {
+            bundle: sample_bundle("node-a", 42),
+            bundle_path: PathBuf::from("/tmp/community.bundle"),
+            source: EnrollmentSource::CommunityEnrollment,
+            expires_at_unix: Some(unix_now_secs()),
+            enrolled_account: Some("tester".into()),
+        };
+        let ctx = SupervisorContext {
+            status: Arc::new(Mutex::new(NodeStatus {
+                state: NodeState::Running,
+                enrollment_source: Some(EnrollmentSource::CommunityEnrollment),
+                lease_expires_at_unix: initial.expires_at_unix,
+                ..NodeStatus::default()
+            })),
+            stop_flag: Arc::new(AtomicBool::new(false)),
+            on_change: None,
+        };
+        let renewer = |initial: &EnrollmentResult| {
+            LeaseRenewer::new(
+                Arc::clone(&provider) as Arc<dyn EnrollmentProvider>,
+                sample_enroll_request(),
+                initial,
+                1,
+            )
+        };
+
+        let mut upgraded = renewer(&initial);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while ctx.status.lock().unwrap().lease_renewals == 0 && Instant::now() < deadline {
+            upgraded.tick(&ctx, true);
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(upgraded.next_renewal_unix, None);
+        let st = ctx.status.lock().unwrap().clone();
+        assert!(st.never_expires());
+        assert!(st.logs.iter().any(|e| e.line.contains("expires_at=never")), "{:?}", st.logs);
+
+        initial.expires_at_unix = None;
+        let mut fresh = renewer(&initial);
+        assert_eq!(fresh.next_renewal_unix, None);
+        for _ in 0..3 {
+            upgraded.tick(&ctx, true);
+            fresh.tick(&ctx, true);
+        }
+        assert!(upgraded.in_flight.is_none() && fresh.in_flight.is_none());
+        assert_eq!(provider.0.load(Ordering::SeqCst), 1);
+    }
+
     #[test]
     fn lease_renewer_shutdown_cancels_and_joins_in_flight_thread() {
         struct BlockingCancelProvider {
@@ -1651,5 +1743,32 @@ mod tests {
             "expected clock-skew warning in logs: {:?}",
             st.logs
         );
+    }
+
+    #[test]
+    fn fail_enrollment_sets_permanent_exit_code_only_for_refused_errors() {
+        let make_ctx = || SupervisorContext {
+            status: Arc::new(Mutex::new(NodeStatus {
+                state: NodeState::Starting,
+                ..NodeStatus::default()
+            })),
+            stop_flag: Arc::new(AtomicBool::new(false)),
+            on_change: None,
+        };
+
+        let refused_ctx = make_ctx();
+        fail_enrollment(
+            &refused_ctx,
+            Error::EnrollmentRefused("This account is not permitted to host community nodes".into()),
+        );
+        let refused_st = refused_ctx.status.lock().unwrap();
+        assert_eq!(refused_st.exit_code, Some(EXIT_CODE_SUPERSEDED));
+        assert!(matches!(refused_st.state, NodeState::Error(ref m) if m.contains("not permitted")));
+
+        let transient_ctx = make_ctx();
+        fail_enrollment(&transient_ctx, Error::Enrollment("Timed out connecting to realm gateway".into()));
+        let transient_st = transient_ctx.status.lock().unwrap();
+        assert_eq!(transient_st.exit_code, None);
+        assert!(matches!(transient_st.state, NodeState::Error(ref m) if m.contains("Timed out")));
     }
 }
