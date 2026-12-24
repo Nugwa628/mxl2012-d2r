@@ -7,7 +7,7 @@ No D2RLoader and no injected DLLs: the game client, server, realm gateway, proto
 launcher in [`launcher/`](launcher/). Median XL 2012's content is loaded as ordinary data mods on top of your own
 Diablo II: Resurrected install.
 
-> **Beta release.** The current game release is **`beta-1.0.11`** (with separate launcher & standalone server version **`1.1.2`**).
+> **Beta release.** The current game release is **`beta-1.0.11`** (with separate launcher & standalone server version **`1.1.3`**).
 > Expect rough edges and report them in the [issue tracker](https://github.com/Nugwa628/mxl2012-d2r/issues).
 
 > **Looking for the D2RLoader-based version?** The previous port (a D2RLoader / OpenLoader mod with C++ plugins) is
@@ -19,21 +19,21 @@ Diablo II: Resurrected install.
 You need your own, legitimate retail **Diablo II: Resurrected** installed through Battle.net (game version 3.4, build
 95032), and Windows x64 with DirectX 12. Nothing is copied out of or written into your Diablo II: Resurrected folder.
 
-1. Download **`Median-XL-2012-Launcher.exe`** (launcher **`1.1.2`**, with built-in **Host** tab) from
-   <https://files.wyrd.games/median-xl-2012/launcher/1.1.2/Median-XL-2012-Launcher.exe> (or from the
+1. Download **`Median-XL-2012-Launcher.exe`** (launcher **`1.1.3`**, with built-in **Host** tab) from
+   <https://files.wyrd.games/median-xl-2012/launcher/1.1.3/Median-XL-2012-Launcher.exe> (or from the
    [GitHub Releases](https://github.com/Nugwa628/mxl2012-d2r/releases) page). The executable is Authenticode-signed by
    Wyrd.
-2. Optional: check the download against the SHA-256 published next to it. For launcher **`1.1.2`** it is
-   `93ac325cfc79260f9bfc64c3dc31e67034ea80115b1d6f941840a4c210b04c5f`.
+2. Optional: check the download against the SHA-256 published next to it. For launcher **`1.1.3`** it is
+   `68198def15bb98e23168aaad76984bf3ad133987ab449ff127b55e3b6f2a9281`.
 3. Start the launcher, let it find your Diablo II: Resurrected install (or point it at the folder), and click **Install**.
    The launcher downloads game release **`beta-1.0.11`** (the client stack and mod packages) into its own folder, about
    1.7 GB unpacked (~298 MiB download).
 4. Click **Play** (or open the **Host** tab to host a community game node).
 
 Standalone community server: if you want to host a dedicated community game node without the full launcher UI (supports
-both GUI and `--headless` CLI mode), download **`Median-XL-2012-Server.exe`** (**`1.1.2`**, Wyrd-signed) from
-<https://files.wyrd.games/median-xl-2012/launcher/1.1.2/Median-XL-2012-Server.exe> (SHA-256
-`7f32368109d96b865bcf3f3722a2301e9761a227e4867464becd009a2ab9a46b`; also attached on GitHub Releases).
+both GUI and `--headless` CLI mode), download **`Median-XL-2012-Server.exe`** (**`1.1.3`**, Wyrd-signed) from
+<https://files.wyrd.games/median-xl-2012/launcher/1.1.3/Median-XL-2012-Server.exe> (SHA-256
+`cf1a6f3a9d1329d22b87c29cdc190a3d1de9e03a3175bba6074ff8e18a579bd6`; also attached on GitHub Releases).
 
 Manual download: if you prefer to download the `beta-1.0.11` release archive directly from the CDN, it is hosted at
 <https://files.wyrd.games/median-xl-2012/releases/beta-1.0.11/median-xl-2012-beta-1.0.11.7z> (SHA-256
@@ -51,10 +51,10 @@ write, remove or ship player data, and your normal Diablo II: Resurrected saves 
 
 ### Platforms
 
-| Platform | Status in `beta-1.0.11` (launcher & server `1.1.2`) |
+| Platform | Status in `beta-1.0.11` (launcher & server `1.1.3`) |
 |---|---|
-| Windows x64 | Supported. Wyrd-signed launcher (`1.1.2`), standalone server (`1.1.2`), `d2r-client.exe`, `d2-server.exe` and shader translator. |
-| Linux x64 | Experimental. Unsigned Linux launcher and standalone server (`1.1.2`) are published on the CDN; the launcher runs the Windows client through Wine, Proton or `umu-run`. The Rust crates are cross-platform and build from source with Cargo. On Linux, `d2r-client` needs your Battle.net session details passed on its command line; its README explains how (`ids.sh`). |
+| Windows x64 | Supported. Wyrd-signed launcher (`1.1.3`), standalone server (`1.1.3`), `d2r-client.exe`, `d2-server.exe` and shader translator. |
+| Linux x64 | Experimental. Unsigned Linux launcher and standalone server (`1.1.3`) are published on the CDN; the launcher runs the Windows client through Wine, Proton or `umu-run`. The Rust crates are cross-platform and build from source with Cargo. On Linux, `d2r-client` needs your Battle.net session details passed on its command line; its README explains how (`ids.sh`). |
 | macOS | No release package. |
 
 ## Game modes
