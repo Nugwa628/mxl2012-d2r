@@ -110,6 +110,9 @@ fn request_ui_repaint(slot: &Arc<Mutex<Option<egui::Context>>>) {
     }
 }
 
+/// Room beside a path field for its label, Browse button, status badge and gaps.
+const PATH_ROW_RESERVED: f32 = 340.0;
+
 fn card<R>(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
     Frame::new()
         .fill(theme::CARD)
@@ -515,16 +518,19 @@ impl NodeHostApp {
 
     fn draw_paths_card(&mut self, ui: &mut Ui, active: bool) {
         card(ui, "Game & Mod Paths", |ui| {
+            // A grid gives cells before the last column only 40 px, so the text fields need an explicit width.
+            let field_width = (ui.available_width() - PATH_ROW_RESERVED).clamp(160.0, 420.0);
             Grid::new("node_paths_grid")
                 .num_columns(3)
                 .spacing([10.0, 6.0])
                 .show(ui, |ui| {
                     ui.label("D2R Data Folder");
                     ui.add_enabled_ui(!active, |ui| {
+                        ui.set_width(field_width);
                         let resp = ui.add(
                             TextEdit::singleline(&mut self.d2r_dir_edit)
                                 .hint_text("Auto-detected Diablo II: Resurrected folder")
-                                .desired_width(420.0),
+                                .desired_width(field_width),
                         );
                         if resp.lost_focus() {
                             self.redetect_paths(false);
@@ -547,10 +553,11 @@ impl NodeHostApp {
 
                     ui.label("Mod Install Folder");
                     ui.add_enabled_ui(!active, |ui| {
+                        ui.set_width(field_width);
                         let resp = ui.add(
                             TextEdit::singleline(&mut self.install_dir_edit)
                                 .hint_text("Auto-detected mod install folder")
-                                .desired_width(420.0),
+                                .desired_width(field_width),
                         );
                         if resp.lost_focus() {
                             self.redetect_paths(false);
@@ -575,10 +582,11 @@ impl NodeHostApp {
 
                     ui.label("Mods Folder");
                     ui.add_enabled_ui(!active, |ui| {
+                        ui.set_width(field_width);
                         let resp = ui.add(
                             TextEdit::singleline(&mut self.mods_dir_edit)
                                 .hint_text("Auto-detected client/mods folder")
-                                .desired_width(420.0),
+                                .desired_width(field_width),
                         );
                         if resp.lost_focus() {
                             self.redetect_paths(false);
@@ -1237,6 +1245,40 @@ mod tests {
 
         assert!(app.on_close_requested());
         assert!(app.wants_close());
+    }
+
+    #[test]
+    fn path_fields_are_wide_enough_and_their_row_fits_the_window() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cli = CliArgs { data_dir: Some(tmp.path().join("data")), ..CliArgs::default() };
+        let mut app = NodeHostApp::new(Brand::embedded().unwrap(), &cli).unwrap();
+        let path = "C:/Program Files (x86)/Battle.net Games/Diablo II Resurrected";
+        app.d2r_dir_edit = path.to_owned();
+        app.discovered.d2r_build = Some("95032".to_owned());
+        app.discovered.install_version = Some("beta-1.0.11".to_owned());
+        let (width, height) = app.initial_size();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width as f32, height as f32));
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let mut texts = Vec::new();
+        for _ in 0..3 {
+            let raw = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+            let mut output = ctx.run_ui(raw, |ui| app.update(ui.ctx()));
+            output.textures_delta.clear();
+            texts = output
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.visual_bounding_rect(), s.clip_rect)),
+                    _ => None,
+                })
+                .collect();
+        }
+        let find = |needle: &str| texts.iter().find(|(t, ..)| t == needle).unwrap_or_else(|| panic!("no {needle:?}"));
+        let (_, text, clip) = find(path);
+        assert!(clip.right() >= text.right(), "the path is cut off: {text:?} in {clip:?}");
+        assert!(text.width() >= 340.0, "the test path is too short to prove anything: {text:?}");
+        assert!(find("vbeta-1.0.11").1.right() < screen.right() - 20.0);
     }
 
     #[test]
