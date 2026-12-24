@@ -9,7 +9,7 @@ the source tree contains none.
 - Play starts `d2r-client` with a fixed, verified command line; the client starts its own local `d2-server`.
 - On Linux the same command runs through Wine, Proton or `umu-run`.
 - Updates come from a static site: a channel file, a release manifest (schema 3), content-addressed objects and an
-  optional `.7z` archive.
+  optional `.7z` archive. The automatic transport takes the smaller of the two and falls back to the other once.
 
 ## Workspace
 

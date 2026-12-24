@@ -7,10 +7,13 @@ mod site;
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use launcher_core::auth::{AuthValueSource, LinuxAuthSummary};
@@ -470,7 +473,7 @@ fn auto_falls_back_to_objects_when_the_archive_is_unusable_but_forced_7z_fails()
     let recorder = Recorder::default();
     let report = launcher.install(request(InstallMode::Install, TransportVia::Auto), &recorder, &Cancel::new()).unwrap();
     assert_eq!(report.via_used, TransportVia::Objects);
-    assert!(recorder.has("falling back to objects"), "{:?}", recorder.lines());
+    assert!(recorder.has("falling back to single files"), "{:?}", recorder.lines());
     assert_release_on_disk(&env, &release);
 
     let env = Env::new("forced-7z");
@@ -484,6 +487,172 @@ fn auto_falls_back_to_objects_when_the_archive_is_unusable_but_forced_7z_fails()
     env.site.publish(CHANNEL, &Release::new("0.0.1"));
     let error = install(&mut launcher, InstallMode::Install, TransportVia::SevenZ).unwrap_err();
     assert!(matches!(error, Error::Unsupported(_)), "a release without an archive: {error}");
+}
+
+/// Serves a site folder over HTTP on localhost, records the requested paths and runs `on_missing` before each 404.
+struct HttpSite {
+    addr: std::net::SocketAddr,
+    seen: Arc<Mutex<Vec<String>>>,
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl HttpSite {
+    fn start(dir: PathBuf, on_missing: impl Fn() + Send + 'static) -> HttpSite {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (paths, stopped) = (seen.clone(), stop.clone());
+        let thread = std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                if stopped.load(Ordering::SeqCst) {
+                    break;
+                }
+                let Ok(mut stream) = stream else { continue };
+                let mut lines = BufReader::new(stream.try_clone().unwrap()).lines().map_while(Result::ok);
+                let Some(path) = lines.next().and_then(|l| l.split(' ').nth(1).map(str::to_string)) else { continue };
+                lines.by_ref().take_while(|l| !l.is_empty()).for_each(drop);
+                paths.lock().unwrap().push(path.clone());
+                let (status, body) = match fs::read(dir.join(path.trim_start_matches('/'))) {
+                    Ok(bytes) => ("200 OK", bytes),
+                    Err(_) => {
+                        on_missing();
+                        ("404 Not Found", Vec::new())
+                    }
+                };
+                let head = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(&body));
+            }
+        });
+        HttpSite { addr, seen, stop, thread: Some(thread) }
+    }
+
+    fn requests(&self, needle: &str) -> usize {
+        self.seen.lock().unwrap().iter().filter(|p| p.contains(needle)).count()
+    }
+}
+
+impl Drop for HttpSite {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        let _ = TcpStream::connect(self.addr);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// 0.0.1 installed, then a 0.0.2 with one small new file and a larger 7z published, so Auto starts with objects.
+fn small_update(tag: &str) -> (Env, Release, Vec<u8>) {
+    let env = Env::new(tag);
+    env.site.publish(CHANNEL, &Release::new("0.0.1"));
+    install(&mut env.open(), InstallMode::Install, TransportVia::Objects).unwrap();
+    let changed = b"tiny".to_vec();
+    let v2 = Release::new("0.0.2").with("client/mods/example-mod/data/b.txt", changed.clone()).archive(ArchiveKind::Real7z);
+    let manifest = env.site.publish(CHANNEL, &v2);
+    assert!(manifest.archive.unwrap().size > changed.len() as u64);
+    (env, v2, changed)
+}
+
+fn open_http(env: &Env, http: &HttpSite) -> Launcher {
+    env.open_with(Options { site: Some(format!("http://{}/", http.addr)), ..env.options() })
+}
+
+#[test]
+fn auto_falls_back_to_the_archive_when_an_object_is_missing_for_update_and_repair() {
+    if !sevenzip_available() {
+        eprintln!("skipped: no 7z binary");
+        return;
+    }
+    let (env, v2, changed) = small_update("object-404");
+    env.site.drop_object(&changed);
+    let http = HttpSite::start(env.site.dir.clone(), || {});
+    let mut launcher = open_http(&env, &http);
+
+    let error = install(&mut launcher, InstallMode::Update, TransportVia::Objects).unwrap_err();
+    assert!(matches!(error, Error::Http { status: 404, .. }), "a forced transport never falls back: {error}");
+    assert_eq!(http.requests(".7z"), 0);
+
+    let recorder = Recorder::default();
+    let report = launcher.install(request(InstallMode::Update, TransportVia::Auto), &recorder, &Cancel::new()).unwrap();
+    assert_eq!((report.via_used, report.to_version.as_str()), (TransportVia::SevenZ, "0.0.2"));
+    assert!(recorder.has("falling back to 7z archive"), "{:?}", recorder.lines());
+    assert_release_on_disk(&env, &v2);
+    assert_eq!(http.requests(".7z"), 1);
+
+    let victim = env.client_file("client/mods/example-mod/data/b.txt");
+    fs::remove_file(&victim).unwrap();
+    let report = install(&mut launcher, InstallMode::Repair, TransportVia::Auto).unwrap();
+    assert_eq!((report.via_used, report.applied.written), (TransportVia::SevenZ, 1));
+    assert_eq!(fs::read(&victim).unwrap(), changed);
+}
+
+#[test]
+fn auto_uses_objects_over_http_when_the_archive_is_broken_or_missing() {
+    for (tag, delete) in [("http-garbage", false), ("http-no-7z", true)] {
+        let env = Env::new(tag);
+        let release = Release::new("0.0.1").archive(ArchiveKind::Garbage);
+        let archive = env.site.publish(CHANNEL, &release).archive.unwrap();
+        if delete {
+            fs::remove_file(env.site.dir.join(&archive.path)).unwrap();
+        }
+        let http = HttpSite::start(env.site.dir.clone(), || {});
+        let report = install(&mut open_http(&env, &http), InstallMode::Install, TransportVia::Auto).unwrap();
+        assert_eq!(report.via_used, TransportVia::Objects, "{tag}");
+        assert_eq!(http.requests(".7z"), 1, "{tag}");
+        assert_release_on_disk(&env, &release);
+    }
+}
+
+#[test]
+fn auto_reports_a_clear_error_when_objects_and_archive_are_missing_and_tries_each_once() {
+    let (env, _, changed) = small_update("both-404");
+    env.site.drop_object(&changed);
+    fs::remove_file(env.site.dir.join("releases/0.0.2/example-mod-0.0.2.7z")).unwrap();
+    let http = HttpSite::start(env.site.dir.clone(), || {});
+    let mut launcher = open_http(&env, &http);
+    let error = install(&mut launcher, InstallMode::Update, TransportVia::Auto).unwrap_err();
+    assert!(matches!(error, Error::DownloadFailed(_)), "{error}");
+    let text = error.to_string();
+    for part in ["try again in a few minutes", "install was not changed", "single files: HTTP 404", "7z archive: HTTP 404"] {
+        assert!(text.contains(part), "{part:?} is missing in {text}");
+    }
+    assert_eq!((http.requests("/objects/"), http.requests(".7z")), (1, 1));
+    assert_eq!(launcher.status(false).unwrap().installed_version.as_deref(), Some("0.0.1"));
+    assert_release_on_disk(&env, &Release::new("0.0.1"));
+    assert!(!env.inst().join(".download/stage").exists());
+}
+
+#[test]
+fn cancelling_around_the_fallback_stops_the_update() {
+    let (env, _, changed) = small_update("cancel-fallback");
+    env.site.drop_object(&changed);
+
+    let cancel = Cancel::new();
+    let on_missing = cancel.clone();
+    let http = HttpSite::start(env.site.dir.clone(), move || on_missing.cancel());
+    let mut launcher = open_http(&env, &http);
+    let error = launcher.install(request(InstallMode::Update, TransportVia::Auto), &NullSink, &cancel).unwrap_err();
+    assert!(matches!(error, Error::Cancelled), "{error}");
+    assert_eq!(http.requests(".7z"), 0, "a cancelled download must not start the archive");
+    drop(launcher);
+    drop(http);
+
+    struct CancelOnFallback(Cancel);
+    impl Sink for CancelOnFallback {
+        fn emit(&self, event: Event) {
+            if matches!(&event, Event::Log(t) if t.contains("falling back")) {
+                self.0.cancel();
+            }
+        }
+    }
+    let cancel = Cancel::new();
+    let sink = CancelOnFallback(cancel.clone());
+    let error = env.open().install(request(InstallMode::Update, TransportVia::Auto), &sink, &cancel).unwrap_err();
+    assert!(matches!(error, Error::Cancelled), "{error}");
+    assert_release_on_disk(&env, &Release::new("0.0.1"));
+    assert!(!env.inst().join(".download/stage").exists());
 }
 
 #[test]
