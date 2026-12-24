@@ -321,7 +321,7 @@ pub fn plan_battle_net_installer_in(env: &HostEnv, prefix: &Path, installer_exe:
 /// Start `Battle.net-Setup.exe` detached inside the prefix, logging to `log_path`; returns the pid.
 pub fn run_battle_net_installer(prefix: &Path, installer_exe: &Path, runner: &Runner, log_path: &Path) -> Result<u32> {
     let cmd = plan_battle_net_installer(prefix, installer_exe, runner)?;
-    LinuxPlatform.spawn(&cmd, log_path)
+    Ok(LinuxPlatform.spawn(&cmd, log_path)?.pid)
 }
 
 /// Start `Battle.net-Setup.exe` inside the prefix; returns the pid. The log goes to `<prefix>/battle-net-installer.log`.

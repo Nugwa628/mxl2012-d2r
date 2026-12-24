@@ -9,7 +9,10 @@ mod saves;
 mod settings;
 
 pub use chrome::{footer, header};
-pub use dialogs::{show as show_dialog, RESTORE_TEXT, UNINSTALL_STEP1_TEXT, UNINSTALL_STEP2_TEXT};
+pub use dialogs::{
+    game_end_text, show as show_dialog, GAME_FAILED_TEXT, GAME_FAILED_TITLE, RESTORE_TEXT, SIGN_IN_TEXT,
+    UNINSTALL_STEP1_TEXT, UNINSTALL_STEP2_TEXT,
+};
 pub use model::{
     describe_copy, format_bytes, format_stamp, Action, Dialog, HostUiState, LogLine, Model,
     PendingAfterDrain, Progress, Tab, LOG_CAPACITY,

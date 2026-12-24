@@ -4,6 +4,7 @@ use std::path::Path;
 
 use crate::brand::Brand;
 use crate::error::Result;
+use crate::game_end::GameProcess;
 use crate::launch::RealmPresetPlan;
 use crate::types::{
     D2rInstall, LaunchCommand, PlayRequest, SignInInfo, VerifyDataRequest,
@@ -18,8 +19,8 @@ pub trait Platform: Send + Sync {
     fn plan_realm_preset(&self, req: &PlayRequest) -> Result<Option<RealmPresetPlan>>;
     /// Pure: the piped `d2-server serve-control` command.
     fn plan_verify_data(&self, req: &VerifyDataRequest) -> Result<LaunchCommand>;
-    /// Returns the pid of the detached process; its output goes to `log`.
-    fn spawn(&self, cmd: &LaunchCommand, log: &Path) -> Result<u32>;
+    /// Starts a detached process; its output goes to `log`.
+    fn spawn(&self, cmd: &LaunchCommand, log: &Path) -> Result<GameProcess>;
     fn sign_in_info(&self, req: &PlayRequest) -> Option<SignInInfo>;
     fn open_url(&self, url: &str) -> Result<()>;
     fn open_folder(&self, dir: &Path) -> Result<()>;

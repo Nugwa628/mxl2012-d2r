@@ -1,8 +1,12 @@
 //! Full-bleed gothic main screen: hero artwork, stone status panel, primary CTA and secondary row.
 
-use egui::{Align2, Color32, CursorIcon, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui};
+use std::sync::Arc;
 
-use launcher_core::types::PlayMode;
+use egui::text::LayoutJob;
+use egui::{Align2, Color32, CursorIcon, FontId, Galley, Pos2, Rect, Sense, Stroke, StrokeKind, Ui};
+
+use launcher_core::game_end::GameEnd;
+use launcher_core::types::{PlayMode, SignInVerdict};
 
 use super::{Action, Model, Progress, Tab};
 use crate::assets::BrandTextures;
@@ -137,6 +141,12 @@ fn status_rows(m: &Model) -> Vec<(String, Color32)> {
         },
     };
 
+    let sign_in_missing = m
+        .status
+        .as_ref()
+        .and_then(|s| s.sign_in.as_ref())
+        .is_some_and(|info| info.verdict == SignInVerdict::Missing);
+
     let mut rows = Vec::with_capacity(4);
     rows.push(d2r);
     rows.push((sign_in_text, sign_in_color));
@@ -146,46 +156,85 @@ fn status_rows(m: &Model) -> Vec<(String, Color32)> {
         rows.push((err.to_owned(), theme::ERR));
     } else if let Some(notice) = &m.host.notice {
         rows.push((notice.clone(), theme::GOLD));
-    } else if m.status.as_ref().is_some_and(|s| s.game_running) {
+    } else if m.starting.is_none()
+        && m.play_problem.is_none()
+        && m.status.as_ref().is_some_and(|s| s.game_running)
+    {
         rows.push(("Game is currently running".to_owned(), theme::GOLD));
     } else if m.status.as_ref().is_some_and(|s| s.foreign_install) {
         rows.push((
             "Folder belongs to another product (open Settings)".to_owned(),
             theme::WARN,
         ));
-    } else if let Some(warn) = m.detection.warnings.first() {
+    } else if let Some(warn) = m
+        .detection
+        .warnings
+        .iter()
+        .find(|w| !(sign_in_missing && SIGN_IN_WARNINGS.contains(&w.code.as_str())))
+    {
         rows.push((warn.message.clone(), theme::WARN));
     }
 
     rows
 }
 
+const STATUS_FONT_SIZES: [f32; 4] = [14.0, 13.0, 12.0, 11.0];
+/// Follow from a missing sign-in, which has its own row.
+const SIGN_IN_WARNINGS: [&str; 3] = [
+    "cookie-path-missing",
+    "machine-guid-missing",
+    "volume-serial-missing",
+];
+
+/// Wrapped rows in the largest font that fits; only an oversized row is shortened, and only at the smallest size.
+fn layout_status_rows(
+    painter: &egui::Painter,
+    rows: &[(String, Color32)],
+    size: egui::Vec2,
+) -> (Vec<Arc<Galley>>, f32) {
+    let layout = |text: &str, color: Color32, font_size: f32, max_rows: usize| {
+        let mut job = LayoutJob::simple(text.to_owned(), theme::body_font(font_size), color, size.x);
+        job.wrap.max_rows = max_rows;
+        painter.layout_job(job)
+    };
+    let height = |galleys: &[Arc<Galley>]| galleys.iter().map(|g| g.size().y).sum::<f32>();
+    let mut galleys = Vec::new();
+    for font_size in STATUS_FONT_SIZES {
+        galleys = rows
+            .iter()
+            .map(|(text, color)| layout(text, *color, font_size, usize::MAX))
+            .collect();
+        if height(&galleys) <= size.y {
+            break;
+        }
+    }
+    let smallest = STATUS_FONT_SIZES[STATUS_FONT_SIZES.len() - 1];
+    while height(&galleys) > size.y {
+        let Some(idx) = (0..galleys.len()).max_by_key(|i| galleys[*i].rows.len()) else {
+            break;
+        };
+        let lines = galleys[idx].rows.len();
+        if lines <= 1 {
+            break;
+        }
+        galleys[idx] = layout(&rows[idx].0, rows[idx].1, smallest, lines - 1);
+    }
+    let total = height(&galleys);
+    (galleys, total)
+}
+
 fn paint_status_lines(ui: &Ui, canvas: Rect, m: &Model) {
     let status_rect = rel_rect(canvas, 270.0, 282.0, 420.0, 78.0);
     let painter = ui.painter().with_clip_rect(status_rect);
-    let font = theme::body_font(14.0);
-    let max_w = status_rect.width();
-
     let rows = status_rows(m);
-    let (row_h, start_y) = if rows.len() <= 3 {
-        let row_h = 24.0;
-        let start_y = status_rect.top() + (status_rect.height() - rows.len() as f32 * row_h) * 0.5;
-        (row_h, start_y)
-    } else {
-        (19.5, status_rect.top())
-    };
-
-    for (idx, (raw_text, color)) in rows.into_iter().enumerate() {
-        let text = ellipsize_end(&painter, &raw_text, &font, max_w);
-        let y = start_y + (idx as f32 + 0.5) * row_h;
-        theme::paint_shadowed_text(
-            &painter,
-            egui::pos2(status_rect.left(), y),
-            Align2::LEFT_CENTER,
-            &text,
-            font.clone(),
-            color,
-        );
+    let (galleys, total) = layout_status_rows(&painter, &rows, status_rect.size());
+    let gap = ((status_rect.height() - total) / galleys.len().max(1) as f32).clamp(0.0, 6.0);
+    let used = total + gap * galleys.len() as f32;
+    let mut y = status_rect.top() + (status_rect.height() - used) * 0.5 + gap * 0.5;
+    for (galley, (_, color)) in galleys.into_iter().zip(&rows) {
+        let height = galley.size().y;
+        theme::paint_shadowed_galley(&painter, egui::pos2(status_rect.left(), y), galley, *color);
+        y += height + gap;
     }
 }
 
@@ -221,6 +270,14 @@ fn paint_progress_section(ui: &Ui, canvas: Rect, m: &Model) {
             "Action failed \u{2014} click Log for details".to_owned(),
             theme::ERR,
         )
+    } else if m.starting.is_some() {
+        ("Starting the game\u{2026}".to_owned(), theme::GOLD)
+    } else if let Some(end) = m.play_problem {
+        let text = match end {
+            GameEnd::SignIn => "Battle.net sign-in needed",
+            _ => super::GAME_FAILED_TITLE,
+        };
+        (text.to_owned(), theme::ERR)
     } else if m.status.is_none() {
         ("Loading\u{2026}".to_owned(), theme::DIM_GOLD)
     } else if installed && m.play_blocked().is_none() {
@@ -233,6 +290,11 @@ fn paint_progress_section(ui: &Ui, canvas: Rect, m: &Model) {
         ("Ready".to_owned(), theme::GOLD)
     };
 
+    let font = STATUS_FONT_SIZES
+        .into_iter()
+        .map(theme::body_font)
+        .find(|f| text_width(&painter, &summary, f) <= line_rect.width())
+        .unwrap_or(font);
     let fitted = ellipsize_end(&painter, &summary, &font, line_rect.width());
     theme::paint_shadowed_text(
         &painter,
@@ -776,6 +838,55 @@ mod tests {
             status_rows(&m).last(),
             Some(&("Check graphics driver".into(), theme::WARN))
         );
+    }
+
+    #[test]
+    fn long_status_rows_wrap_and_are_never_cut() {
+        let long = [
+            "No Battle.net sign-in record found. Start Diablo II: Resurrected once through the Battle.net app and sign in.",
+            "The last Battle.net sign-in was 45 days ago; the game needs one within 30 days. Start the Battle.net app and sign in.",
+        ];
+        for assets in [
+            crate::assets::EmbeddedBrandAssets::default(),
+            crate::assets::EMBEDDED_BRAND_ASSETS,
+        ] {
+            for (text, extra) in [(long[0], None), (long[1], None), (long[1], Some("No Windows MachineGuid found. Set Machine GUID in Settings."))] {
+                let mut m = healthy_model(false, true);
+                m.status.as_mut().unwrap().sign_in = Some(SignInInfo {
+                    verdict: SignInVerdict::Expired,
+                    account_ts: None,
+                    age_days: None,
+                    message: text.into(),
+                });
+                m.last_action_error = extra.map(str::to_owned);
+                let rows = status_rows(&m);
+                let ctx = egui::Context::default();
+                theme::apply_with_assets(&ctx, &assets);
+                let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    let size = egui::vec2(420.0, 78.0);
+                    let (galleys, total) = layout_status_rows(ui.painter(), &rows, size);
+                    assert!(total <= size.y, "{total} px for {text}");
+                    for galley in galleys {
+                        assert!(!galley.elided, "{}", galley.text());
+                        assert!(galley.size().x <= size.x);
+                    }
+                });
+                output.drop_without_applying_deltas();
+            }
+        }
+    }
+
+    #[test]
+    fn a_missing_sign_in_is_said_once() {
+        let mut m = healthy_model(false, true);
+        m.detection.warnings.push(PreflightWarning {
+            code: "cookie-path-missing".into(),
+            message: "No Battle.net sign-in found.".into(),
+        });
+        assert_eq!(status_rows(&m).len(), 4);
+        let sign_in = m.status.as_mut().unwrap().sign_in.as_mut().unwrap();
+        sign_in.verdict = SignInVerdict::Missing;
+        assert_eq!(status_rows(&m).len(), 3);
     }
 
     #[test]

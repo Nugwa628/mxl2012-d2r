@@ -892,8 +892,8 @@ fn native_linux_missing_windows_serial_is_not_fabricated_and_warns() {
     let warnings = native_auth_warnings(&summary);
     assert_eq!(warnings.len(), 1);
     assert_eq!(warnings[0].code, "volume-serial-missing");
-    assert!(warnings[0].message.contains(".windows-serial"));
-    assert!(warnings[0].message.contains("--volume-serial"));
+    assert!(warnings[0].message.contains("volume serial"));
+    assert!(!warnings[0].message.contains("--"));
 
     let req = PlayRequest {
         install_dir: install,
@@ -1591,9 +1591,14 @@ fn spawn_detaches_with_the_log_env_and_cwd() {
         env_set: vec![("SPAWN_TEST_VAR".to_string(), "set".to_string())],
         env_remove: vec!["CARGO_MANIFEST_DIR".to_string()],
     };
-    let pid = LinuxPlatform.spawn(&cmd, &log).unwrap();
-    assert!(pid > 0);
+    let process = LinuxPlatform.spawn(&cmd, &log).unwrap();
+    assert!(process.pid > 0);
     assert_eq!(fs::read_to_string(&fifo).unwrap().trim(), "done");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while process.exit().is_none() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(process.exit().expect("the exit is recorded").success);
     let text = fs::read_to_string(&log).unwrap();
     let cwd = tmp.path().canonicalize().unwrap();
     assert!(text.contains(&format!("var=set gone=unset cwd={}", cwd.display())), "{text}");

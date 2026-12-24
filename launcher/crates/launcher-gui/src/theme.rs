@@ -442,6 +442,17 @@ pub fn paint_shadowed_text(
     painter.text(pos, align, text, font, color);
 }
 
+pub fn paint_shadowed_galley(
+    painter: &egui::Painter,
+    pos: Pos2,
+    galley: std::sync::Arc<egui::Galley>,
+    color: Color32,
+) {
+    let shadow = pos + egui::vec2(1.0, 1.0);
+    painter.galley_with_override_text_color(shadow, galley.clone(), SHADOW);
+    painter.galley(pos, galley, color);
+}
+
 pub fn paint_fallback_backdrop(painter: &egui::Painter, rect: Rect, brand_title: &str) {
     painter.rect_filled(rect, 0.0, BG);
 

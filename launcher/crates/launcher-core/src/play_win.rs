@@ -7,6 +7,7 @@ use crate::auth::LoginAuthArgs;
 use crate::brand::Brand;
 use crate::detect;
 use crate::error::{Error, Result};
+use crate::game_end::GameProcess;
 use crate::launch::{self, ClientPaths, LaunchOptions, RealmPresetPlan};
 use crate::platform::Platform;
 use crate::platform_win;
@@ -96,7 +97,7 @@ impl Platform for WinPlatform {
         plan_verify_data_command(req)
     }
 
-    fn spawn(&self, cmd: &LaunchCommand, log: &Path) -> Result<u32> {
+    fn spawn(&self, cmd: &LaunchCommand, log: &Path) -> Result<GameProcess> {
         platform_win::spawn_detached(cmd, log)
     }
 

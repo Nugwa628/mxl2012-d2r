@@ -18,6 +18,7 @@ use crate::datadir::{self, DATA_DIR_ENV};
 use crate::detect;
 use crate::error::{Error, Result};
 use crate::events::{Cancel, Event, Sink};
+use crate::game_end::{GameEnd, LastGame};
 use crate::http::Http;
 use crate::launch;
 use crate::platform::{self, platform_key};
@@ -87,6 +88,7 @@ pub struct Launcher {
     data_dir: PathBuf,
     default_install_dir: PathBuf,
     overrides: Overrides,
+    last_game: Option<LastGame>,
     _lock: state::Lock,
 }
 
@@ -164,6 +166,7 @@ impl Launcher {
             state,
             data_dir,
             overrides,
+            last_game: None,
             _lock: lock,
         };
         let channel = launcher.channel();
@@ -575,9 +578,31 @@ impl Launcher {
         let log_path = datadir::alloc_client_log(&self.data_dir, SystemTime::now())?;
         Self::stage_realm_files(&req.data_dir, realm_ca.as_deref(), preset.as_ref())?;
         crate::apply::ensure_native_executables(&req.install_dir)?;
-        let pid = platform.spawn(&command, &log_path)?;
+        let process = platform.spawn(&command, &log_path)?;
+        let pid = process.pid;
+        self.last_game = Some(LastGame { process, log: log_path.clone() });
         self.log(sink, &format!("play {version}: started pid {pid}, log {}", log_path.display()));
         Ok(PlayReport { command, pid: Some(pid), log_path: Some(log_path), warnings })
+    }
+
+    /// How the game started last ended; reported once.
+    pub fn game_end(&mut self, running: bool) -> Option<GameEnd> {
+        let last = self.last_game.as_ref()?;
+        if running && last.process.exit().is_some_and(|exit| exit.success) {
+            self.last_game = None;
+            return None;
+        }
+        let end = last.end()?;
+        self.last_game = None;
+        let line = match end {
+            GameEnd::Closed => "the game was closed",
+            GameEnd::SignIn => "the game ended: Battle.net sign-in not confirmed",
+            GameEnd::Failed => "the game ended early or with an error",
+        };
+        if let Err(e) = datadir::append_log(&self.data_dir, line) {
+            eprintln!("could not write launcher.log: {e}");
+        }
+        Some(end)
     }
 
     /// Writes the owner-only realm CA copy and, for an offline start, the realm preset that names it.

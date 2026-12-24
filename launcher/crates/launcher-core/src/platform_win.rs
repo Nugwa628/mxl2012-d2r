@@ -9,6 +9,7 @@ use std::process::{Command, Stdio};
 
 use crate::brand::Brand;
 use crate::error::{Error, Result};
+use crate::game_end::GameProcess;
 use crate::types::{D2rInstall, LaunchCommand};
 
 /// `DisplayName` of the Battle.net uninstall entry of the game.
@@ -357,6 +358,7 @@ mod sys {
         parse_account_ts_string, parse_bnet_config_install_dirs, uninstall_install_location,
     };
     use crate::error::{Error, Result};
+    use crate::game_end::GameProcess;
     use crate::steam;
     use crate::types::LaunchCommand;
 
@@ -505,11 +507,11 @@ mod sys {
         }
     }
 
-    pub fn spawn_detached(cmd: &LaunchCommand, log: &Path) -> Result<u32> {
+    pub fn spawn_detached(cmd: &LaunchCommand, log: &Path) -> Result<GameProcess> {
         let mut command = super::build_command(cmd, log)?;
         command.creation_flags(CREATE_NO_WINDOW);
         let child = command.spawn().map_err(|e| Error::Launch(format!("{}: {e}", cmd.program.display())))?;
-        Ok(child.id())
+        Ok(GameProcess::watch(child))
     }
 
     pub fn attach_parent_console() {
@@ -579,8 +581,8 @@ pub fn game_process_running(install_dir: &Path) -> bool {
     }
 }
 
-/// Starts `cmd` without a console window and without waiting; output goes to `log`; returns the pid.
-pub fn spawn_detached(cmd: &LaunchCommand, log: &Path) -> Result<u32> {
+/// Starts `cmd` without a console window and without waiting; output goes to `log`.
+pub fn spawn_detached(cmd: &LaunchCommand, log: &Path) -> Result<GameProcess> {
     #[cfg(windows)]
     {
         sys::spawn_detached(cmd, log)
