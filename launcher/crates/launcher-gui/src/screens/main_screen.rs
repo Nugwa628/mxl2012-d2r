@@ -290,6 +290,18 @@ fn paint_primary_cta(ui: &mut Ui, canvas: Rect, m: &Model, actions: &mut Vec<Act
     }
 }
 
+/// Widths of Update, Repair, Verify, Install Folder, Host, Saves, Settings and Log.
+const SECONDARY_WIDTHS: [f32; 8] = [100.0, 100.0, 100.0, 144.0, 108.0, 100.0, 100.0, 100.0];
+const SECONDARY_GAP: f32 = 6.0;
+
+fn secondary_slot(canvas: Rect, idx: usize) -> Rect {
+    let total = SECONDARY_WIDTHS.iter().sum::<f32>()
+        + (SECONDARY_WIDTHS.len() - 1) as f32 * SECONDARY_GAP;
+    let before = SECONDARY_WIDTHS[..idx].iter().sum::<f32>() + idx as f32 * SECONDARY_GAP;
+    let x = (CANVAS_W - total) * 0.5 + before;
+    rel_rect(canvas, x, 516.0, SECONDARY_WIDTHS[idx], 34.0)
+}
+
 fn paint_secondary_row(ui: &mut Ui, canvas: Rect, m: &Model, actions: &mut Vec<Action>) {
     let installed = m
         .status
@@ -297,23 +309,7 @@ fn paint_secondary_row(ui: &mut Ui, canvas: Rect, m: &Model, actions: &mut Vec<A
         .is_some_and(|s| s.installed_version.is_some());
     let update_available = has_update_available(m);
 
-    let btn_w = 104.0;
-    let btn_h = 34.0;
-    let gap = 6.0;
-    let count = 8.0;
-    let total_w = count * btn_w + (count - 1.0) * gap;
-    let start_x = (CANVAS_W - total_w) * 0.5;
-    let y = 516.0;
-
-    let slot = |idx: usize| {
-        rel_rect(
-            canvas,
-            start_x + idx as f32 * (btn_w + gap),
-            y,
-            btn_w,
-            btn_h,
-        )
-    };
+    let slot = |idx: usize| secondary_slot(canvas, idx);
 
     let (upd_enabled, upd_highlight, upd_action, upd_tip) = if installed && update_available {
         let blocked = m.install_blocked();
@@ -856,8 +852,10 @@ mod tests {
                 ..Default::default()
             };
             let output = ctx.run_ui(raw_input, |ui| {
+                let canvas = ui.max_rect();
                 let font = theme::display_font_for(ui.ctx(), 14.5);
-                for label in [
+                assert!(secondary_slot(canvas, 7).right() <= canvas.right() - 16.0);
+                for (idx, label) in [
                     "Update",
                     "Repair",
                     "Verify",
@@ -866,11 +864,15 @@ mod tests {
                     "Saves",
                     "Settings",
                     "Log (200)",
-                ] {
+                ]
+                .into_iter()
+                .enumerate()
+                {
                     let w = text_width(ui.painter(), label, &font);
+                    let inner = secondary_slot(canvas, idx).width() - 8.0;
                     assert!(
-                        w <= 96.0,
-                        "{name} font: label {label:?} width {w:.1}px exceeds inner slot width 96px"
+                        w <= inner,
+                        "{name} font: label {label:?} width {w:.1}px exceeds inner slot width {inner}px"
                     );
                 }
             });
@@ -895,7 +897,8 @@ mod tests {
             let ctx = egui::Context::default();
             theme::apply(&ctx);
             let textures = BrandTextures::new();
-            let pos = egui::pos2(43.0 + 3.0 * (104.0 + 6.0) + 52.0, 516.0 + 17.0);
+            let canvas = Rect::from_min_size(Pos2::ZERO, egui::vec2(CANVAS_W, CANVAS_H));
+            let pos = secondary_slot(canvas, 3).center();
             let mut actions = Vec::new();
             let base = || egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(

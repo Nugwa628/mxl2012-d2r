@@ -205,19 +205,44 @@ impl Launcher {
             TransportVia::Objects => Ok((TransportVia::Objects, objects(sink)?)),
             TransportVia::SevenZ => Ok((TransportVia::SevenZ, archive(sink)?)),
             TransportVia::Auto => {
-                let worth_it = release.archive.as_ref().is_some_and(|a| plan.bytes_to_fetch > a.size);
-                if !worth_it {
-                    return Ok((TransportVia::Objects, objects(sink)?));
+                let archive_first = release.archive.as_ref().is_some_and(|a| plan.bytes_to_fetch > a.size);
+                let (first, second) = if archive_first {
+                    (TransportVia::SevenZ, TransportVia::Objects)
+                } else {
+                    (TransportVia::Objects, TransportVia::SevenZ)
+                };
+                let fetch = |via: TransportVia| if via == TransportVia::SevenZ { archive(sink) } else { objects(sink) };
+                let first_error = match fetch(first) {
+                    Ok(bytes) => return Ok((first, bytes)),
+                    Err(error) => error,
+                };
+                cancel.check()?;
+                // The archive downloads to the data folder, so objects can still work when that disk is the problem.
+                if first == TransportVia::Objects && is_local_failure(&first_error) {
+                    return Err(first_error);
                 }
-                match archive(sink) {
-                    Ok(bytes) => Ok((TransportVia::SevenZ, bytes)),
-                    Err(Error::Cancelled) => Err(Error::Cancelled),
-                    Err(error) => {
-                        sink.emit(Event::Log(format!("the 7z archive could not be used ({error}); falling back to objects")));
-                        reset_stage(work, stage_rel)?;
-                        Ok((TransportVia::Objects, objects(sink)?))
-                    }
+                if second == TransportVia::SevenZ && release.archive.is_none() {
+                    return Err(Error::DownloadFailed(format!("{}: {first_error}", via_name(first))));
                 }
+                sink.emit(Event::Log(format!(
+                    "the {} could not be used ({first_error}); falling back to {}",
+                    via_name(first),
+                    via_name(second)
+                )));
+                reset_stage(work, stage_rel)?;
+                let second_error = match fetch(second) {
+                    Ok(bytes) => return Ok((second, bytes)),
+                    Err(error) => error,
+                };
+                cancel.check()?;
+                if is_local_failure(&second_error) {
+                    return Err(second_error);
+                }
+                Err(Error::DownloadFailed(format!(
+                    "{}: {first_error}; {}: {second_error}",
+                    via_name(first),
+                    via_name(second)
+                )))
             }
         }
     }
@@ -241,6 +266,22 @@ impl Launcher {
         let path = download::download_archive(http, root, info, &downloads, sink, cancel)?;
         sevenz::extract_selected(&path, stage_dir, &plan.fetch, sink, cancel)?;
         Ok(info.size)
+    }
+}
+
+fn via_name(via: TransportVia) -> &'static str {
+    match via {
+        TransportVia::SevenZ => "7z archive",
+        _ => "single files",
+    }
+}
+
+/// True for a problem on this PC (full disk, unsafe folder) that another transport cannot fix; bad 7z data is `InvalidData`.
+fn is_local_failure(error: &Error) -> bool {
+    match error {
+        Error::Cancelled | Error::Refused(_) => true,
+        Error::Io(e) => e.kind() != io::ErrorKind::InvalidData,
+        _ => false,
     }
 }
 

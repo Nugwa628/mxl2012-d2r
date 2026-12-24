@@ -27,6 +27,9 @@ pub enum Error {
     HashMismatch { path: String, expected: String, actual: String },
     #[error("size mismatch for {path}: expected {expected}, got {actual}")]
     SizeMismatch { path: String, expected: u64, actual: u64 },
+    /// Every transport of an automatic download failed; carries the technical details.
+    #[error("the download failed, try again in a few minutes. Your install was not changed. If it keeps failing, check your internet connection and report it with the launcher log. Details: {0}")]
+    DownloadFailed(String),
     #[error("unsupported: {0}")]
     Unsupported(String),
     #[error("cancelled")]

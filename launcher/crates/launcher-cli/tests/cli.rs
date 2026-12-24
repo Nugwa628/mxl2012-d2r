@@ -125,11 +125,11 @@ fn assert_files(fx: &Fx, release: &Release) {
 fn version_prints_the_brand_and_json() {
     let fx = Fx::new("version");
     let out = fx.ok(&["version"]);
-    assert_eq!(env!("CARGO_PKG_VERSION"), "1.1.2");
-    assert!(out.stdout.starts_with("Example Mod Launcher 1.1.2"), "{}", out.stdout);
+    assert_eq!(env!("CARGO_PKG_VERSION"), "1.1.3");
+    assert!(out.stdout.starts_with("Example Mod Launcher 1.1.3"), "{}", out.stdout);
     let json = fx.json(&["version"]);
     assert_eq!(json["product_id"], PRODUCT);
-    assert_eq!(json["launcher_version"], "1.1.2");
+    assert_eq!(json["launcher_version"], "1.1.3");
 }
 
 #[test]
@@ -252,7 +252,7 @@ fn seven_z_and_auto_transports() {
     assert!(!fx.client("client/d2r-client.exe").exists());
     let out = fx.ok(&["--json", "install", "--via", "auto"]);
     assert_eq!(out.json()["via_used"], "objects");
-    assert!(out.stderr.contains("falling back to objects"), "{}", out.stderr);
+    assert!(out.stderr.contains("falling back to single files"), "{}", out.stderr);
     assert_files(&fx, &good);
 
     if !sevenzip_available() {
