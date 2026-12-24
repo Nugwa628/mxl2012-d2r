@@ -4,7 +4,7 @@ brand/res/CinzelDecorative-Bold.ttf :: info@ndiscovered\.com
 brand/res/OFL-CinzelDecorative.txt :: info@ndiscovered\.com
 brand/login/backdrop.png :: ^screenshot$
 README.md :: mxl2012\.wyrd\.games
-README.md :: 1\.0\.10\.7
+README.md :: 1\.0\.11\.7
 README.md :: 1\.1\.2\.7
 golden/test_run_golden.py :: t@example\.invalid
 release/test_common.py :: (192\.0\.2\.|198\.51\.100\.|203\.0\.113\.)
