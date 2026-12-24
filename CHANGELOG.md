@@ -5,6 +5,8 @@ Versions of the launcher, the command line and the standalone game server, which
 ## 1.1.4
 
 - Removed local build paths from the programs.
+- When the game closes right after Play, the launcher says why and what to do, for example when the Battle.net sign-in is
+  missing or has expired. Long lines in the main window are wrapped instead of cut off.
 
 ## 1.1.3
 

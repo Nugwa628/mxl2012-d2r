@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use launcher_core::auth::AuthValueSource;
 use launcher_core::brand::Brand;
+use launcher_core::game_end::GameEnd;
 use launcher_core::ops;
 use launcher_core::types::{
     Detection, HostNodeSettings, InstallRequest, PlayMode, RunnerChoice, SaveCopy, Settings,
@@ -201,6 +202,8 @@ pub enum Dialog {
     UninstallStep1,
     /// Step 2, after the files are gone: also remove the launcher's own files.
     UninstallStep2,
+    /// The game ended early or with an error.
+    GameEnded(GameEnd),
 }
 
 /// Everything a user can ask for; the app turns these into worker commands.
@@ -350,6 +353,9 @@ pub struct Model {
     pub restart_to_version: Option<String>,
     pub wants_close: bool,
     pub last_poll: Instant,
+    /// When Play was pressed, until the game has got going or ended.
+    pub starting: Option<Instant>,
+    pub play_problem: Option<GameEnd>,
 }
 
 impl Model {
@@ -383,6 +389,8 @@ impl Model {
             restart_to_version: None,
             wants_close: false,
             last_poll: now,
+            starting: None,
+            play_problem: None,
         }
     }
 

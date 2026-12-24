@@ -173,6 +173,10 @@ impl Backend for WindowsPreviewBackend {
         false
     }
 
+    fn game_end(&mut self, _running: bool) -> Option<launcher_core::game_end::GameEnd> {
+        None
+    }
+
     fn data_dir(&self) -> PathBuf {
         self.data_dir.clone()
     }

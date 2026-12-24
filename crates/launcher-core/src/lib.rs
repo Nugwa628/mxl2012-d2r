@@ -4,6 +4,7 @@ pub mod auth;
 pub mod brand;
 pub mod error;
 pub mod events;
+pub mod game_end;
 pub mod launch;
 pub mod platform;
 pub mod types;

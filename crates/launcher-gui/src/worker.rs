@@ -12,6 +12,7 @@ use launcher_core::confine;
 use launcher_core::datadir::{self, SupportLogBundle};
 use launcher_core::error::{Error, Result};
 use launcher_core::events::{Cancel, Event, Sink};
+use launcher_core::game_end::GameEnd;
 use launcher_core::ops::{self, Launcher};
 use launcher_core::platform::{self, Platform};
 use launcher_core::types::{
@@ -80,6 +81,8 @@ pub trait Backend: Send {
         None
     }
     fn game_running(&self, install_dir: &Path) -> bool;
+    /// How the game started last ended, reported once.
+    fn game_end(&mut self, running: bool) -> Option<GameEnd>;
     /// The launcher data folder (`save-copies` lives below it).
     fn data_dir(&self) -> PathBuf;
 }
@@ -317,6 +320,10 @@ impl Backend for RealBackend {
         self.platform.game_running(install_dir)
     }
 
+    fn game_end(&mut self, running: bool) -> Option<GameEnd> {
+        self.launcher.game_end(running)
+    }
+
     fn data_dir(&self) -> PathBuf {
         self.data_dir.clone()
     }
@@ -550,6 +557,8 @@ pub enum Msg {
     SaveCopies(Vec<SaveCopy>),
     SaveCopiesFailed(String),
     GameRunning(bool),
+    /// Sent once per started game, before `GameRunning(false)`.
+    GameEnded(GameEnd),
     /// A silent command failed.
     Notice(String),
     Finished {
@@ -618,7 +627,11 @@ fn run_command(
             Outcome::Done(Box::new(Done::Refreshed))
         }
         Command::PollGame(dir) => {
-            emit(Msg::GameRunning(backend.game_running(&dir)));
+            let running = backend.game_running(&dir);
+            if let Some(end) = backend.game_end(running) {
+                emit(Msg::GameEnded(end));
+            }
+            emit(Msg::GameRunning(running));
             return None;
         }
         Command::RefreshSaves => {
@@ -961,6 +974,7 @@ pub(crate) mod fake {
         pub support_bundle: Option<SupportLogBundle>,
         pub gather_gate: Option<Receiver<()>>,
         pub block_install: bool,
+        pub game_end: Option<GameEnd>,
         pub install_cancelled: bool,
         pub self_update_report: SelfUpdateReport,
     }
@@ -1035,6 +1049,7 @@ pub(crate) mod fake {
             }),
             gather_gate: None,
             block_install: false,
+            game_end: None,
             install_cancelled: false,
             self_update_report: SelfUpdateReport::default(),
         }));
@@ -1326,6 +1341,13 @@ pub(crate) mod fake {
             self.state.lock().unwrap().status.game_running
         }
 
+        fn game_end(&mut self, running: bool) -> Option<GameEnd> {
+            if running {
+                return None;
+            }
+            self.state.lock().unwrap().game_end.take()
+        }
+
         fn data_dir(&self) -> PathBuf {
             self.state.lock().unwrap().data_dir.clone()
         }
@@ -1385,6 +1407,16 @@ mod tests {
     fn silent_commands_never_finish_an_op() {
         let (msgs, _) = run(Command::PollGame(PathBuf::from("/x")), None);
         assert_eq!(msgs, vec![Msg::GameRunning(false), Msg::Idle]);
+        let (mut backend, state, _rx) = fake::new();
+        state.lock().unwrap().game_end = Some(GameEnd::SignIn);
+        let out = Mutex::new(Vec::new());
+        execute(&mut backend, Command::PollGame(PathBuf::from("/x")), &Cancel::new(), &|m| {
+            out.lock().unwrap().push(m)
+        });
+        assert_eq!(
+            out.into_inner().unwrap(),
+            vec![Msg::GameEnded(GameEnd::SignIn), Msg::GameRunning(false), Msg::Idle]
+        );
         let (msgs, state) = run(Command::OpenUrl("https://example.invalid/".into()), None);
         assert_eq!(msgs, vec![Msg::Idle]);
         assert_eq!(

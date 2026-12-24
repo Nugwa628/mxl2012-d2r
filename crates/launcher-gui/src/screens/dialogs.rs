@@ -4,6 +4,8 @@ use egui::{
     Align, Color32, CornerRadius, Frame, Layout, Margin, Modal, RichText, ScrollArea, Stroke,
 };
 
+use launcher_core::game_end::GameEnd;
+
 use super::{Action, Dialog, Model};
 use crate::theme::{self, Tone};
 
@@ -11,6 +13,24 @@ pub const RESTORE_TEXT: &str = "Your current saves will be copied first before r
 pub const UNINSTALL_STEP1_TEXT: &str =
     "This removes the game files that were installed by the launcher. Your saves are kept.";
 pub const UNINSTALL_STEP2_TEXT: &str = "Also remove the launcher's own files?";
+
+pub const SIGN_IN_TEXT: &str = "Diablo II: Resurrected could not confirm your Battle.net sign-in. \
+    Start Diablo II: Resurrected once from Battle.net, sign in, then press Play again.";
+pub const SIGN_IN_LINUX_TEXT: &str =
+    "On Linux, also choose your Battle.net prefix in Settings.";
+pub const GAME_FAILED_TITLE: &str = "The game closed unexpectedly";
+pub const GAME_FAILED_TEXT: &str = "Press Play again. \
+    If it happens again, look at the game's log: press Log, then Open Logs Folder.";
+
+/// What happened and what to do, or `None` after a normal exit.
+pub fn game_end_text(end: GameEnd, windows: bool) -> Option<String> {
+    match end {
+        GameEnd::Closed => None,
+        GameEnd::SignIn if windows => Some(SIGN_IN_TEXT.to_owned()),
+        GameEnd::SignIn => Some(format!("{SIGN_IN_TEXT} {SIGN_IN_LINUX_TEXT}")),
+        GameEnd::Failed => Some(GAME_FAILED_TEXT.to_owned()),
+    }
+}
 
 fn modal_frame() -> Frame {
     Frame::new()
@@ -81,6 +101,26 @@ fn show_confirmation(ctx: &egui::Context, m: &Model, dialog: &Dialog, out: &mut 
                         }
                         if ui.button("Cancel").clicked() {
                             out.push(Action::CancelDialog);
+                        }
+                    });
+                }
+                Dialog::GameEnded(end) => {
+                    let title = match end {
+                        GameEnd::SignIn => "Battle.net sign-in needed",
+                        _ => GAME_FAILED_TITLE,
+                    };
+                    ui.label(RichText::new(title).color(theme::GOLD).size(18.0).strong());
+                    ui.add_space(4.0);
+                    if let Some(text) = game_end_text(*end, m.platform_is_windows) {
+                        ui.label(RichText::new(text).color(theme::PARCHMENT));
+                    }
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if ui.add(theme::primary_button("OK")).clicked() {
+                            out.push(Action::CancelDialog);
+                        }
+                        if *end == GameEnd::Failed && ui.button("Open Logs Folder").clicked() {
+                            out.push(Action::OpenLauncherLogs);
                         }
                     });
                 }
@@ -266,6 +306,28 @@ mod tests {
             output.textures_delta.clear();
         }
         actions
+    }
+
+    #[test]
+    fn game_end_dialog_explains_and_offers_the_logs_only_for_other_failures() {
+        let mut model = Model::new(test_brand(), PathBuf::from("/data"), Instant::now());
+        model.dialog = Some(Dialog::GameEnded(GameEnd::Failed));
+        assert_eq!(
+            click_dialog_button(&model, "Open Logs Folder"),
+            vec![Action::OpenLauncherLogs]
+        );
+        model.dialog = Some(Dialog::GameEnded(GameEnd::SignIn));
+        assert_eq!(click_dialog_button(&model, "OK"), vec![Action::CancelDialog]);
+
+        assert_eq!(game_end_text(GameEnd::Closed, true), None);
+        assert_eq!(game_end_text(GameEnd::SignIn, true).unwrap(), SIGN_IN_TEXT);
+        for windows in [true, false] {
+            for end in [GameEnd::SignIn, GameEnd::Failed] {
+                let text = game_end_text(end, windows).unwrap();
+                assert!(!text.contains("--") && !text.contains("cookie"), "{text}");
+                assert!(!text.contains("  "), "{text}");
+            }
+        }
     }
 
     #[test]

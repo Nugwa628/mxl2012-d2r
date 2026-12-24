@@ -6,6 +6,7 @@ use crate::auth::{self, AuthValueSource, LinuxAuthSummary, LoginAuthArgs};
 use crate::brand::Brand;
 use crate::detect;
 use crate::error::{Error, Result};
+use crate::game_end::GameProcess;
 use crate::launch::{self, ClientPaths, LaunchOptions, RealmPresetPlan};
 use crate::platform::Platform;
 use crate::prefixes;
@@ -62,7 +63,7 @@ impl Platform for LinuxPlatform {
     }
 
     #[cfg(unix)]
-    fn spawn(&self, cmd: &LaunchCommand, log: &Path) -> Result<u32> {
+    fn spawn(&self, cmd: &LaunchCommand, log: &Path) -> Result<GameProcess> {
         use std::os::unix::process::CommandExt;
         use std::process::{Command, Stdio};
 
@@ -80,18 +81,14 @@ impl Platform for LinuxPlatform {
             command.env(key, value);
         }
         command.stdin(Stdio::null()).stdout(out).stderr(err).process_group(0);
-        let mut child = command
+        let child = command
             .spawn()
             .map_err(|e| Error::Launch(format!("{} could not be started: {e}", cmd.program.display())))?;
-        let pid = child.id();
-        std::thread::spawn(move || {
-            let _ = child.wait();
-        });
-        Ok(pid)
+        Ok(GameProcess::watch(child))
     }
 
     #[cfg(not(unix))]
-    fn spawn(&self, _cmd: &LaunchCommand, _log: &Path) -> Result<u32> {
+    fn spawn(&self, _cmd: &LaunchCommand, _log: &Path) -> Result<GameProcess> {
         Err(Error::Unsupported("starting a game through Wine needs Linux".to_string()))
     }
 
@@ -455,19 +452,19 @@ pub fn native_auth_warnings(summary: &LinuxAuthSummary) -> Vec<PreflightWarning>
     if summary.cookie_path == AuthValueSource::Missing {
         warnings.push(PreflightWarning {
             code: "cookie-path-missing".to_string(),
-            message: "no Battle.net cookie.bin found; pass --cookie-path <PATH> or set Cookie path in Settings (pointing to Blizzard Entertainment/ClientSdk/cookie.bin)".to_string(),
+            message: "No Battle.net sign-in found. Start Diablo II: Resurrected once through the Battle.net app and sign in, or set Cookie file in Settings.".to_string(),
         });
     }
     if summary.machine_guid == AuthValueSource::Missing {
         warnings.push(PreflightWarning {
             code: "machine-guid-missing".to_string(),
-            message: r"no Windows MachineGuid found; pass --machine-guid <GUID> or set Machine GUID in Settings (from ids.cmd or HKLM\SOFTWARE\Microsoft\Cryptography)".to_string(),
+            message: "No Windows MachineGuid found. Set Machine GUID in Settings.".to_string(),
         });
     }
     if summary.volume_serial == AuthValueSource::Missing {
         warnings.push(PreflightWarning {
             code: "volume-serial-missing".to_string(),
-            message: "no .windows-serial was found in the prefix; pass --volume-serial <HEX> or save Volume serial in Settings using Windows vol C:, ids.cmd, or wine cmd /c ids.cmd".to_string(),
+            message: "No Windows volume serial found. Set Volume serial in Settings.".to_string(),
         });
     }
     warnings

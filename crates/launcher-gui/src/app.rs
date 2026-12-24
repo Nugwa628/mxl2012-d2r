@@ -11,6 +11,7 @@ use launcher_core::brand::Brand;
 use launcher_core::datadir;
 use launcher_core::error::Result;
 use launcher_core::events::Event;
+use launcher_core::game_end::{GameEnd, EARLY_EXIT};
 use launcher_core::types::{
     InstallMode, InstallRequest, Options, PrefixSetupRequest, RunnerChoice, Settings,
 };
@@ -27,6 +28,8 @@ use crate::UiApp;
 
 /// How often `game_running` is polled while idle (port of `GameStateChanged`).
 pub const GAME_POLL_INTERVAL: Duration = Duration::from_secs(3);
+/// The poll while a started game has not got going yet.
+const START_POLL_INTERVAL: Duration = Duration::from_millis(500);
 
 type FolderPicker = Box<dyn FnMut(&str) -> Option<PathBuf>>;
 type FilePicker = Box<dyn FnMut(&str) -> Option<PathBuf>>;
@@ -385,9 +388,14 @@ impl LauncherApp {
         self.start_host_node();
     }
 
-    /// The 3 s game-state timer: only while nothing else is running.
+    /// The game-state timer: only while nothing else is running.
     pub fn tick(&mut self, now: Instant) {
-        if now.duration_since(self.model.last_poll) < GAME_POLL_INTERVAL {
+        let interval = if self.model.starting.is_some() {
+            START_POLL_INTERVAL
+        } else {
+            GAME_POLL_INTERVAL
+        };
+        if now.duration_since(self.model.last_poll) < interval {
             return;
         }
         if self.model.is_busy() || self.worker.in_flight() > 0 {
@@ -561,6 +569,7 @@ impl LauncherApp {
             }
             Action::Play => {
                 if self.model.play_blocked().is_none() {
+                    self.model.play_problem = None;
                     self.start(Command::Play { dry_run: false });
                 }
             }
@@ -817,10 +826,50 @@ impl LauncherApp {
                 m.saves_error = None;
             }
             Msg::SaveCopiesFailed(error) => m.saves_error = Some(error),
-            Msg::GameRunning(running) => {
+            Msg::GameEnded(end) => {
+                m.starting = None;
                 if let Some(status) = &mut m.status {
-                    if status.game_running != running {
-                        status.game_running = running;
+                    status.game_running = false;
+                }
+                match screens::game_end_text(end, m.platform_is_windows) {
+                    None => {
+                        m.push_log(Tone::Info, "The game was closed.");
+                        self.close_after_play();
+                    }
+                    Some(text) => {
+                        let line = match end {
+                            GameEnd::Failed => format!("{}. {text}", screens::GAME_FAILED_TITLE),
+                            _ => text,
+                        };
+                        m.push_log(Tone::Error, line);
+                        m.play_problem = Some(end);
+                        if m.dialog.is_none() {
+                            m.dialog = Some(Dialog::GameEnded(end));
+                        }
+                    }
+                }
+            }
+            Msg::GameRunning(running) if m.starting.is_some() => {
+                if let Some(status) = &mut m.status {
+                    status.game_running = running;
+                }
+                let early = m
+                    .starting
+                    .is_some_and(|t| m.last_poll.saturating_duration_since(t) < EARLY_EXIT);
+                if !early {
+                    m.starting = None;
+                    if running {
+                        m.push_log(Tone::Info, "The game is running.");
+                    }
+                    self.close_after_play();
+                }
+            }
+            Msg::GameRunning(running) => {
+                let explained = m.play_problem.is_some();
+                if let Some(status) = &mut m.status {
+                    let changed = status.game_running != running;
+                    status.game_running = running;
+                    if changed && !explained {
                         m.push_log(
                             Tone::Info,
                             if running {
@@ -838,6 +887,12 @@ impl LauncherApp {
             }
             Msg::Finished { op, outcome } => self.finished(op, outcome),
             Msg::Idle => {}
+        }
+    }
+
+    fn close_after_play(&mut self) {
+        if self.model.settings.close_after_play && !self.node_supervisor.is_active() {
+            self.model.wants_close = true;
         }
     }
 
@@ -902,20 +957,16 @@ impl LauncherApp {
             }
             Done::Play(report) => {
                 match report.pid {
-                    Some(pid) => m.push_log(Tone::Ok, format!("The game started (process {pid}).")),
+                    Some(_) => {
+                        m.push_log(Tone::Ok, "Starting the game\u{2026}");
+                        m.starting = Some(Instant::now());
+                    }
                     None => m.push_log(Tone::Info, "The game command was planned."),
                 }
-                for warning in &report.warnings {
-                    m.push_log(Tone::Warn, format!("Note: {}", warning.message));
-                }
-                if m.settings.close_after_play {
-                    if node_active {
-                        let notice = "Keeping launcher open while hosting a game node";
-                        m.host.notice = Some(notice.to_owned());
-                        m.push_log(Tone::Info, notice);
-                    } else {
-                        m.wants_close = true;
-                    }
+                if m.settings.close_after_play && node_active {
+                    let notice = "Keeping launcher open while hosting a game node";
+                    m.host.notice = Some(notice.to_owned());
+                    m.push_log(Tone::Info, notice);
                 }
                 if let Some(dir) = m.status.as_ref().map(|s| s.install_dir.clone()) {
                     self.start(Command::PollGame(dir));
@@ -1124,10 +1175,14 @@ impl UiApp for LauncherApp {
     fn poll(&mut self) {
         self.drain();
         self.sync_host_state();
+        if self.model.starting.is_some() {
+            self.tick(Instant::now());
+        }
     }
 
     fn is_busy(&self) -> bool {
         self.model.is_busy()
+            || self.model.starting.is_some()
             || self.worker.in_flight() > 0
             || self.node_supervisor.is_active()
     }
@@ -1245,6 +1300,11 @@ mod tests {
             self.settle();
         }
 
+        fn game_got_going(&mut self) {
+            self.app.tick(Instant::now() + EARLY_EXIT);
+            self.settle();
+        }
+
         fn calls(&self) -> Vec<String> {
             self.state.lock().unwrap().calls.clone()
         }
@@ -1308,7 +1368,7 @@ mod tests {
         let mut h = Harness::new();
         h.act(Action::Play);
         assert!(h.called("play dry_run=false"));
-        assert!(h.log_has("The game started"));
+        assert!(h.log_has("Starting the game"));
     }
 
     #[test]
@@ -1504,7 +1564,16 @@ mod tests {
         assert!(h.m().settings.close_after_play);
         assert!(!h.app.wants_close());
         h.act(Action::Play);
+        assert!(!h.app.wants_close(), "the game may still end right away");
+        h.game_got_going();
         assert!(h.app.wants_close());
+
+        let mut h = Harness::new();
+        h.act(Action::SetCloseAfterPlay(true));
+        h.act(Action::Play);
+        h.state.lock().unwrap().game_end = Some(GameEnd::SignIn);
+        h.game_got_going();
+        assert!(!h.app.wants_close());
 
         let mut h = Harness::new();
         h.act(Action::SetCloseAfterPlay(true));
@@ -1512,6 +1581,52 @@ mod tests {
         h.act(Action::Play);
         assert!(!h.app.wants_close());
         assert!(h.log_has("failed"));
+    }
+
+    #[test]
+    fn a_game_that_ends_right_after_play_is_explained() {
+        for (end, text) in [
+            (GameEnd::SignIn, screens::SIGN_IN_TEXT),
+            (GameEnd::Failed, screens::GAME_FAILED_TEXT),
+        ] {
+            let mut h = Harness::with(|s| s.game_end = Some(end));
+            h.act(Action::Play);
+            assert_eq!(h.m().dialog, Some(Dialog::GameEnded(end)));
+            assert_eq!(h.m().play_problem, Some(end));
+            assert_eq!(h.m().starting, None);
+            assert!(h.log_has(text));
+            assert!(!h.log_has("The game is running."));
+            assert!(!h.log_has("The game was closed."));
+            assert_eq!(h.m().play_blocked(), None);
+
+            h.act(Action::CancelDialog);
+            assert_eq!(h.m().dialog, None);
+            h.act(Action::Play);
+            assert_eq!(h.m().play_problem, None);
+        }
+    }
+
+    #[test]
+    fn a_game_that_keeps_running_is_reported_after_the_early_window() {
+        let mut h = Harness::new();
+        h.act(Action::Play);
+        h.state.lock().unwrap().status.game_running = true;
+        h.app.tick(Instant::now() + Duration::from_secs(1));
+        h.settle();
+        assert!(h.m().starting.is_some());
+        assert!(!h.log_has("The game is running."));
+        h.game_got_going();
+        assert!(h.log_has("The game is running."));
+
+        let mut state = h.state.lock().unwrap();
+        state.status.game_running = false;
+        state.game_end = Some(GameEnd::Closed);
+        drop(state);
+        h.app.tick(Instant::now() + EARLY_EXIT + GAME_POLL_INTERVAL);
+        h.settle();
+        assert!(h.log_has("The game was closed."));
+        assert_eq!(h.m().dialog, None);
+        assert_eq!(h.m().play_problem, None);
     }
 
     #[test]
@@ -2128,6 +2243,8 @@ mod tests {
             Dialog::UninstallStep1,
             Dialog::UninstallStep2,
             Dialog::RestoreConfirm("copy".into()),
+            Dialog::GameEnded(GameEnd::SignIn),
+            Dialog::GameEnded(GameEnd::Failed),
         ] {
             h.app.model.dialog = Some(dialog);
             frame(&mut h);
@@ -2545,6 +2662,7 @@ mod tests {
         h.state.lock().unwrap().status.game_running = false;
         h.act(Action::Refresh);
         h.act(Action::Play);
+        h.game_got_going();
         assert!(h.app.wants_close());
     }
 

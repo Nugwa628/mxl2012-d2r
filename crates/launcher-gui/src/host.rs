@@ -368,7 +368,11 @@ impl ApplicationHandler<UserEvent> for Host {
                         event_loop.set_control_flow(ControlFlow::Wait);
                     }
                 } else {
-                    event_loop.set_control_flow(ControlFlow::Wait);
+                    event_loop.set_control_flow(if self.app.is_busy() {
+                        ControlFlow::WaitUntil(now + BUSY_REPAINT)
+                    } else {
+                        ControlFlow::Wait
+                    });
                     if let Some(gfx) = &self.gfx {
                         gfx.window.request_redraw();
                     }
