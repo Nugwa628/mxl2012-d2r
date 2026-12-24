@@ -2,6 +2,10 @@
 
 Versions of the launcher, the command line and the standalone game server, which share one version number.
 
+## 1.1.4
+
+- Removed local build paths from the programs.
+
 ## 1.1.3
 
 - Automatic downloads fall back from single files to the 7z archive when a file is missing or damaged on the site, as they

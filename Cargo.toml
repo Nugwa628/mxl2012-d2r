@@ -7,7 +7,7 @@ members = ["crates/launcher-core", "crates/launcher-cli", "crates/launcher-gui",
 unused_dependencies = "allow"
 
 [workspace.package]
-version = "1.1.3"
+version = "1.1.4"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 publish = false
