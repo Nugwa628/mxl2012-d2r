@@ -665,7 +665,7 @@ fn config_set_show_and_clear_persist_and_redact_auth() {
     assert_eq!(cleared["volumeSerialSet"], false);
     assert_eq!(cleared["linuxAuth"]["cookiePath"], "missing");
     assert_eq!(cleared["linuxAuth"]["machineGuid"], "missing");
-    assert_eq!(cleared["linuxAuth"]["volumeSerial"], "missing");
+    assert_eq!(cleared["linuxAuth"]["volumeSerial"], "prefix");
 }
 
 #[test]

@@ -1248,7 +1248,8 @@ fn auth_precedence_cli_then_env_then_settings_then_prefix_and_native_play() {
     install(&mut launcher, InstallMode::Install, TransportVia::Objects).unwrap();
     write_file(&env.client_file("client/realm/realm-ca.pem"), b"root");
 
-    // Prefix provides cookie & guid; volume serial is missing (not fabricated) and warns cleanly.
+    // Prefix provides cookie & guid; the volume serial file is invalid (not replaced) and warns cleanly.
+    write_file(&env.prefix.join("drive_c/.windows-serial"), b"not a serial\n");
     let detection = launcher.detect();
     assert_eq!(
         detection.linux_auth,
@@ -1445,7 +1446,7 @@ fn detect_uses_native_auth_warnings_pre_install_and_wine_warnings_only_for_exe_i
 
     let pre_install = launcher.detect();
     let pre_codes: Vec<&str> = pre_install.warnings.iter().map(|w| w.code.as_str()).collect();
-    assert_eq!(pre_codes, ["cookie-path-missing", "machine-guid-missing", "volume-serial-missing"]);
+    assert_eq!(pre_codes, ["cookie-path-missing", "machine-guid-missing"]);
     assert!(!pre_codes.iter().any(|c| *c == "runner-missing" || *c == "d3d12core-missing"));
 
     write_file(&env.client_file("client/d2r-client.exe"), b"MZ");
@@ -1456,7 +1457,7 @@ fn detect_uses_native_auth_warnings_pre_install_and_wine_warnings_only_for_exe_i
     write_file(&env.client_file("client/d2r-client"), b"#!/bin/sh\nexit 0\n");
     let native = launcher.detect();
     let native_codes: Vec<&str> = native.warnings.iter().map(|w| w.code.as_str()).collect();
-    assert_eq!(native_codes, ["cookie-path-missing", "machine-guid-missing", "volume-serial-missing"]);
+    assert_eq!(native_codes, ["cookie-path-missing", "machine-guid-missing"]);
 }
 
 fn realm_brand_options(env: &Env, edit: impl FnOnce(&mut serde_json::Value)) -> Options {
