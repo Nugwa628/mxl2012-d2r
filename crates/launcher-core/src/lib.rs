@@ -21,8 +21,12 @@ pub mod http;
 pub mod selfupdate;
 
 pub mod sevenz;
+pub mod zip;
 
 pub mod datadir;
+pub mod machine;
+pub mod redact;
+pub mod report;
 pub mod saves;
 pub mod state;
 

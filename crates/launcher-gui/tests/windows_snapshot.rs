@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use launcher_core::brand::Brand;
 use launcher_core::error::{Error, Result};
 use launcher_core::events::{Cancel, Sink};
+use launcher_core::report::CrashReport;
 use launcher_core::types::{
     AvailableRelease, BackupReason, CleanupReport, D2rBuildInfo, D2rInstall, Detection,
     InstallReport, InstallRequest, LaunchConfig, PlayReport, PrefixReport, PrefixSetupRequest,
@@ -167,6 +168,18 @@ impl Backend for WindowsPreviewBackend {
 
     fn open_folder(&self, _dir: &Path) -> Result<()> {
         Ok(())
+    }
+
+    fn open_file(&self, _file: &Path) -> Result<()> {
+        Ok(())
+    }
+
+    fn show_file(&self, _file: &Path) -> Result<()> {
+        Ok(())
+    }
+
+    fn create_report(&self, _player_text: &str, _about_crash: bool) -> Result<CrashReport> {
+        Err(Error::Unsupported("preview backend".into()))
     }
 
     fn game_running(&self, _install_dir: &Path) -> bool {

@@ -45,6 +45,10 @@ silent fallback.
 
 ### Online realm (optional)
 
+Two optional fields belong to the crash report: `links.reportChannel` is an `https://` page where players pass a report on
+(a chat invite, never a webhook; without it the button is hidden), and `reportBase` is the first part of the file name
+(`<archiveBase>-report` by default). A launcher up to 1.1.4 refuses a brand file with these fields.
+
 A brand may add a `realm` section; without it Play is offline only and no realm control is shown.
 
 ```json

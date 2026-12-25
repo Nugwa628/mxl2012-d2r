@@ -55,6 +55,21 @@ fn minimal_brand_gets_defaults() {
 }
 
 #[test]
+fn a_report_channel_is_optional_and_must_be_an_open_page() {
+    let old = example_brand();
+    assert!(old.links.report_channel.is_empty());
+    assert_eq!(old.report_name_base(), "example-mod-report");
+    let set = |link: &str| brand_with(|v| v["links"]["reportChannel"] = json!(link));
+    assert_eq!(set("https://chat.example.invalid/abc").unwrap().links.report_channel, "https://chat.example.invalid/abc");
+    for link in ["http://chat.example.invalid/abc", "chat", "https://me:secret@chat.example.invalid/", "file:///x"] {
+        assert_brand_err(set(link), "reportChannel");
+    }
+    assert_brand_err(set("https://chat.example.invalid/api/webhooks/1/abc"), "webhook");
+    assert_eq!(brand_with(|v| v["reportBase"] = json!("EX-report")).unwrap().report_name_base(), "EX-report");
+    assert_brand_err(brand_with(|v| v["reportBase"] = json!("a/b")), "reportBase");
+}
+
+#[test]
 fn brand_precedence_cli_then_env_then_exe_dir_then_embedded() {
     let dir = tempfile::tempdir().unwrap();
     let write = |name: &str, product: &str| -> PathBuf {

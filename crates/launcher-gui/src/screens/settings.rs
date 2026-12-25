@@ -572,7 +572,7 @@ fn diagnostics_card(ui: &mut Ui, m: &Model, busy: Option<&str>, out: &mut Vec<Ac
         ui.add(
             egui::Label::new(
                 RichText::new(
-                    "Launcher logs store client-*.log run output and gathered support bundles. Client logs open the client settings folder containing perf-log.txt, net-log.txt, and logs/crash-*.log.",
+                    "Create Report packs the newest logs into one zip without your private data, for problems without a crash too. Launcher logs hold the output of each run and the reports. Client logs open the client settings folder with perf-log.txt, net-log.txt and logs/crash-*.log.",
                 )
                 .small()
                 .color(theme::MUTED),
@@ -583,7 +583,7 @@ fn diagnostics_card(ui: &mut Ui, m: &Model, busy: Option<&str>, out: &mut Vec<Ac
         ui.horizontal_wrapped(|ui| {
             if ui
                 .button("Open Launcher Logs")
-                .on_hover_text("Open the launcher logs folder (client run logs and support bundles)")
+                .on_hover_text("Open the launcher logs folder (client run logs and reports)")
                 .clicked()
             {
                 out.push(Action::OpenLauncherLogs);
@@ -599,18 +599,18 @@ fn diagnostics_card(ui: &mut Ui, m: &Model, busy: Option<&str>, out: &mut Vec<Ac
             }
             if gated(
                 ui,
-                egui::Button::new("Gather Support Logs"),
+                theme::primary_button("Create Report"),
                 busy,
-                "Gather Support Logs",
+                "Create Report",
             ) {
-                out.push(Action::GatherSupportLogs);
+                out.push(Action::AskReport);
             }
         });
-        if m.busy == Some(Op::GatherSupportLogs) {
+        if m.busy == Some(Op::CreateReport) {
             ui.add_space(4.0);
             ui.add(
                 egui::Label::new(
-                    RichText::new("Gathering support logs...").color(Tone::Info.color()),
+                    RichText::new("Creating the report...").color(Tone::Info.color()),
                 )
                 .wrap(),
             );
@@ -1190,7 +1190,7 @@ mod tests {
             "crash-*.log",
             "Open Launcher Logs",
             "Open Client Logs",
-            "Gather Support Logs",
+            "Create Report",
         ] {
             assert!(
                 has_text(&texts, expected),
@@ -1211,17 +1211,17 @@ mod tests {
             vec![Action::OpenClientLogs]
         );
         assert_eq!(
-            click_settings_button(&mut model, "Gather Support Logs"),
-            vec![Action::GatherSupportLogs]
+            click_settings_button(&mut model, "Create Report"),
+            vec![Action::AskReport]
         );
 
-        model.busy = Some(Op::GatherSupportLogs);
+        model.busy = Some(Op::CreateReport);
         let (busy_texts, busy_max_right) = render_settings(&mut model);
-        assert!(has_text(&busy_texts, "Gathering support logs..."), "{busy_texts:?}");
+        assert!(has_text(&busy_texts, "Creating the report..."), "{busy_texts:?}");
         assert!(busy_max_right <= 926.0, "max_right={busy_max_right}");
         assert!(
-            click_settings_button(&mut model, "Gather Support Logs").is_empty(),
-            "Gather Support Logs must be disabled while busy"
+            click_settings_button(&mut model, "Create Report").is_empty(),
+            "Create Report must be disabled while busy"
         );
         assert_eq!(
             click_settings_button(&mut model, "Open Launcher Logs"),
@@ -1234,12 +1234,12 @@ mod tests {
 
         model.busy = None;
         model.diagnostics_status = Some((
-            "Gathered 4 support logs into /data/logs/support-20261222-120000.".into(),
+            "Created the report /data/logs/EX-report-20261222-120000.zip.".into(),
             Tone::Ok,
         ));
         let (done_texts, done_max_right) = render_settings(&mut model);
         assert!(
-            has_text(&done_texts, "Gathered 4 support logs into /data/logs/support-20261222-120000."),
+            has_text(&done_texts, "Created the report /data/logs/EX-report-20261222-120000.zip."),
             "{done_texts:?}"
         );
         assert!(done_max_right <= 926.0, "max_right={done_max_right}");

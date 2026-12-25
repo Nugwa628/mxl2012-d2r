@@ -56,6 +56,9 @@ pub fn show(ui: &mut Ui, m: &mut Model, textures: &BrandTextures, actions: &mut 
     paint_progress_section(ui, canvas, m);
     paint_primary_cta(ui, canvas, m, actions);
     paint_secondary_row(ui, canvas, m, actions);
+    if m.crash_question {
+        paint_crash_question(ui, canvas, m, actions);
+    }
 
     paint_footer(ui, canvas, m, actions);
 }
@@ -275,6 +278,7 @@ fn paint_progress_section(ui: &Ui, canvas: Rect, m: &Model) {
     } else if let Some(end) = m.play_problem {
         let text = match end {
             GameEnd::SignIn => "Battle.net sign-in needed",
+            GameEnd::Crashed => super::CRASH_TEXT.trim_end_matches('.'),
             _ => super::GAME_FAILED_TITLE,
         };
         (text.to_owned(), theme::ERR)
@@ -450,6 +454,34 @@ fn paint_secondary_row(ui: &mut Ui, canvas: Rect, m: &Model, actions: &mut Vec<A
     let resp = theme::gothic_small_button(ui, slot(7), &log_label, true, log_highlight);
     if resp.clicked() {
         actions.push(Action::ToggleLog);
+    }
+}
+
+/// A strip between the buttons and the footer, so that Play stays free.
+fn paint_crash_question(ui: &mut Ui, canvas: Rect, m: &Model, actions: &mut Vec<Action>) {
+    let strip = rel_rect(canvas, 190.0, 558.0, 580.0, 44.0);
+    let painter = ui.painter();
+    painter.rect_filled(strip, 6.0, Color32::from_rgba_unmultiplied(20, 10, 6, 235));
+    painter.rect_stroke(strip, 6.0, Stroke::new(1.0, theme::BRONZE), StrokeKind::Inside);
+    theme::paint_shadowed_text(
+        painter,
+        strip.left_center() + egui::vec2(14.0, 0.0),
+        Align2::LEFT_CENTER,
+        super::CRASH_QUESTION,
+        theme::body_font(15.0),
+        theme::PARCHMENT,
+    );
+    let busy = m.busy_reason();
+    let create = Rect::from_min_size(strip.min + egui::vec2(326.0, 6.0), egui::vec2(136.0, 32.0));
+    let resp = theme::gothic_small_button(ui, create, "Create report", busy.is_none(), true);
+    if resp.clicked() && busy.is_none() {
+        actions.push(Action::AskReport);
+    } else if let Some(reason) = busy {
+        show_tooltip(resp, &reason);
+    }
+    let later = Rect::from_min_size(strip.min + egui::vec2(470.0, 6.0), egui::vec2(100.0, 32.0));
+    if theme::gothic_small_button(ui, later, "Not now", true, false).clicked() {
+        actions.push(Action::DismissCrash);
     }
 }
 

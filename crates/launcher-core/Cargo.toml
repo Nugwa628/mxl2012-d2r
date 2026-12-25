@@ -17,6 +17,7 @@ hex.workspace = true
 thiserror.workspace = true
 ureq.workspace = true
 lzma-rust2.workspace = true
+flate2.workspace = true
 semver.workspace = true
 url.workspace = true
 walkdir.workspace = true

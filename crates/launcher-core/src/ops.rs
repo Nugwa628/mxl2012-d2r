@@ -21,10 +21,12 @@ use crate::events::{Cancel, Event, Sink};
 use crate::game_end::{GameEnd, LastGame};
 use crate::http::Http;
 use crate::launch;
+use crate::machine;
 use crate::platform::{self, platform_key};
 use crate::play_linux;
 use crate::prefix_setup;
 use crate::prefixes;
+use crate::report::{self, CrashReport, Facts, Run};
 use crate::saves;
 use crate::selfupdate;
 use crate::state;
@@ -51,6 +53,7 @@ pub const VOLUME_SERIAL_ENV: &str = "LAUNCHER_VOLUME_SERIAL";
 
 const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 const WORK_DIR: &str = ".download";
+const SAVED_SIGN_INS: &str = "realm-login1300.json";
 
 /// Explicit values (CLI options, then environment); they win over the saved settings and the brand.
 #[derive(Clone, Default)]
@@ -89,6 +92,8 @@ pub struct Launcher {
     default_install_dir: PathBuf,
     overrides: Overrides,
     last_game: Option<LastGame>,
+    last_run: Option<Run>,
+    last_crash: Option<Run>,
     _lock: state::Lock,
 }
 
@@ -167,6 +172,8 @@ impl Launcher {
             data_dir,
             overrides,
             last_game: None,
+            last_run: None,
+            last_crash: None,
             _lock: lock,
         };
         let channel = launcher.channel();
@@ -580,7 +587,15 @@ impl Launcher {
         crate::apply::ensure_native_executables(&req.install_dir)?;
         let process = platform.spawn(&command, &log_path)?;
         let pid = process.pid;
-        self.last_game = Some(LastGame { process, log: log_path.clone() });
+        let run = Run {
+            version: version.clone(),
+            runner: self.runner_name(&req),
+            log: log_path.clone(),
+            client_dirs: client_dirs(&req.install_dir, req.prefix.as_deref())?,
+            started: process.started_at,
+            exit: None,
+        };
+        self.last_game = Some(LastGame { process, run });
         self.log(sink, &format!("play {version}: started pid {pid}, log {}", log_path.display()));
         Ok(PlayReport { command, pid: Some(pid), log_path: Some(log_path), warnings })
     }
@@ -593,16 +608,53 @@ impl Launcher {
             return None;
         }
         let end = last.end()?;
+        let exit = last.process.exit();
+        let mut run = last.run.clone();
+        run.exit = exit;
         self.last_game = None;
+        if end == GameEnd::Crashed {
+            self.last_crash = Some(run.clone());
+        }
+        self.last_run = Some(run);
         let line = match end {
             GameEnd::Closed => "the game was closed",
             GameEnd::SignIn => "the game ended: Battle.net sign-in not confirmed",
+            GameEnd::Crashed => "the game crashed",
             GameEnd::Failed => "the game ended early or with an error",
         };
-        if let Err(e) = datadir::append_log(&self.data_dir, line) {
+        let line = exit.map_or(line.to_string(), |exit| format!("{line}, exit code: {}", report::exit_text(&exit)));
+        if let Err(e) = datadir::append_log(&self.data_dir, &line) {
             eprintln!("could not write launcher.log: {e}");
         }
         Some(end)
+    }
+
+    /// Packs cleaned logs into one zip: those of the last crash, or of the newest run, or the newest ones there are.
+    pub fn create_report(&self, player_text: &str, about_crash: bool) -> Result<CrashReport> {
+        let newest = self.last_game.as_ref().map(|game| &game.run).or(self.last_run.as_ref());
+        let run = if about_crash { self.last_crash.as_ref() } else { newest };
+        let install_dir = self.install_dir();
+        let client_dirs = match run {
+            Some(run) => run.client_dirs.clone(),
+            None => client_dirs(&install_dir, self.prefix_setting().as_deref())?,
+        };
+        let mut private = machine::private_names();
+        private.accounts.extend(client_dirs.iter().flat_map(|dir| saved_accounts(dir)));
+        private.secrets.extend([self.effective_machine_guid(), self.effective_volume_serial()].into_iter().flatten());
+        let facts = Facts {
+            product: self.brand.display_name.clone(),
+            launcher_version: CURRENT_VERSION.to_string(),
+            game_version: self.state.installed.as_ref().map(|r| r.version.clone()).unwrap_or_default(),
+            channel: self.channel(),
+            player_text: player_text.to_string(),
+            machine: machine::describe(),
+        };
+        let base = self.brand.report_name_base();
+        report::create(&self.data_dir, &client_dirs, &base, run, &facts, &private, SystemTime::now())
+    }
+
+    fn runner_name(&self, req: &PlayRequest) -> Option<String> {
+        req.runner.as_ref().map(|r| format!("{} ({})", r.name, r.kind))
     }
 
     /// Writes the owner-only realm CA copy and, for an offline start, the realm preset that names it.
@@ -808,6 +860,27 @@ impl Launcher {
             sink.emit(Event::Warning(format!("could not write launcher.log: {e}")));
         }
     }
+}
+
+/// Where the client of this install keeps its settings and logs.
+fn client_dirs(install_dir: &Path, prefix: Option<&Path>) -> Result<Vec<PathBuf>> {
+    let own = datadir::client_settings_dir()?;
+    let set = env_value(datadir::CLIENT_SETTINGS_DIR_ENV).is_some();
+    let Some(prefix) = prefix.filter(|_| !cfg!(windows) && !set && play_linux::is_wine_install(install_dir)) else {
+        return Ok(vec![own]);
+    };
+    let home_name = own.file_name().map(PathBuf::from).unwrap_or_default();
+    let homes = [prefix.join("drive_c/users"), prefix.join("pfx/drive_c/users")];
+    Ok(homes.iter().flat_map(|users| prefixes::child_dirs(users)).map(|home| home.join(&home_name)).collect())
+}
+
+/// The account names of the client's saved sign-ins, to take them out of a report; nothing else is read from the file.
+fn saved_accounts(client_dir: &Path) -> Vec<String> {
+    let Ok(text) = fs::read_to_string(client_dir.join(SAVED_SIGN_INS)) else { return Vec::new() };
+    let Ok(saved) = serde_json::from_str::<serde_json::Value>(&text) else { return Vec::new() };
+    let servers = saved.get("servers").and_then(serde_json::Value::as_object);
+    let accounts = servers.into_iter().flat_map(serde_json::Map::values).filter_map(|entry| entry.get("account")?.as_str());
+    accounts.map(str::to_string).collect()
 }
 
 /// The reason Play is not allowed right now, or `None` when it is (port of `PlayBlocked`).

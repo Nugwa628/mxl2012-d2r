@@ -521,11 +521,13 @@ mod sys {
         }
     }
 
-    pub fn shell_open(target: &str) -> Result<()> {
+    pub fn shell_open(target: &str, parameters: Option<&str>) -> Result<()> {
         let verb = wide("open".as_ref());
         let file = wide(target.as_ref());
-        // SAFETY: both strings are NUL-terminated and outlive the call.
-        let result = unsafe { ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), file.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) };
+        let parameters = parameters.map(|p| wide(p.as_ref()));
+        let parameters = parameters.as_ref().map_or(std::ptr::null(), |p| p.as_ptr());
+        // SAFETY: the strings are NUL-terminated and outlive the call.
+        let result = unsafe { ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), file.as_ptr(), parameters, std::ptr::null(), SW_SHOWNORMAL) };
         if result as usize > 32 {
             Ok(())
         } else {
@@ -595,14 +597,14 @@ pub fn spawn_detached(cmd: &LaunchCommand, log: &Path) -> Result<GameProcess> {
 }
 
 /// `ShellExecuteW` with the `open` verb.
-pub fn shell_open(target: &str) -> Result<()> {
+pub fn shell_open(target: &str, parameters: Option<&str>) -> Result<()> {
     #[cfg(windows)]
     {
-        sys::shell_open(target)
+        sys::shell_open(target, parameters)
     }
     #[cfg(not(windows))]
     {
-        let _ = target;
+        let _ = (target, parameters);
         Err(Error::Unsupported("the Windows shell needs Windows".to_string()))
     }
 }
@@ -610,7 +612,7 @@ pub fn shell_open(target: &str) -> Result<()> {
 /// Opens an `http(s)` link in the default browser.
 pub fn open_url(url: &str) -> Result<()> {
     validate_open_url(url)?;
-    shell_open(url)
+    shell_open(url, None)
 }
 
 /// Opens a folder in Explorer.
@@ -618,12 +620,48 @@ pub fn open_folder(dir: &Path) -> Result<()> {
     if !dir.is_dir() {
         return Err(Error::InvalidArgs(format!("not a folder: {}", dir.display())));
     }
-    shell_open(&dir.to_string_lossy())
+    shell_open(&dir.to_string_lossy(), None)
+}
+
+/// Opens a file with its associated program.
+pub fn open_file(file: &Path) -> Result<()> {
+    if !file.is_file() {
+        return Err(Error::InvalidArgs(format!("not a file: {}", file.display())));
+    }
+    shell_open(&plain_path(file), None)
+}
+
+/// Opens the file's folder in Explorer with the file selected.
+pub fn show_file(file: &Path) -> Result<()> {
+    if !file.is_file() {
+        return Err(Error::InvalidArgs(format!("not a file: {}", file.display())));
+    }
+    shell_open("explorer.exe", Some(&format!("/select,\"{}\"", plain_path(file))))
+}
+
+/// Explorer does not take the `\\?\` form that resolved paths have.
+fn plain_path(file: &Path) -> String {
+    let text = file.to_string_lossy();
+    match text.strip_prefix(r"\\?\UNC\") {
+        Some(share) => format!(r"\\{share}"),
+        None => text.strip_prefix(r"\\?\").unwrap_or(&text).to_string(),
+    }
 }
 
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explorer_gets_plain_paths() {
+        for (path, plain) in [
+            (r"\\?\C:\a b\r.zip", r"C:\a b\r.zip"),
+            (r"\\?\UNC\nas\x\r.zip", r"\\nas\x\r.zip"),
+            (r"D:\r.zip", r"D:\r.zip"),
+        ] {
+            assert_eq!(plain_path(Path::new(path)), plain);
+        }
+    }
 
     fn sh(script: &str, cwd: &Path) -> LaunchCommand {
         LaunchCommand {

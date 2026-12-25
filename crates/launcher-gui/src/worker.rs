@@ -5,14 +5,15 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use launcher_core::brand::BrandRealm;
 use launcher_core::confine;
-use launcher_core::datadir::{self, SupportLogBundle};
+use launcher_core::datadir;
 use launcher_core::error::{Error, Result};
 use launcher_core::events::{Cancel, Event, Sink};
 use launcher_core::game_end::GameEnd;
+use launcher_core::report::CrashReport;
 use launcher_core::ops::{self, Launcher};
 use launcher_core::platform::{self, Platform};
 use launcher_core::types::{
@@ -25,6 +26,8 @@ use launcher_core::types::{
 pub trait SilentRunner: Send + Sync {
     fn open_url(&self, url: &str) -> Result<()>;
     fn open_folder(&self, dir: &Path) -> Result<()>;
+    fn open_file(&self, file: &Path) -> Result<()>;
+    fn show_file(&self, file: &Path) -> Result<()>;
     fn ensure_and_open_folder(&self, dir: &Path) -> Result<()> {
         self.open_folder(dir)
     }
@@ -63,6 +66,8 @@ pub trait Backend: Send {
     fn set_settings(&mut self, settings: Settings) -> Result<()>;
     fn open_url(&self, url: &str) -> Result<()>;
     fn open_folder(&self, dir: &Path) -> Result<()>;
+    fn open_file(&self, file: &Path) -> Result<()>;
+    fn show_file(&self, file: &Path) -> Result<()>;
     fn ensure_and_open_folder(&self, dir: &Path) -> Result<()> {
         self.open_folder(dir)
     }
@@ -73,10 +78,8 @@ pub trait Backend: Send {
     fn client_settings_dir(&self) -> Result<PathBuf> {
         datadir::client_settings_dir()
     }
-    fn gather_support_logs(&self) -> Result<SupportLogBundle> {
-        let client_dir = self.client_settings_dir()?;
-        datadir::gather_support_logs(&self.data_dir(), &client_dir, SystemTime::now())
-    }
+    /// One zip with the cleaned logs of the last crash, or of the newest run.
+    fn create_report(&self, player_text: &str, about_crash: bool) -> Result<CrashReport>;
     fn silent_runner(&self) -> Option<Arc<dyn SilentRunner>> {
         None
     }
@@ -183,6 +186,14 @@ impl SilentRunner for RealSilentRunner {
 
     fn open_folder(&self, dir: &Path) -> Result<()> {
         open_existing_folder(dir, |d| self.platform.open_folder(d))
+    }
+
+    fn open_file(&self, file: &Path) -> Result<()> {
+        self.platform.open_file(file)
+    }
+
+    fn show_file(&self, file: &Path) -> Result<()> {
+        self.platform.show_file(file)
     }
 
     fn ensure_and_open_folder(&self, dir: &Path) -> Result<()> {
@@ -301,6 +312,14 @@ impl Backend for RealBackend {
         open_existing_folder(dir, |d| self.platform.open_folder(d))
     }
 
+    fn open_file(&self, file: &Path) -> Result<()> {
+        self.platform.open_file(file)
+    }
+
+    fn show_file(&self, file: &Path) -> Result<()> {
+        self.platform.show_file(file)
+    }
+
     fn ensure_and_open_folder(&self, dir: &Path) -> Result<()> {
         ensure_folder_and_open(dir, |d| self.platform.open_folder(d))
     }
@@ -314,6 +333,10 @@ impl Backend for RealBackend {
             platform: self.platform,
             data_dir: self.data_dir.clone(),
         }))
+    }
+
+    fn create_report(&self, player_text: &str, about_crash: bool) -> Result<CrashReport> {
+        self.launcher.create_report(player_text, about_crash)
     }
 
     fn game_running(&self, install_dir: &Path) -> bool {
@@ -422,7 +445,7 @@ pub enum Op {
     RestoreSave,
     SaveSettings,
     SetupPrefix,
-    GatherSupportLogs,
+    CreateReport,
 }
 
 impl Op {
@@ -447,7 +470,7 @@ impl Op {
             Op::RestoreSave => "Restoring saves",
             Op::SaveSettings => "Saving settings",
             Op::SetupPrefix => "Setting up the Wine prefix",
-            Op::GatherSupportLogs => "Gathering support logs",
+            Op::CreateReport => "Creating the report",
         }
     }
 }
@@ -477,7 +500,12 @@ pub enum Command {
     OpenFolder(PathBuf),
     OpenLauncherLogs,
     OpenClientLogs,
-    GatherSupportLogs,
+    OpenFile(PathBuf),
+    ShowFile(PathBuf),
+    CreateReport {
+        player_text: String,
+        about_crash: bool,
+    },
 }
 
 impl Command {
@@ -496,11 +524,13 @@ impl Command {
             Command::RestoreSave(_) => Op::RestoreSave,
             Command::SaveSettings(_) => Op::SaveSettings,
             Command::SetupPrefix(_) => Op::SetupPrefix,
-            Command::GatherSupportLogs => Op::GatherSupportLogs,
+            Command::CreateReport { .. } => Op::CreateReport,
             Command::PollGame(_)
             | Command::RefreshSaves
             | Command::OpenUrl(_)
             | Command::OpenFolder(_)
+            | Command::OpenFile(_)
+            | Command::ShowFile(_)
             | Command::OpenLauncherLogs
             | Command::OpenClientLogs => return None,
         })
@@ -512,6 +542,8 @@ impl Command {
             self,
             Command::OpenUrl(_)
                 | Command::OpenFolder(_)
+                | Command::OpenFile(_)
+                | Command::ShowFile(_)
                 | Command::OpenLauncherLogs
                 | Command::OpenClientLogs
         )
@@ -533,8 +565,8 @@ pub enum Done {
     Restored(String),
     SettingsSaved,
     PrefixReady(PrefixReport),
-    SupportLogsGathered {
-        bundle: SupportLogBundle,
+    ReportCreated {
+        report: CrashReport,
         open_error: Option<String>,
     },
 }
@@ -713,13 +745,22 @@ fn run_command(
             }
             return None;
         }
-        Command::GatherSupportLogs => match backend.gather_support_logs() {
-            Ok(bundle) => {
-                let open_error = backend
-                    .open_folder(&bundle.bundle_dir)
-                    .err()
-                    .map(|e| e.to_string());
-                Outcome::Done(Box::new(Done::SupportLogsGathered { bundle, open_error }))
+        Command::OpenFile(file) => {
+            if let Err(e) = backend.open_file(&file) {
+                emit(Msg::Notice(format!("Cannot open {}: {e}", file.display())));
+            }
+            return None;
+        }
+        Command::ShowFile(file) => {
+            if let Err(e) = backend.show_file(&file) {
+                emit(Msg::Notice(format!("Cannot show {}: {e}", file.display())));
+            }
+            return None;
+        }
+        Command::CreateReport { player_text, about_crash } => match backend.create_report(&player_text, about_crash) {
+            Ok(report) => {
+                let open_error = backend.show_file(&report.path).err().map(|e| e.to_string());
+                Outcome::Done(Box::new(Done::ReportCreated { report, open_error }))
             }
             Err(Error::Cancelled) => Outcome::Cancelled,
             Err(e) => Outcome::Failed(e.to_string()),
@@ -732,6 +773,16 @@ fn execute_silent(runner: &dyn SilentRunner, cmd: Command, emit: Emit) {
         Command::OpenUrl(url) => {
             if let Err(e) = runner.open_url(&url) {
                 emit(Msg::Notice(format!("Cannot open {url}: {e}")));
+            }
+        }
+        Command::OpenFile(file) => {
+            if let Err(e) = runner.open_file(&file) {
+                emit(Msg::Notice(format!("Cannot open {}: {e}", file.display())));
+            }
+        }
+        Command::ShowFile(file) => {
+            if let Err(e) = runner.show_file(&file) {
+                emit(Msg::Notice(format!("Cannot show {}: {e}", file.display())));
             }
         }
         Command::OpenFolder(dir) => {
@@ -953,6 +1004,8 @@ pub(crate) mod fake {
     };
     use launcher_core::types::*;
 
+    use launcher_core::report::ReportFile;
+
     use super::*;
 
     /// Everything the fake records and every result a test can script.
@@ -971,8 +1024,10 @@ pub(crate) mod fake {
         pub opened_folders: Vec<PathBuf>,
         pub data_dir: PathBuf,
         pub client_settings_dir: PathBuf,
-        pub support_bundle: Option<SupportLogBundle>,
-        pub gather_gate: Option<Receiver<()>>,
+        pub report: CrashReport,
+        pub report_requests: Vec<(String, bool)>,
+        pub shown_files: Vec<PathBuf>,
+        pub report_gate: Option<Receiver<()>>,
         pub block_install: bool,
         pub game_end: Option<GameEnd>,
         pub install_cancelled: bool,
@@ -1043,11 +1098,15 @@ pub(crate) mod fake {
             opened_folders: Vec::new(),
             data_dir: PathBuf::from("/data"),
             client_settings_dir: PathBuf::from("/home/user/.d2r-client"),
-            support_bundle: Some(SupportLogBundle {
-                bundle_dir: PathBuf::from("/data/logs/support-20261220-120000"),
-                copied_files: vec!["launcher.log".into(), "perf-log.txt".into()],
-            }),
-            gather_gate: None,
+            report: CrashReport {
+                path: PathBuf::from("/data/logs/EX-report-20261220-120000.zip"),
+                size: 1234,
+                files: vec![ReportFile { name: "report.txt".into(), size: 900 }],
+                left_out: Vec::new(),
+            },
+            report_requests: Vec::new(),
+            shown_files: Vec::new(),
+            report_gate: None,
             block_install: false,
             game_end: None,
             install_cancelled: false,
@@ -1090,6 +1149,20 @@ pub(crate) mod fake {
             let mut s = self.state.lock().unwrap();
             s.note("open_folder")?;
             s.opened_folders.push(dir.to_path_buf());
+            Ok(())
+        }
+
+        fn open_file(&self, file: &Path) -> Result<()> {
+            let mut s = self.state.lock().unwrap();
+            s.note("open_file")?;
+            s.shown_files.push(file.to_path_buf());
+            Ok(())
+        }
+
+        fn show_file(&self, file: &Path) -> Result<()> {
+            let mut s = self.state.lock().unwrap();
+            s.note("show_file")?;
+            s.shown_files.push(file.to_path_buf());
             Ok(())
         }
 
@@ -1303,6 +1376,18 @@ pub(crate) mod fake {
             Ok(())
         }
 
+        fn open_file(&self, file: &Path) -> Result<()> {
+            self.note("open_file")?;
+            self.state.lock().unwrap().shown_files.push(file.to_path_buf());
+            Ok(())
+        }
+
+        fn show_file(&self, file: &Path) -> Result<()> {
+            self.note("show_file")?;
+            self.state.lock().unwrap().shown_files.push(file.to_path_buf());
+            Ok(())
+        }
+
         fn ensure_and_open_folder(&self, dir: &Path) -> Result<()> {
             self.open_folder(dir)
         }
@@ -1312,23 +1397,18 @@ pub(crate) mod fake {
             Ok(self.state.lock().unwrap().client_settings_dir.clone())
         }
 
-        fn gather_support_logs(&self) -> Result<SupportLogBundle> {
-            self.note("gather_support_logs")?;
-            let (scripted, data_dir, gate) = {
+        fn create_report(&self, player_text: &str, about_crash: bool) -> Result<CrashReport> {
+            self.note("create_report")?;
+            let (report, gate) = {
                 let mut s = self.state.lock().unwrap();
-                (s.support_bundle.clone(), s.data_dir.clone(), s.gather_gate.take())
+                s.report_requests.push((player_text.to_string(), about_crash));
+                (s.report.clone(), s.report_gate.take())
             };
             if let Some(rx) = gate {
-                let _ = self.started.send("gather_support_logs");
+                let _ = self.started.send("create_report");
                 let _ = rx.recv_timeout(Duration::from_secs(10));
             }
-            match scripted {
-                Some(bundle) => Ok(bundle),
-                None => {
-                    let client_dir = self.client_settings_dir()?;
-                    datadir::gather_support_logs(&data_dir, &client_dir, SystemTime::now())
-                }
-            }
+            Ok(report)
         }
 
         fn silent_runner(&self) -> Option<Arc<dyn SilentRunner>> {
@@ -1621,7 +1701,7 @@ mod tests {
     }
 
     fn unique_temp_dir(label: &str) -> TempDirGuard {
-        let nanos = SystemTime::now()
+        let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
@@ -1783,69 +1863,37 @@ mod tests {
     }
 
     #[test]
-    fn gather_support_logs_command_gathers_opens_bundle_and_propagates_errors() {
-        let temp = unique_temp_dir("gather-logs");
-        let data = temp.0.join("data");
-        let client = temp.0.join("client");
-        std::fs::create_dir_all(&data).unwrap();
-        std::fs::create_dir_all(client.join("logs")).unwrap();
-        std::fs::write(datadir::log_file(&data), b"launcher log").unwrap();
-        std::fs::write(client.join("perf-log.txt"), b"perf log").unwrap();
-        std::fs::write(client.join("logs/crash-01.log"), b"crash log").unwrap();
-
-        let (mut backend, state, _rx) = fake::new();
-        {
-            let mut s = state.lock().unwrap();
-            s.data_dir = data.clone();
-            s.client_settings_dir = client.clone();
-            s.support_bundle = None;
-        }
-        let out = Mutex::new(Vec::new());
-        execute(&mut backend, Command::GatherSupportLogs, &Cancel::new(), &|m| {
-            out.lock().unwrap().push(m);
-        });
-        let msgs = out.into_inner().unwrap();
-        let finished = msgs
-            .iter()
-            .find_map(|m| match m {
-                Msg::Finished {
-                    op: Op::GatherSupportLogs,
-                    outcome: Outcome::Done(done),
-                } => match done.as_ref() {
-                    Done::SupportLogsGathered { bundle, open_error } => {
-                        Some((bundle.clone(), open_error.clone()))
-                    }
+    fn a_created_report_is_shown_in_its_folder_and_errors_are_kept() {
+        let create = |text: &str| Command::CreateReport { player_text: text.into(), about_crash: true };
+        let ready = |msgs: &[Msg]| {
+            msgs.iter().find_map(|m| match m {
+                Msg::Finished { op: Op::CreateReport, outcome: Outcome::Done(done) } => match done.as_ref() {
+                    Done::ReportCreated { report, open_error } => Some((report.clone(), open_error.clone())),
                     _ => None,
                 },
                 _ => None,
             })
-            .expect("SupportLogsGathered outcome");
-        assert!(finished.0.bundle_dir.is_dir());
-        assert!(finished.0.bundle_dir.starts_with(datadir::logs_dir(&data)));
-        assert_eq!(
-            finished.0.copied_files,
-            vec!["launcher.log", "perf-log.txt", "crash-01.log"]
-        );
-        assert_eq!(finished.1, None);
-        assert_eq!(state.lock().unwrap().opened_folders, vec![finished.0.bundle_dir]);
+        };
+        let (msgs, state) = run(create("opened the stash"), None);
+        let (report, open_error) = ready(&msgs).unwrap();
+        assert_eq!(open_error, None);
+        let state = state.lock().unwrap();
+        assert_eq!(state.shown_files, vec![report.path]);
+        assert_eq!(state.report_requests, vec![("opened the stash".to_string(), true)]);
 
-        let (msgs, _) = run(Command::GatherSupportLogs, Some("open_folder"));
+        let (msgs, _) = run(create(""), Some("show_file"));
+        assert!(ready(&msgs).unwrap().1.unwrap().contains("refused"));
+
+        let (msgs, _) = run(create(""), Some("create_report"));
         assert!(msgs.iter().any(|m| matches!(
             m,
-            Msg::Finished {
-                op: Op::GatherSupportLogs,
-                outcome: Outcome::Done(done),
-            } if matches!(done.as_ref(), Done::SupportLogsGathered { open_error: Some(err), .. } if err.contains("refused"))
+            Msg::Finished { op: Op::CreateReport, outcome: Outcome::Failed(err) } if err.contains("refused")
         )));
 
-        let (msgs, _) = run(Command::GatherSupportLogs, Some("gather_support_logs"));
-        assert!(msgs.iter().any(|m| matches!(
-            m,
-            Msg::Finished {
-                op: Op::GatherSupportLogs,
-                outcome: Outcome::Failed(err),
-            } if err.contains("refused")
-        )));
+        let (msgs, state) = run(Command::ShowFile("/x.zip".into()), None);
+        assert_eq!((msgs, state.lock().unwrap().shown_files.len()), (vec![Msg::Idle], 1));
+        let (msgs, _) = run(Command::OpenFile("/x.zip".into()), Some("open_file"));
+        assert!(matches!(&msgs[0], Msg::Notice(n) if n.contains("/x.zip") && n.contains("refused")));
     }
 
     #[test]

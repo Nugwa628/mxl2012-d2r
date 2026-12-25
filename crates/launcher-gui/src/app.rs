@@ -633,10 +633,31 @@ impl LauncherApp {
             Action::OpenClientLogs => {
                 self.start(Command::OpenClientLogs);
             }
-            Action::GatherSupportLogs => {
-                if self.start(Command::GatherSupportLogs) {
+            Action::AskReport => {
+                if !self.model.is_busy() {
+                    self.model.dialog = Some(Dialog::ReportAsk);
+                }
+            }
+            Action::DismissCrash => {
+                self.model.crash_question = false;
+                if self.model.play_problem == Some(GameEnd::Crashed) {
+                    self.model.play_problem = None;
+                }
+            }
+            Action::CreateReport => {
+                if self.start(Command::CreateReport {
+                    player_text: self.model.report_text.clone(),
+                    about_crash: self.model.crash_question,
+                }) {
+                    self.model.dialog = None;
                     self.model.diagnostics_status = None;
                 }
+            }
+            Action::OpenReport(file) => {
+                self.start(Command::OpenFile(file));
+            }
+            Action::ShowReport(file) => {
+                self.start(Command::ShowFile(file));
             }
             Action::SetSite(site) => {
                 self.save_settings(|s| s.site = Some(site));
@@ -843,7 +864,9 @@ impl LauncherApp {
                         };
                         m.push_log(Tone::Error, line);
                         m.play_problem = Some(end);
-                        if m.dialog.is_none() {
+                        if end == GameEnd::Crashed {
+                            m.crash_question = true;
+                        } else if m.dialog.is_none() {
                             m.dialog = Some(Dialog::GameEnded(end));
                         }
                     }
@@ -919,7 +942,7 @@ impl LauncherApp {
                 let message = format!("{} failed: {error}", op.label());
                 m.push_log(Tone::Error, message.clone());
                 m.last_action_error = Some(message.clone());
-                if op == Op::GatherSupportLogs {
+                if op == Op::CreateReport {
                     m.diagnostics_status = Some((message, Tone::Error));
                 }
             }
@@ -1022,27 +1045,22 @@ impl LauncherApp {
                 m.push_log(Tone::Ok, format!("Restored the saves from {name}."))
             }
             Done::PrefixReady(report) => m.push_log(Tone::Ok, report.message),
-            Done::SupportLogsGathered { bundle, open_error } => {
-                let count = bundle.copied_files.len();
-                let path = bundle.bundle_dir.display();
-                let summary = match count {
-                    0 => format!("Created support log folder at {path} (no log files found yet)."),
-                    1 => format!("Gathered 1 support log into {path}."),
-                    n => format!("Gathered {n} support logs into {path}."),
-                };
+            Done::ReportCreated { report, open_error } => {
+                let summary = format!("Created the report {}.", report.path.display());
                 match open_error {
                     None => {
                         m.push_log(Tone::Ok, summary.clone());
                         m.diagnostics_status = Some((summary, Tone::Ok));
                     }
                     Some(err) => {
-                        let message =
-                            format!("{summary} Could not open folder automatically: {err}");
+                        let message = format!("{summary} Its folder could not be opened: {err}");
                         m.push_log(Tone::Warn, message.clone());
                         m.diagnostics_status = Some((message, Tone::Warn));
-                        m.last_action_error = Some(format!("Cannot open {path}: {err}"));
                     }
                 }
+                m.crash_question = false;
+                m.report_text.clear();
+                m.dialog = Some(Dialog::ReportReady(report));
             }
         }
     }
@@ -1160,7 +1178,7 @@ impl UiApp for LauncherApp {
                     screens::show_tab(ui, &mut self.model, &self.textures, &mut out)
                 });
         }
-        screens::show_dialog(ctx, &self.model, &mut out);
+        screens::show_dialog(ctx, &mut self.model, &mut out);
         for action in out {
             self.apply(action);
         }
@@ -2239,17 +2257,21 @@ mod tests {
             h.app.apply(Action::SelectTab(tab));
             frame(&mut h);
         }
+        let report = h.state.lock().unwrap().report.clone();
         for dialog in [
             Dialog::UninstallStep1,
             Dialog::UninstallStep2,
             Dialog::RestoreConfirm("copy".into()),
             Dialog::GameEnded(GameEnd::SignIn),
             Dialog::GameEnded(GameEnd::Failed),
+            Dialog::ReportAsk,
+            Dialog::ReportReady(report),
         ] {
             h.app.model.dialog = Some(dialog);
             frame(&mut h);
         }
         h.app.model.dialog = None;
+        h.app.model.crash_question = true;
         h.app.model.restart_to_version = Some("2.0.0".into());
         h.app.model.last_action_error = Some("Saving settings failed: bad value".into());
         h.app.apply(Action::SelectTab(Tab::Settings));
@@ -3035,83 +3057,69 @@ mod tests {
     }
 
     #[test]
-    fn gather_support_logs_runs_in_background_updates_status_and_handles_errors() {
-        let (tx, rx) = std::sync::mpsc::channel();
-        let mut h = Harness::with(|s| {
-            s.gather_gate = Some(rx);
-            s.support_bundle = Some(datadir::SupportLogBundle {
-                bundle_dir: PathBuf::from("/data/logs/support-20261222-120000"),
-                copied_files: vec!["launcher.log".into(), "perf-log.txt".into()],
-            });
-        });
+    fn a_crash_asks_without_a_dialog_and_leaves_play_free() {
+        let mut h = Harness::with(|s| s.game_end = Some(GameEnd::Crashed));
+        h.act(Action::Play);
+        assert!(h.m().crash_question);
+        assert_eq!(h.m().dialog, None);
+        assert_eq!(h.m().play_problem, Some(GameEnd::Crashed));
+        assert_eq!(h.m().play_blocked(), None);
+        assert!(h.log_has(screens::CRASH_TEXT));
 
-        h.app.apply(Action::GatherSupportLogs);
-        assert_eq!(
-            h.started.recv_timeout(Duration::from_secs(10)),
-            Ok("gather_support_logs")
-        );
-        assert_eq!(h.m().busy, Some(Op::GatherSupportLogs));
-        assert!(h.app.is_busy());
-        assert_eq!(h.m().diagnostics_status, None);
-        h.app.apply(Action::CleanCache);
-        assert!(!h.called("clean_cache"));
+        h.act(Action::Play);
+        assert!(h.m().crash_question, "playing again does not take the question away");
+        h.act(Action::DismissCrash);
+        assert!(!h.m().crash_question);
+        assert_eq!(h.m().play_problem, None);
+
+        for end in [GameEnd::Closed, GameEnd::SignIn, GameEnd::Failed] {
+            let mut h = Harness::with(|s| s.game_end = Some(end));
+            h.act(Action::Play);
+            assert!(!h.m().crash_question, "{end:?}");
+        }
+    }
+
+    #[test]
+    fn the_report_runs_in_the_background_and_then_shows_its_files() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut h = Harness::with(|s| s.report_gate = Some(rx));
+        h.app.model.crash_question = true;
+        h.act(Action::AskReport);
+        assert_eq!(h.m().dialog, Some(Dialog::ReportAsk));
+        h.app.model.report_text = "opened the stash".into();
+        h.app.apply(Action::CreateReport);
+        assert_eq!(h.started.recv_timeout(Duration::from_secs(10)), Ok("create_report"));
+        assert_eq!(h.m().busy, Some(Op::CreateReport));
+        assert_eq!(h.m().dialog, None);
 
         tx.send(()).unwrap();
         h.settle();
-        assert_eq!(h.m().busy, None);
-        assert_eq!(
-            h.state.lock().unwrap().opened_folders,
-            vec![PathBuf::from("/data/logs/support-20261222-120000")]
-        );
-        assert!(h.log_has("Gathered 2 support logs into /data/logs/support-20261222-120000."));
-        assert_eq!(
-            h.m().diagnostics_status,
-            Some((
-                "Gathered 2 support logs into /data/logs/support-20261222-120000.".into(),
-                Tone::Ok
-            ))
-        );
+        let report = h.state.lock().unwrap().report.clone();
+        assert_eq!(h.m().dialog, Some(Dialog::ReportReady(report.clone())));
+        assert_eq!(h.state.lock().unwrap().report_requests, vec![("opened the stash".to_string(), true)]);
+        assert_eq!(h.state.lock().unwrap().shown_files, vec![report.path.clone()]);
+        assert!(!h.m().crash_question && h.m().report_text.is_empty());
+        assert!(h.log_has("Created the report /data/logs/EX-report-20261220-120000.zip."));
 
-        h.state.lock().unwrap().support_bundle = Some(datadir::SupportLogBundle {
-            bundle_dir: PathBuf::from("/data/logs/support-20261222-120001"),
-            copied_files: vec!["launcher.log".into()],
-        });
-        h.act(Action::GatherSupportLogs);
-        assert_eq!(
-            h.m().diagnostics_status,
-            Some((
-                "Gathered 1 support log into /data/logs/support-20261222-120001.".into(),
-                Tone::Ok
-            ))
-        );
+        h.act(Action::OpenReport(report.path.clone()));
+        h.act(Action::ShowReport(report.path.clone()));
+        assert_eq!(h.state.lock().unwrap().shown_files.len(), 3);
+        h.act(Action::OpenLink("https://chat.example.invalid/x".into()));
+        assert_eq!(h.state.lock().unwrap().opened_urls, vec!["https://chat.example.invalid/x".to_string()]);
 
-        h.state.lock().unwrap().support_bundle = Some(datadir::SupportLogBundle {
-            bundle_dir: PathBuf::from("/data/logs/support-20261222-120002"),
-            copied_files: Vec::new(),
-        });
-        h.state.lock().unwrap().fail = Some("open_folder");
-        h.act(Action::GatherSupportLogs);
-        let (msg, tone) = h.m().diagnostics_status.as_ref().unwrap();
-        assert_eq!(*tone, Tone::Warn);
-        assert!(msg.contains("no log files found yet"), "{msg}");
-        assert!(msg.contains("Could not open folder automatically"), "{msg}");
-        assert!(h
-            .m()
-            .last_action_error
-            .as_deref()
-            .is_some_and(|e| e.contains("/data/logs/support-20261222-120002")));
+        h.state.lock().unwrap().fail = Some("show_file");
+        h.act(Action::CreateReport);
+        let (text, tone) = h.m().diagnostics_status.clone().unwrap();
+        assert!(tone == Tone::Warn && text.contains("could not be opened"), "{text}");
+        assert!(matches!(h.m().dialog, Some(Dialog::ReportReady(_))));
 
-        h.state.lock().unwrap().fail = Some("gather_support_logs");
-        h.act(Action::GatherSupportLogs);
-        let (err_msg, err_tone) = h.m().diagnostics_status.as_ref().unwrap();
-        assert_eq!(*err_tone, Tone::Error);
-        assert!(err_msg.contains("Gathering support logs failed:"), "{err_msg}");
-        assert!(h.log_has("Gathering support logs failed:"));
-        assert!(h
-            .m()
-            .last_action_error
-            .as_deref()
-            .is_some_and(|e| e.contains("Gathering support logs failed:")));
+        h.state.lock().unwrap().fail = Some("create_report");
+        h.app.model.dialog = None;
+        h.app.model.crash_question = true;
+        h.act(Action::CreateReport);
+        let (text, tone) = h.m().diagnostics_status.clone().unwrap();
+        assert!(tone == Tone::Error && text.contains("Creating the report failed:"), "{text}");
+        assert!(h.m().crash_question && h.m().dialog.is_none());
     }
 
     #[test]

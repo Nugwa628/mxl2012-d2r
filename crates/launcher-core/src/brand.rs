@@ -30,6 +30,9 @@ pub struct Brand {
     pub data_folder: String,
     pub install_folder: String,
     pub archive_base: String,
+    /// Name of a crash report in front of its time stamp; `<archiveBase>-report` when empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub report_base: String,
     #[serde(default)]
     pub required_mods: Vec<String>,
     /// Extra player data paths relative to the install folder (additive to the built-in set).
@@ -169,6 +172,9 @@ pub struct BrandLinks {
     pub issues: String,
     #[serde(default)]
     pub source: String,
+    /// Where a player drops a crash report, for example a chat invite; without it there is no such button.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub report_channel: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -231,6 +237,14 @@ impl Brand {
         Self::embedded()
     }
 
+    pub fn report_name_base(&self) -> String {
+        if self.report_base.is_empty() {
+            format!("{}-report", self.archive_base)
+        } else {
+            self.report_base.clone()
+        }
+    }
+
     /// The mode Play uses given the player's saved choice: the choice, else the realm default; offline without a realm.
     pub fn play_mode(&self, saved: Option<PlayMode>) -> PlayMode {
         self.realm.as_ref().map_or(PlayMode::Offline, |realm| saved.unwrap_or(realm.default_mode))
@@ -262,6 +276,12 @@ impl Brand {
             if !is_safe_segment(value) {
                 return bad(format!("{name} '{value}' must be a single safe path segment"));
             }
+        }
+        if !self.report_base.is_empty() && !is_safe_segment(&self.report_base) {
+            return bad(format!("reportBase '{}' must be a single safe path segment", self.report_base));
+        }
+        if !self.links.report_channel.is_empty() {
+            check_report_channel(&self.links.report_channel)?;
         }
         if self.data_folder.eq_ignore_ascii_case(&self.install_folder) {
             return bad("dataFolder and installFolder must differ".to_string());
@@ -326,6 +346,18 @@ impl Brand {
         }
         Ok(())
     }
+}
+
+/// The link is opened by players, so it is a page: a webhook address is a secret and is refused.
+fn check_report_channel(link: &str) -> Result<()> {
+    let url = url::Url::parse(link).map_err(|e| Error::Brand(format!("links.reportChannel: {e}")))?;
+    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+        return Err(Error::Brand("links.reportChannel must be a plain https:// link".to_string()));
+    }
+    if url.path().to_ascii_lowercase().contains("/webhooks") {
+        return Err(Error::Brand("links.reportChannel must not be a webhook".to_string()));
+    }
+    Ok(())
 }
 
 fn check_site(what: &str, site: &str) -> Result<()> {

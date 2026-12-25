@@ -2,9 +2,11 @@
 
 use egui::{
     Align, Color32, CornerRadius, Frame, Layout, Margin, Modal, RichText, ScrollArea, Stroke,
+    TextEdit, Ui,
 };
 
 use launcher_core::game_end::GameEnd;
+use launcher_core::report::{CrashReport, MAX_PLAYER_TEXT};
 
 use super::{Action, Dialog, Model};
 use crate::theme::{self, Tone};
@@ -22,12 +24,20 @@ pub const GAME_FAILED_TITLE: &str = "The game closed unexpectedly";
 pub const GAME_FAILED_TEXT: &str = "Press Play again. \
     If it happens again, look at the game's log: press Log, then Open Logs Folder.";
 
+pub const CRASH_TEXT: &str = "The game crashed.";
+pub const CRASH_QUESTION: &str = "The game crashed. Create a report?";
+pub const REPORT_TEXT_QUESTION: &str = "What were you doing when it happened?";
+pub const REPORT_PRIVACY_TEXT: &str = "The report is one zip file with the game's logs. Your user name, addresses, account \
+    names and passwords are taken out. Nothing is sent: you decide who gets the file.";
+pub const REPORT_CHANNEL_TEXT: &str = "Drag this file into our Discord";
+
 /// What happened and what to do, or `None` after a normal exit.
 pub fn game_end_text(end: GameEnd, windows: bool) -> Option<String> {
     match end {
         GameEnd::Closed => None,
         GameEnd::SignIn if windows => Some(SIGN_IN_TEXT.to_owned()),
         GameEnd::SignIn => Some(format!("{SIGN_IN_TEXT} {SIGN_IN_LINUX_TEXT}")),
+        GameEnd::Crashed => Some(CRASH_TEXT.to_owned()),
         GameEnd::Failed => Some(GAME_FAILED_TEXT.to_owned()),
     }
 }
@@ -50,8 +60,12 @@ fn log_tone_color(tone: Tone) -> Color32 {
     }
 }
 
-pub fn show(ctx: &egui::Context, m: &Model, out: &mut Vec<Action>) {
-    if let Some(dialog) = &m.dialog {
+pub fn show(ctx: &egui::Context, m: &mut Model, out: &mut Vec<Action>) {
+    if m.dialog == Some(Dialog::ReportAsk) {
+        show_report_question(ctx, m, out);
+    } else if let Some(Dialog::ReportReady(report)) = &m.dialog {
+        show_report(ctx, m, report, out);
+    } else if let Some(dialog) = &m.dialog {
         show_confirmation(ctx, m, dialog, out);
     } else if m.log_open {
         show_activity_log(ctx, m, out);
@@ -124,6 +138,7 @@ fn show_confirmation(ctx: &egui::Context, m: &Model, dialog: &Dialog, out: &mut 
                         }
                     });
                 }
+                Dialog::ReportAsk | Dialog::ReportReady(_) => {}
                 Dialog::UninstallStep2 => {
                     ui.label(
                         RichText::new("Uninstalled")
@@ -161,6 +176,97 @@ fn show_confirmation(ctx: &egui::Context, m: &Model, dialog: &Dialog, out: &mut 
             Action::CancelDialog
         });
     }
+}
+
+fn report_modal(ctx: &egui::Context, title: &str, out: &mut Vec<Action>, add: impl FnOnce(&mut Ui, &mut Vec<Action>)) {
+    let response = Modal::new(egui::Id::new("report_dialog"))
+        .frame(modal_frame())
+        .backdrop_color(Color32::from_black_alpha(160))
+        .show(ctx, |ui| {
+            ui.set_width(500.0);
+            ui.label(RichText::new(title).color(theme::GOLD).size(18.0).strong());
+            ui.add_space(4.0);
+            add(ui, out);
+        });
+    if response.should_close() {
+        out.push(Action::CancelDialog);
+    }
+}
+
+fn show_report_question(ctx: &egui::Context, m: &mut Model, out: &mut Vec<Action>) {
+    report_modal(ctx, "Create a report", out, |ui, out| {
+        ui.label(RichText::new(REPORT_PRIVACY_TEXT).color(theme::PARCHMENT));
+        ui.add_space(10.0);
+        ui.label(RichText::new(format!("{REPORT_TEXT_QUESTION} (optional)")).color(theme::GOLD));
+        ui.add(
+            TextEdit::multiline(&mut m.report_text)
+                .desired_width(f32::INFINITY)
+                .desired_rows(5)
+                .char_limit(MAX_PLAYER_TEXT),
+        );
+        ui.add_space(10.0);
+        let busy = m.busy_reason();
+        ui.horizontal(|ui| {
+            if super::gated(ui, theme::primary_button("Create report"), busy.as_deref(), "Create report") {
+                out.push(Action::CreateReport);
+            }
+            if ui.button("Cancel").clicked() {
+                out.push(Action::CancelDialog);
+            }
+        });
+    });
+}
+
+fn show_report(ctx: &egui::Context, m: &Model, report: &CrashReport, out: &mut Vec<Action>) {
+    report_modal(ctx, "The report is ready", out, |ui, out| {
+        let name = report.path.file_name().unwrap_or_default().to_string_lossy();
+        ui.label(RichText::new(name).color(theme::PARCHMENT).strong());
+        let size = super::format_bytes(report.size);
+        ui.label(RichText::new(format!("{size}. It is in this folder:")).color(theme::MUTED));
+        let folder = report.path.parent().unwrap_or(&report.path).display().to_string();
+        ui.add(egui::Label::new(RichText::new(folder).color(theme::MUTED).small()).wrap());
+        ui.add_space(6.0);
+        ui.label(RichText::new("What is in it:").color(theme::GOLD));
+        ScrollArea::vertical()
+            .id_salt("report_files")
+            .max_height(170.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                for file in &report.files {
+                    let line = format!("{}  ({})", file.name, super::format_bytes(file.size));
+                    ui.label(RichText::new(line).color(theme::PARCHMENT).monospace().small());
+                }
+                for (name, why) in &report.left_out {
+                    let line = format!("{name} was left out: {why}");
+                    ui.add(egui::Label::new(RichText::new(line).color(theme::WARN).small()).wrap());
+                }
+            });
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            if ui.button("Open").on_hover_text("Look at the files before you send them").clicked() {
+                out.push(Action::OpenReport(report.path.clone()));
+            }
+            if ui.button("Show in folder").clicked() {
+                out.push(Action::ShowReport(report.path.clone()));
+            }
+        });
+        let channel = &m.brand.links.report_channel;
+        if !channel.is_empty() {
+            ui.add_space(8.0);
+            ui.separator();
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(REPORT_CHANNEL_TEXT).color(theme::GOLD).strong());
+                if ui.add(theme::primary_button("Open Discord")).on_hover_text(channel).clicked() {
+                    out.push(Action::OpenLink(channel.clone()));
+                }
+            });
+        }
+        ui.add_space(8.0);
+        if ui.button("Close").clicked() {
+            out.push(Action::CancelDialog);
+        }
+    });
 }
 
 fn show_activity_log(ctx: &egui::Context, m: &Model, out: &mut Vec<Action>) {
@@ -260,50 +366,38 @@ mod tests {
         }
     }
 
-    fn click_dialog_button(model: &Model, label: &str) -> Vec<Action> {
+    fn draw(ctx: &egui::Context, model: &mut Model, events: Vec<egui::Event>, actions: &mut Vec<Action>) -> Vec<egui::epaint::ClippedShape> {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(960.0, 640.0))),
+            events,
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |_ui| show(ctx, model, actions));
+        output.textures_delta.clear();
+        output.shapes
+    }
+
+    fn find_button(ctx: &egui::Context, model: &mut Model, label: &str) -> Option<Pos2> {
+        draw(ctx, model, Vec::new(), &mut Vec::new());
+        draw(ctx, model, Vec::new(), &mut Vec::new()).iter().find_map(|c| find_text_center(&c.shape, label))
+    }
+
+    fn find_dialog_button(model: &mut Model, label: &str) -> Option<Pos2> {
         let ctx = egui::Context::default();
         theme::apply(&ctx);
-        let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(960.0, 640.0));
+        find_button(&ctx, model, label)
+    }
+
+    fn click_dialog_button(model: &mut Model, label: &str) -> Vec<Action> {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let pos = find_button(&ctx, model, label).unwrap_or_else(|| panic!("dialog button {label:?} not found"));
         let mut actions = Vec::new();
-        let mut button_pos = None;
-        for _ in 0..2 {
-            let mut output = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(screen),
-                    ..Default::default()
-                },
-                |_ui| {
-                    show(&ctx, model, &mut actions);
-                },
-            );
-            output.textures_delta.clear();
-            button_pos = output
-                .shapes
-                .iter()
-                .find_map(|c| find_text_center(&c.shape, label));
-        }
-        let pos = button_pos.unwrap_or_else(|| panic!("dialog button {label:?} not found"));
-        actions.clear();
         for pressed in [true, false] {
-            let mut output = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(screen),
-                    events: vec![
-                        egui::Event::PointerMoved(pos),
-                        egui::Event::PointerButton {
-                            pos,
-                            button: egui::PointerButton::Primary,
-                            pressed,
-                            modifiers: egui::Modifiers::NONE,
-                        },
-                    ],
-                    ..Default::default()
-                },
-                |_ui| {
-                    show(&ctx, model, &mut actions);
-                },
-            );
-            output.textures_delta.clear();
+            let button = egui::PointerButton::Primary;
+            let modifiers = egui::Modifiers::NONE;
+            let events = vec![egui::Event::PointerMoved(pos), egui::Event::PointerButton { pos, button, pressed, modifiers }];
+            draw(&ctx, model, events, &mut actions);
         }
         actions
     }
@@ -313,11 +407,11 @@ mod tests {
         let mut model = Model::new(test_brand(), PathBuf::from("/data"), Instant::now());
         model.dialog = Some(Dialog::GameEnded(GameEnd::Failed));
         assert_eq!(
-            click_dialog_button(&model, "Open Logs Folder"),
+            click_dialog_button(&mut model, "Open Logs Folder"),
             vec![Action::OpenLauncherLogs]
         );
         model.dialog = Some(Dialog::GameEnded(GameEnd::SignIn));
-        assert_eq!(click_dialog_button(&model, "OK"), vec![Action::CancelDialog]);
+        assert_eq!(click_dialog_button(&mut model, "OK"), vec![Action::CancelDialog]);
 
         assert_eq!(game_end_text(GameEnd::Closed, true), None);
         assert_eq!(game_end_text(GameEnd::SignIn, true).unwrap(), SIGN_IN_TEXT);
@@ -331,17 +425,43 @@ mod tests {
     }
 
     #[test]
+    fn the_report_dialogs_offer_each_step() {
+        let mut model = Model::new(test_brand(), PathBuf::from("/data"), Instant::now());
+        model.dialog = Some(Dialog::ReportAsk);
+        assert_eq!(click_dialog_button(&mut model, "Create report"), vec![Action::CreateReport]);
+        assert_eq!(click_dialog_button(&mut model, "Cancel"), vec![Action::CancelDialog]);
+
+        let path = PathBuf::from("/data/logs/EX-report-20261225-101500.zip");
+        let file = launcher_core::report::ReportFile { name: "report.txt".into(), size: 10 };
+        model.dialog = Some(Dialog::ReportReady(CrashReport {
+            path: path.clone(),
+            size: 10,
+            files: vec![file],
+            left_out: vec![("perf-log.txt".into(), "not a text file".into())],
+        }));
+        assert_eq!(click_dialog_button(&mut model, "Open"), vec![Action::OpenReport(path.clone())]);
+        assert_eq!(click_dialog_button(&mut model, "Show in folder"), vec![Action::ShowReport(path)]);
+        assert_eq!(click_dialog_button(&mut model, "Close"), vec![Action::CancelDialog]);
+        assert!(find_dialog_button(&mut model, "Open Discord").is_none(), "no link, no button");
+        model.brand.links.report_channel = "https://chat.example.invalid/x".into();
+        assert_eq!(
+            click_dialog_button(&mut model, "Open Discord"),
+            vec![Action::OpenLink("https://chat.example.invalid/x".into())]
+        );
+    }
+
+    #[test]
     fn activity_log_modal_open_logs_folder_and_close_emit_actions() {
         let mut model = Model::new(test_brand(), PathBuf::from("/data"), Instant::now());
         model.log_open = true;
         model.push_log(Tone::Info, "Started launcher.");
 
         assert_eq!(
-            click_dialog_button(&model, "Open Logs Folder"),
+            click_dialog_button(&mut model, "Open Logs Folder"),
             vec![Action::OpenLauncherLogs]
         );
         assert_eq!(
-            click_dialog_button(&model, "Close"),
+            click_dialog_button(&mut model, "Close"),
             vec![Action::SetLogOpen(false)]
         );
     }

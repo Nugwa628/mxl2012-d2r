@@ -2,6 +2,18 @@
 
 Versions of the launcher, the command line and the standalone game server, which share one version number.
 
+## Unreleased
+
+- After a crash, a hang or a killed game, the main window asks "The game crashed. Create a report?". Play stays free. The
+  same button is in Settings under "Diagnostics & Logs" for problems without a crash, in place of "Gather Support Logs".
+- The report is one zip below 8 MB in the logs folder: the logs of that run, its crash report, an optional line from the
+  player, and `report.txt` with versions, system, graphics card and exit code. The launcher lists what is in it, opens its
+  folder with the file selected and never sends anything.
+- User, computer and account names, home folders, e-mail and IP addresses, tokens, passwords and cookies are taken out of
+  every file first. A file that is not text stays out and is named in `report.txt`.
+- New optional brand fields: `links.reportChannel` (an https page such as a chat invite, shown as "Open Discord") and
+  `reportBase` (the first part of the file name).
+
 ## 1.1.4
 
 - Removed local build paths from the programs.

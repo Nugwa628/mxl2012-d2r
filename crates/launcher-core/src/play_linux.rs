@@ -113,6 +113,50 @@ impl Platform for LinuxPlatform {
         }
         xdg_open(&real.to_string_lossy())
     }
+
+    fn open_file(&self, file: &Path) -> Result<()> {
+        if !file.is_file() {
+            return Err(Error::Launch(format!("{} is not a file", file.display())));
+        }
+        xdg_open(&file.to_string_lossy())
+    }
+
+    fn show_file(&self, file: &Path) -> Result<()> {
+        if !file.is_file() {
+            return Err(Error::Launch(format!("{} is not a file", file.display())));
+        }
+        if show_in_file_manager(file) {
+            return Ok(());
+        }
+        self.open_folder(file.parent().unwrap_or(file))
+    }
+}
+
+/// Asks the desktop's file manager to show the file selected; false when none answers.
+fn show_in_file_manager(file: &Path) -> bool {
+    use std::process::{Command, Stdio};
+    Command::new("dbus-send")
+        .args(["--session", "--print-reply", "--reply-timeout=4000", "--dest=org.freedesktop.FileManager1"])
+        .args(["/org/freedesktop/FileManager1", "org.freedesktop.FileManager1.ShowItems"])
+        .args([format!("array:string:{}", file_uri(file)), "string:".to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+/// Percent-encodes everything unusual; `dbus-send` splits its lists at commas.
+fn file_uri(file: &Path) -> String {
+    let mut uri = String::from("file://");
+    for b in file.as_os_str().as_encoded_bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.~/".contains(b) {
+            uri.push(char::from(*b));
+        } else {
+            uri.push_str(&format!("%{b:02X}"));
+        }
+    }
+    uri
 }
 
 /// Valid D2R folders in Steam libraries and every discovered prefix, with the brand's protected paths refused.
@@ -744,4 +788,14 @@ fn xdg_open(target: &str) -> Result<()> {
         let _ = child.wait();
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod file_uri_tests {
+    use super::*;
+
+    #[test]
+    fn file_uris_are_plain_ascii() {
+        assert_eq!(file_uri(Path::new("/a b/ü,1/r-2.zip")), "file:///a%20b/%C3%BC%2C1/r-2.zip");
+    }
 }
