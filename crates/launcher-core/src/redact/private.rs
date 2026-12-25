@@ -328,7 +328,8 @@ fn home_users(input: &str) -> Vec<HomeUser> {
         let Some(user) = home_root_end(bytes, i) else { continue };
         let end = user_segment_end(input, user);
         let name = &input[user..end];
-        if name.is_empty() || name == "." || name == ".." || name.eq_ignore_ascii_case("public") {
+        // "home/.cache" is a folder of a home that is itself called "home".
+        if name.is_empty() || name.starts_with('.') || name.eq_ignore_ascii_case("public") {
             continue;
         }
         let root = if drive { Some(start - 2) } else { (!word_before(start)).then_some(start) };
@@ -685,6 +686,8 @@ mod tests {
         assert_eq!(cleaner.clean(&spaced), "see ~\\AppData\\x and D:\\y");
         let public = home(&["C:", "Users", "Public"], "\\");
         assert_eq!(cleaner.clean(&format!("{public}\\x")), format!("{public}\\x"));
+        let cache = home(&["", "srv", "home", ".cache", "x"], "/");
+        assert_eq!(cleaner.clean(&cache), cache);
         let host = home(&["https:", "", "home", "x and data", "home"], "/");
         assert_eq!(cleaner.clean(&host), host);
     }

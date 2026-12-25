@@ -89,6 +89,8 @@ impl Gfx {
             apply_limit_buckets: false,
         }))
         .map_err(|e| format!("graphics adapter: {e}"))?;
+        let info = adapter.get_info();
+        launcher_core::machine::set_launcher_graphics(&info.name, format!("{} {}", info.driver, info.driver_info).trim());
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("launcher"),
             ..Default::default()

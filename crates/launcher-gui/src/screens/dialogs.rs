@@ -223,7 +223,7 @@ fn show_report(ctx: &egui::Context, m: &Model, report: &CrashReport, out: &mut V
         ui.label(RichText::new(name).color(theme::PARCHMENT).strong());
         let size = super::format_bytes(report.size);
         ui.label(RichText::new(format!("{size}. It is in this folder:")).color(theme::MUTED));
-        let folder = report.path.parent().unwrap_or(&report.path).display().to_string();
+        let folder = launcher_core::platform_win::plain_path(report.path.parent().unwrap_or(&report.path));
         ui.add(egui::Label::new(RichText::new(folder).color(theme::MUTED).small()).wrap());
         ui.add_space(6.0);
         ui.label(RichText::new("What is in it:").color(theme::GOLD));

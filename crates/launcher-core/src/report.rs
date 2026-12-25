@@ -280,7 +280,7 @@ fn report_text(
     line("Memory", &machine.memory);
     match logged(texts, &["\"adapter\":\"", "gpu_adapter: "]) {
         Some(card) => line("Graphics card", &format!("{card} (from the game's log)")),
-        None => line("Graphics card", &format!("{} (from the system)", machine.graphics)),
+        None => line("Graphics card", &machine.graphics),
     }
     match logged(texts, &["\"driver_info\":\"", "\"driver\":\""]) {
         Some(driver) => line("Graphics driver", &format!("{driver} (from the game's log)")),

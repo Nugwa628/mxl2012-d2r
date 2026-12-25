@@ -1046,7 +1046,7 @@ impl LauncherApp {
             }
             Done::PrefixReady(report) => m.push_log(Tone::Ok, report.message),
             Done::ReportCreated { report, open_error } => {
-                let summary = format!("Created the report {}.", report.path.display());
+                let summary = format!("Created the report {}.", launcher_core::platform_win::plain_path(&report.path));
                 match open_error {
                     None => {
                         m.push_log(Tone::Ok, summary.clone());

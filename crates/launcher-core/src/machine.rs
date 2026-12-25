@@ -1,5 +1,7 @@
 //! What the crash report says about this computer, and the names it must not say.
 
+use std::sync::OnceLock;
+
 use crate::redact::private::Private;
 
 /// One line each; empty when the system does not tell.
@@ -12,6 +14,13 @@ pub struct Machine {
     pub memory: String,
     pub graphics: String,
     pub graphics_driver: String,
+}
+
+static LAUNCHER_GRAPHICS: OnceLock<(String, String)> = OnceLock::new();
+
+/// The card and driver the launcher's own window uses, for a game that crashed before it named them.
+pub fn set_launcher_graphics(card: &str, driver: &str) {
+    let _ = LAUNCHER_GRAPHICS.set((card.to_string(), driver.to_string()));
 }
 
 fn gigabytes(bytes: u64) -> String {
@@ -55,6 +64,12 @@ pub fn describe() -> Machine {
     let mut machine = system::describe();
     if let Ok(threads) = std::thread::available_parallelism() {
         machine.processor = format!("{} ({threads} threads)", machine.processor.trim());
+    }
+    if let Some((card, driver)) = LAUNCHER_GRAPHICS.get() {
+        machine.graphics = format!("{card} (used by the launcher)");
+        machine.graphics_driver = driver.clone();
+    } else if !machine.graphics.is_empty() {
+        machine.graphics.push_str(" (from the system)");
     }
     machine
 }

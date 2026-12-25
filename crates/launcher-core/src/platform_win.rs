@@ -640,7 +640,7 @@ pub fn show_file(file: &Path) -> Result<()> {
 }
 
 /// Explorer does not take the `\\?\` form that resolved paths have.
-fn plain_path(file: &Path) -> String {
+pub fn plain_path(file: &Path) -> String {
     let text = file.to_string_lossy();
     match text.strip_prefix(r"\\?\UNC\") {
         Some(share) => format!(r"\\{share}"),
