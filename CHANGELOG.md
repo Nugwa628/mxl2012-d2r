@@ -2,7 +2,7 @@
 
 Versions of the launcher, the command line and the standalone game server, which share one version number.
 
-## Unreleased
+## 1.1.5
 
 - After a crash, a hang or a killed game, the main window asks "The game crashed. Create a report?". Play stays free. The
   same button is in Settings under "Diagnostics & Logs" for problems without a crash, in place of "Gather Support Logs".
