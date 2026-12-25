@@ -113,4 +113,12 @@ impl Platform for WinPlatform {
     fn open_folder(&self, dir: &Path) -> Result<()> {
         platform_win::open_folder(dir)
     }
+
+    fn open_file(&self, file: &Path) -> Result<()> {
+        platform_win::open_file(file)
+    }
+
+    fn show_file(&self, file: &Path) -> Result<()> {
+        platform_win::show_file(file)
+    }
 }

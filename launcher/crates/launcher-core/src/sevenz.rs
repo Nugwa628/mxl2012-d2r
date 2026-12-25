@@ -1,6 +1,6 @@
 //! Reader for the 7z subset the release packager writes (spec 8.4).
 
-mod crc;
+pub(crate) mod crc;
 mod header;
 
 use std::collections::{HashMap, HashSet};

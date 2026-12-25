@@ -24,6 +24,10 @@ pub trait Platform: Send + Sync {
     fn sign_in_info(&self, req: &PlayRequest) -> Option<SignInInfo>;
     fn open_url(&self, url: &str) -> Result<()>;
     fn open_folder(&self, dir: &Path) -> Result<()>;
+    /// Opens the file with the program the system uses for its kind.
+    fn open_file(&self, file: &Path) -> Result<()>;
+    /// Opens the folder of `file` with the file selected, or just the folder where that is not possible.
+    fn show_file(&self, file: &Path) -> Result<()>;
 }
 
 /// `WinPlatform` on Windows, `LinuxPlatform` elsewhere.

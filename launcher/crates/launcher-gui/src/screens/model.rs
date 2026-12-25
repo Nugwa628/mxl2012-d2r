@@ -8,6 +8,7 @@ use launcher_core::auth::AuthValueSource;
 use launcher_core::brand::Brand;
 use launcher_core::game_end::GameEnd;
 use launcher_core::ops;
+use launcher_core::report::CrashReport;
 use launcher_core::types::{
     Detection, HostNodeSettings, InstallRequest, PlayMode, RunnerChoice, SaveCopy, Settings,
     Status, TransportVia,
@@ -204,6 +205,10 @@ pub enum Dialog {
     UninstallStep2,
     /// The game ended early or with an error.
     GameEnded(GameEnd),
+    /// Asks what the player was doing, then creates the report.
+    ReportAsk,
+    /// The report is ready to be looked at and passed on.
+    ReportReady(CrashReport),
 }
 
 /// Everything a user can ask for; the app turns these into worker commands.
@@ -232,7 +237,11 @@ pub enum Action {
     OpenInstallFolder,
     OpenLauncherLogs,
     OpenClientLogs,
-    GatherSupportLogs,
+    AskReport,
+    DismissCrash,
+    CreateReport,
+    OpenReport(PathBuf),
+    ShowReport(PathBuf),
     SetSite(String),
     SetChannel(String),
     SetVia(TransportVia),
@@ -288,7 +297,11 @@ impl std::fmt::Debug for Action {
             Self::OpenInstallFolder => f.write_str("OpenInstallFolder"),
             Self::OpenLauncherLogs => f.write_str("OpenLauncherLogs"),
             Self::OpenClientLogs => f.write_str("OpenClientLogs"),
-            Self::GatherSupportLogs => f.write_str("GatherSupportLogs"),
+            Self::AskReport => f.write_str("AskReport"),
+            Self::DismissCrash => f.write_str("DismissCrash"),
+            Self::CreateReport => f.write_str("CreateReport"),
+            Self::OpenReport(v) => f.debug_tuple("OpenReport").field(v).finish(),
+            Self::ShowReport(v) => f.debug_tuple("ShowReport").field(v).finish(),
             Self::SetSite(v) => f.debug_tuple("SetSite").field(v).finish(),
             Self::SetChannel(v) => f.debug_tuple("SetChannel").field(v).finish(),
             Self::SetVia(v) => f.debug_tuple("SetVia").field(v).finish(),
@@ -356,6 +369,10 @@ pub struct Model {
     /// When Play was pressed, until the game has got going or ended.
     pub starting: Option<Instant>,
     pub play_problem: Option<GameEnd>,
+    /// The game crashed and the player has not answered the question about a report yet.
+    pub crash_question: bool,
+    /// What the player was doing, for the report.
+    pub report_text: String,
 }
 
 impl Model {
@@ -391,6 +408,8 @@ impl Model {
             last_poll: now,
             starting: None,
             play_problem: None,
+            crash_question: false,
+            report_text: String::new(),
         }
     }
 

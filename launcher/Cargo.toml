@@ -7,7 +7,7 @@ members = ["crates/launcher-core", "crates/launcher-cli", "crates/launcher-gui",
 unused_dependencies = "allow"
 
 [workspace.package]
-version = "1.1.4"
+version = "1.1.5"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 publish = false
@@ -22,6 +22,7 @@ hex = "=0.4.3"
 thiserror = "=2.0.21"
 ureq = { version = "=3.4.2", default-features = false, features = ["rustls"] }
 lzma-rust2 = { version = "=0.25.0", default-features = false, features = ["std"] }
+flate2 = "=1.1.11"
 semver = "=1.0.28"
 url = "=2.5.8"
 walkdir = "=2.5.0"
@@ -45,6 +46,8 @@ windows-sys = { version = "=0.61.2", features = [
     "Win32_UI_Shell",
     "Win32_System_Com",
     "Win32_System_Registry",
+    "Win32_System_LibraryLoader",
+    "Win32_System_SystemInformation",
 ] }
 libc = "=0.2.191"
 tempfile = "=3.27.0"
