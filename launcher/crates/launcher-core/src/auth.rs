@@ -207,12 +207,35 @@ pub fn parse_windows_serial(contents: &str) -> Option<String> {
     Some(format!("{serial:08X}"))
 }
 
-/// Reads `<prefix>/drive_c/.windows-serial` and normalizes it to 8-digit uppercase hex.
+/// The serial Wine reports for C: when nothing sets one (`get_default_uuid` in mountmgr: the drive letter in the top byte).
+#[cfg(unix)]
+const WINE_DEFAULT_C_SERIAL: &str = "43000000";
+
+/// The C: volume serial of a Wine prefix as 8-digit uppercase hex: `<prefix>/drive_c/.windows-serial`, or Wine's own
+/// default when that file is absent or zero. `None` if the file is not valid, or if C: is a separate file system
+/// (Wine then derives the serial from that file system's UUID).
 pub fn read_prefix_volume_serial(prefix: &Path) -> Option<String> {
     let drive_c = crate::detect::find_child_ci(prefix, "drive_c")?;
-    let path = crate::detect::find_child_ci(&drive_c, ".windows-serial")?;
-    let bytes = std::fs::read(path).ok()?;
-    parse_windows_serial(&String::from_utf8_lossy(&bytes))
+    if let Some(path) = crate::detect::find_child_ci(&drive_c, ".windows-serial") {
+        let bytes = std::fs::read(path).ok()?;
+        let serial = parse_windows_serial(&String::from_utf8_lossy(&bytes))?;
+        if serial != "00000000" {
+            return Some(serial);
+        }
+    }
+    default_prefix_volume_serial(prefix, &drive_c)
+}
+
+#[cfg(unix)]
+fn default_prefix_volume_serial(prefix: &Path, drive_c: &Path) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    let (root, c) = (std::fs::metadata(prefix).ok()?, std::fs::metadata(drive_c).ok()?);
+    (c.is_dir() && root.dev() == c.dev()).then(|| WINE_DEFAULT_C_SERIAL.to_string())
+}
+
+#[cfg(not(unix))]
+fn default_prefix_volume_serial(_prefix: &Path, _drive_c: &Path) -> Option<String> {
+    None
 }
 
 /// Returns a copy of `args` with `--machine-guid` and `--volume-serial` values replaced by `<redacted>`.
@@ -387,6 +410,20 @@ mod tests {
         assert_eq!(parse_windows_serial("0Xabcd-0001").as_deref(), Some("ABCD0001"));
         for bad in ["", "  \n", "1234\n5678", "123456789", "123-4567", "0x0x1234", "xyz"] {
             assert_eq!(parse_windows_serial(bad), None, "bad={bad:?}");
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn prefix_volume_serial_falls_back_to_the_wine_default() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(read_prefix_volume_serial(dir.path()), None);
+        let drive_c = dir.path().join("drive_c");
+        std::fs::create_dir(&drive_c).unwrap();
+        assert_eq!(read_prefix_volume_serial(dir.path()).as_deref(), Some("43000000"));
+        for (contents, want) in [("0\n", Some("43000000")), ("1a2b-3c4d\n", Some("1A2B3C4D")), ("xyz", None)] {
+            std::fs::write(drive_c.join(".windows-serial"), contents).unwrap();
+            assert_eq!(read_prefix_volume_serial(dir.path()).as_deref(), want, "{contents:?}");
         }
     }
 

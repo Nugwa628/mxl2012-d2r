@@ -211,7 +211,7 @@ fn linux_auth_card(ui: &mut Ui, m: &mut Model, busy: bool, out: &mut Vec<Action>
             ui.add_space(4.0);
             ui.label(
                 RichText::new(
-                    "If your prefix has no .windows-serial, run ids.cmd or vol C: on Windows (or wine cmd /c ids.cmd) and enter the 8-digit hex serial.",
+                    "The serial could not be read from the prefix. Run ids.cmd or vol C: on Windows (or wine cmd /c ids.cmd) and enter the 8-digit hex serial.",
                 )
                 .color(theme::MUTED),
             );

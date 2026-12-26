@@ -864,7 +864,7 @@ fn native_linux_plan_verify_data_runs_server_directly_without_wine() {
 }
 
 #[test]
-fn native_linux_missing_windows_serial_is_not_fabricated_and_warns() {
+fn native_linux_invalid_windows_serial_is_not_replaced_and_warns() {
     let tmp = tempfile::tempdir().unwrap();
     let prefix = tmp.path().join("pfx");
     make_prefix(&prefix);
@@ -875,6 +875,14 @@ fn native_linux_missing_windows_serial_is_not_fabricated_and_warns() {
     write_prefix_auth(&prefix, "player", Some("00112233-4455-6677-8899-aabbccddeeff"), None, true);
 
     let env = host(tmp.path());
+    // No .windows-serial: Wine's default for C:.
+    let (auth, summary) =
+        resolve_linux_auth_in(&env, None, &d2r, None, None, None, None, None, None, None).unwrap();
+    assert_eq!(auth.volume_serial.as_deref(), Some("43000000"));
+    assert_eq!(summary.volume_serial, AuthValueSource::Prefix);
+    assert!(native_auth_warnings(&summary).is_empty());
+
+    fs::write(prefix.join("drive_c/.windows-serial"), "not a serial\n").unwrap();
     let (auth, summary) =
         resolve_linux_auth_in(&env, None, &d2r, None, None, None, None, None, None, None).unwrap();
     assert!(auth.cookie_path.is_some());
@@ -1227,6 +1235,9 @@ fn sign_in_info_in_reports_missing_cookie_or_missing_credentials_without_leaking
     let no_serial_pfx = tmp.path().join("no-serial-pfx");
     make_prefix(&no_serial_pfx);
     write_prefix_auth(&no_serial_pfx, "player", Some(fixture_guid), None, true);
+    let default_serial = sign_in_info_in(&HostEnv::default(), &make_req(&no_serial_pfx), 1_800_000_000).unwrap();
+    assert_eq!(default_serial.verdict, SignInVerdict::Valid);
+    fs::write(no_serial_pfx.join("drive_c/.windows-serial"), "not a serial\n").unwrap();
     let no_serial = sign_in_info_in(&HostEnv::default(), &make_req(&no_serial_pfx), 1_800_000_000).unwrap();
     assert_eq!(no_serial.verdict, SignInVerdict::Missing);
     assert!(no_serial.message.contains("volume serial"), "{}", no_serial.message);
@@ -1235,6 +1246,7 @@ fn sign_in_info_in_reports_missing_cookie_or_missing_credentials_without_leaking
     let neither_pfx = tmp.path().join("neither-pfx");
     make_prefix(&neither_pfx);
     write_prefix_auth(&neither_pfx, "player", None, None, true);
+    fs::write(neither_pfx.join("drive_c/.windows-serial"), "not a serial\n").unwrap();
     let neither = sign_in_info_in(&HostEnv::default(), &make_req(&neither_pfx), 1_800_000_000).unwrap();
     assert_eq!(neither.verdict, SignInVerdict::Missing);
     assert!(neither.message.contains("MachineGuid") && neither.message.contains("volume serial"), "{}", neither.message);
