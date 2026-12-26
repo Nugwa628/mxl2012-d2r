@@ -2,6 +2,11 @@
 
 Versions of the launcher, the command line and the standalone game server, which share one version number.
 
+## 1.1.6
+
+- Linux: Play no longer asks for the drive serial when the Wine prefix has no `.windows-serial` file. The launcher then uses
+  the number Wine itself reports. It still asks when that file is not valid or drive C: is on a file system of its own.
+
 ## 1.1.5
 
 - After a crash, a hang or a killed game, the main window asks "The game crashed. Create a report?". Play stays free. The

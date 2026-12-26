@@ -125,11 +125,11 @@ fn assert_files(fx: &Fx, release: &Release) {
 fn version_prints_the_brand_and_json() {
     let fx = Fx::new("version");
     let out = fx.ok(&["version"]);
-    assert_eq!(env!("CARGO_PKG_VERSION"), "1.1.5");
-    assert!(out.stdout.starts_with("Example Mod Launcher 1.1.5"), "{}", out.stdout);
+    assert_eq!(env!("CARGO_PKG_VERSION"), "1.1.6");
+    assert!(out.stdout.starts_with("Example Mod Launcher 1.1.6"), "{}", out.stdout);
     let json = fx.json(&["version"]);
     assert_eq!(json["product_id"], PRODUCT);
-    assert_eq!(json["launcher_version"], "1.1.5");
+    assert_eq!(json["launcher_version"], "1.1.6");
 }
 
 #[test]
