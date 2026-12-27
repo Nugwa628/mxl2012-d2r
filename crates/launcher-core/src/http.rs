@@ -221,11 +221,16 @@ impl Read for UploadBody {
     }
 }
 
+/// Plain HTTP to 127.0.0.1 itself, which only tests use; a user name could hide another host behind that address.
+pub(crate) fn is_plain_local(url: &Url) -> bool {
+    url.scheme() == "http" && url.host_str() == Some("127.0.0.1") && url.username().is_empty() && url.password().is_none()
+}
+
 /// `key` as the bearer token, which proxies leave out of their logs; HTTPS only, except to this PC, and no redirects.
 fn private_request<B>(request: ureq::RequestBuilder<B>, url: &str, key: &str) -> ureq::RequestBuilder<B> {
     request
         .config()
-        .https_only(!url.starts_with("http://127.0.0.1:"))
+        .https_only(!Url::parse(url).is_ok_and(|url| is_plain_local(&url)))
         .max_redirects(0)
         .max_redirects_will_error(false)
         .timeout_send_body(Some(UPLOAD_TIMEOUT))
@@ -442,4 +447,39 @@ fn copy_local(
         (part.dir.open_part(part.name, false)?, 0)
     };
     pump(source, &mut file, start, interrupted, progress, ReadSide::Local, url)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_http_is_for_this_pc_only() {
+        let local = |url: &str| is_plain_local(&Url::parse(url).unwrap());
+        assert!(local("http://127.0.0.1/reports/") && local("http://127.0.0.1:8080/reports/"));
+        for url in [
+            "http://127.0.0.1:x@attacker.invalid/",
+            "http://127.0.0.1@attacker.invalid/",
+            "http://127.0.0.1.attacker.invalid/",
+            "http://localhost/",
+            "https://127.0.0.1/",
+        ] {
+            assert!(!local(url), "{url}");
+        }
+        let mut named = Url::parse("http://127.0.0.1/").unwrap();
+        named.set_username("somebody").unwrap();
+        assert!(!is_plain_local(&named));
+    }
+
+    #[test]
+    fn a_disguised_address_is_refused_before_anything_is_sent() {
+        let http = Http::new("Example").unwrap();
+        let url = "http://127.0.0.1:x@attacker.invalid/";
+        for error in [
+            http.upload(url, "key", vec![1], &Cancel::new(), &mut |_, _| {}).unwrap_err(),
+            http.delete(url, "key").unwrap_err(),
+        ] {
+            assert!(error.to_string().contains("https"), "{error}");
+        }
+    }
 }

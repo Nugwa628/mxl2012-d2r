@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -144,7 +144,10 @@ fn open_logs(data_dir: &Path) -> Result<Dir> {
 
 /// The file names of the zip and its note; only a zip directly in the logs folder is a report.
 fn names(logs: &Dir, report: &Path) -> Result<(String, String)> {
-    let name = report.file_name().and_then(|n| n.to_str()).filter(|_| report.parent() == Some(logs.path()));
+    let walks_up = report.components().any(|c| c == Component::ParentDir);
+    let folder = report.parent().and_then(|p| p.canonicalize().ok());
+    let inside = !walks_up && folder.as_deref() == Some(logs.path());
+    let name = report.file_name().and_then(|n| n.to_str()).filter(|_| inside);
     match name.and_then(|name| Some((name, name.strip_suffix(".zip")?))) {
         Some((name, stem)) => Ok((name.to_string(), format!("{stem}{NOTE_SUFFIX}"))),
         None => Err(Error::Refused(format!("{} is not a report", report.display()))),
@@ -160,7 +163,7 @@ fn read_note(logs: &Dir, name: &str) -> Option<Note> {
 }
 
 fn write_note(logs: &Dir, name: &str, note: &Note) -> Result<()> {
-    logs.write_atomic(name, &serde_json::to_vec(note)?)
+    logs.write_atomic_private(name, &serde_json::to_vec(note)?)
 }
 
 fn is_key(key: &str) -> bool {

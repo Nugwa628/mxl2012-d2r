@@ -661,6 +661,8 @@ pub enum Msg {
     },
     /// The worker finished one command (silent or not).
     Idle,
+    /// The report thread finished its command.
+    ReportIdle,
 }
 
 type Emit<'a> = &'a (dyn Fn(Msg) + Send + Sync);
@@ -841,8 +843,23 @@ fn run_command(
     })
 }
 
+/// Runs a report command and always ends with its news, also when the courier panics.
 fn execute_courier(courier: &dyn Courier, cmd: Command, cancel: &Cancel, emit: Emit) {
-    let news = match cmd {
+    const CRASHED: &str = "Internal error: the operation crashed.";
+    let crashed = match &cmd {
+        Command::SendReport(path) => ReportNews::SendFailed(path.clone(), CRASHED.into()),
+        Command::DeleteReport(path) => ReportNews::DeleteFailed(path.clone(), CRASHED.into()),
+        _ => return,
+    };
+    let news = catch_unwind(AssertUnwindSafe(|| courier_news(courier, cmd, cancel, emit)));
+    emit(Msg::Report(news.ok().flatten().unwrap_or(crashed)));
+    if catch_unwind(AssertUnwindSafe(|| refresh_sent_reports(courier, emit))).is_err() {
+        emit(Msg::Notice(format!("Cannot list the sent reports. {CRASHED}")));
+    }
+}
+
+fn courier_news(courier: &dyn Courier, cmd: Command, cancel: &Cancel, emit: Emit) -> Option<ReportNews> {
+    Some(match cmd {
         Command::SendReport(path) => {
             let mut progress = |done, total| emit(Msg::Report(ReportNews::Progress { done, total }));
             match courier.send(&path, cancel, &mut progress) {
@@ -855,10 +872,8 @@ fn execute_courier(courier: &dyn Courier, cmd: Command, cancel: &Cancel, emit: E
             Ok(deleted) => ReportNews::Deleted(path, deleted),
             Err(e) => ReportNews::DeleteFailed(path, send::problem_text(&e)),
         },
-        _ => return,
-    };
-    emit(Msg::Report(news));
-    refresh_sent_reports(courier, emit);
+        _ => return None,
+    })
 }
 
 fn execute_silent(runner: &dyn SilentRunner, cmd: Command, emit: Emit) {
@@ -926,6 +941,7 @@ pub struct Worker {
     msgs: Receiver<Msg>,
     current: Option<Cancel>,
     in_flight: usize,
+    reports_in_flight: usize,
     repaint: RepaintHook,
     thread: Option<JoinHandle<()>>,
     silent_thread: Option<JoinHandle<()>>,
@@ -1008,6 +1024,7 @@ impl Worker {
             msgs,
             current: None,
             in_flight: 0,
+            reports_in_flight: 0,
             repaint,
             thread: Some(thread),
             silent_thread,
@@ -1032,12 +1049,12 @@ impl Worker {
                 wake();
             }
         };
-        self.in_flight += 1;
+        self.reports_in_flight += 1;
         std::thread::Builder::new()
             .name("launcher-report".into())
             .spawn(move || {
                 execute_courier(courier.as_ref(), cmd, &cancel, &emit);
-                emit(Msg::Idle);
+                emit(Msg::ReportIdle);
             })
             .expect("spawn the launcher report thread");
     }
@@ -1076,6 +1093,12 @@ impl Worker {
         }
     }
 
+    /// Report commands under way; they are not part of [`Worker::in_flight`], so the game is still polled meanwhile.
+    #[cfg(test)]
+    pub fn reports_in_flight(&self) -> usize {
+        self.reports_in_flight
+    }
+
     /// Commands sent whose `Msg::Idle` has not been received yet.
     pub fn in_flight(&self) -> usize {
         self.in_flight
@@ -1099,8 +1122,10 @@ impl Worker {
     }
 
     fn seen(&mut self, msg: &Msg) {
-        if matches!(msg, Msg::Idle) {
-            self.in_flight = self.in_flight.saturating_sub(1);
+        match msg {
+            Msg::Idle => self.in_flight = self.in_flight.saturating_sub(1),
+            Msg::ReportIdle => self.reports_in_flight = self.reports_in_flight.saturating_sub(1),
+            _ => {}
         }
     }
 }
@@ -1162,6 +1187,8 @@ pub(crate) mod fake {
         /// The next upload waits for this or for its cancel.
         pub send_gate: Option<Receiver<()>>,
         pub send_problem: Option<Error>,
+        /// The next upload or deletion panics.
+        pub courier_panics: bool,
         pub block_install: bool,
         pub game_end: Option<GameEnd>,
         pub install_cancelled: bool,
@@ -1172,8 +1199,16 @@ pub(crate) mod fake {
         state: Arc<Mutex<FakeState>>,
     }
 
+    impl FakeCourier {
+        fn panic_when_told(&self) {
+            let told = std::mem::take(&mut self.state.lock().unwrap().courier_panics);
+            assert!(!told, "a test makes the courier panic");
+        }
+    }
+
     impl Courier for FakeCourier {
         fn send(&self, report: &Path, cancel: &Cancel, progress: &mut dyn FnMut(u64, u64)) -> Result<SentReport> {
+            self.panic_when_told();
             progress(1, 2);
             let gate = self.state.lock().unwrap().send_gate.take();
             while gate.as_ref().is_some_and(|g| g.recv_timeout(Duration::from_millis(5)) == Err(RecvTimeoutError::Timeout)) {
@@ -1189,6 +1224,7 @@ pub(crate) mod fake {
         }
 
         fn delete(&self, report: &Path) -> Result<Deleted> {
+            self.panic_when_told();
             let mut s = self.state.lock().unwrap();
             if let Some(e) = s.send_problem.take() {
                 return Err(e);
@@ -1278,6 +1314,7 @@ pub(crate) mod fake {
             sent: Vec::new(),
             send_gate: None,
             send_problem: None,
+            courier_panics: false,
             block_install: false,
             game_end: None,
             install_cancelled: false,

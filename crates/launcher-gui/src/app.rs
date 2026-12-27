@@ -926,7 +926,7 @@ impl LauncherApp {
             }
             Msg::Report(news) => m.report_news(news),
             Msg::Finished { op, outcome } => self.finished(op, outcome),
-            Msg::Idle => {}
+            Msg::Idle | Msg::ReportIdle => {}
         }
     }
 
@@ -1220,6 +1220,7 @@ impl UiApp for LauncherApp {
         self.model.is_busy()
             || self.model.starting.is_some()
             || self.worker.in_flight() > 0
+            || self.model.report_task.is_some()
             || self.node_supervisor.is_active()
     }
 
@@ -1322,7 +1323,7 @@ mod tests {
 
         /// Wait (blocking on the channel, no polling) until every submitted command is answered.
         fn settle(&mut self) {
-            while self.app.worker.in_flight() > 0 {
+            while self.app.worker.in_flight() + self.app.worker.reports_in_flight() > 0 {
                 let msg = self
                     .app
                     .worker
@@ -3185,6 +3186,51 @@ mod tests {
         h.settle();
         assert_eq!(h.m().report_task, None);
         assert_eq!(h.m().report_notice.as_ref().map(|(p, _, tone)| (p, *tone)), Some((&path, Tone::Warn)));
+    }
+
+    #[test]
+    fn the_game_is_polled_while_a_report_is_on_its_way() {
+        let mut h = Harness::new();
+        h.app.model.brand.links.report_upload = "https://example.invalid/reports/".into();
+        let path = h.state.lock().unwrap().report.path.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        h.state.lock().unwrap().send_gate = Some(rx);
+        assert!(!h.app.is_busy());
+        h.app.apply(Action::SendReport(path));
+        assert_eq!((h.app.worker.in_flight(), h.app.worker.reports_in_flight()), (0, 1));
+        assert!(h.app.is_busy(), "the progress bar needs frequent repaints");
+
+        h.state.lock().unwrap().status.game_running = true;
+        h.app.tick(Instant::now() + Duration::from_secs(4));
+        assert_eq!(h.app.worker.in_flight(), 1, "the poll was sent");
+        while h.app.worker.in_flight() > 0 {
+            let msg = h.app.worker.recv_timeout(Duration::from_secs(10)).expect("the poll must not wait for the upload");
+            h.app.handle(msg);
+        }
+        assert!(h.m().status.as_ref().unwrap().game_running);
+        assert!(matches!(h.m().report_task, Some(ReportTask::Sending { .. })), "still uploading");
+        tx.send(()).unwrap();
+        h.settle();
+        assert!(h.m().sent_reports.len() == 1 && !h.app.is_busy());
+    }
+
+    #[test]
+    fn a_crash_while_sending_or_deleting_is_shown_and_can_be_tried_again() {
+        let mut h = Harness::new();
+        h.app.model.brand.links.report_upload = "https://example.invalid/reports/".into();
+        let path = h.state.lock().unwrap().report.path.clone();
+        h.state.lock().unwrap().courier_panics = true;
+        h.act(Action::SendReport(path.clone()));
+        assert!(h.m().report_task.is_none() && h.log_has("The report was not sent. Internal error"));
+        h.act(Action::SendReport(path.clone()));
+        assert!(h.m().sent_report(&path).is_some());
+
+        h.state.lock().unwrap().courier_panics = true;
+        h.act(Action::DeleteReport(path.clone()));
+        assert!(h.m().report_task.is_none() && h.log_has("The report was not deleted. Internal error"));
+        assert!(h.m().sent_report(&path).is_some());
+        h.act(Action::DeleteReport(path));
+        assert!(h.m().sent_reports.is_empty());
     }
 
     #[test]

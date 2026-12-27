@@ -370,7 +370,7 @@ fn check_report_channel(link: &str) -> Result<()> {
 fn check_report_upload(link: &str) -> Result<()> {
     let bad = |why: &str| Err(Error::Brand(format!("links.reportUpload {why}")));
     let url = url::Url::parse(link).map_err(|e| Error::Brand(format!("links.reportUpload: {e}")))?;
-    let secure = url.scheme() == "https" || (url.scheme() == "http" && url.host_str() == Some("127.0.0.1"));
+    let secure = url.scheme() == "https" || crate::http::is_plain_local(&url);
     if !secure || !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.fragment().is_some() {
         return bad("must be a plain https:// address");
     }

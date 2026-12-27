@@ -198,6 +198,40 @@ fn only_reports_of_the_right_size_and_place_are_sent() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn a_data_folder_behind_a_link_works_and_the_way_up_is_refused() {
+    let mut s = Setup::new(b"zip");
+    let link = s._tmp.path().join("link");
+    std::os::unix::fs::symlink(&s.data, &link).unwrap();
+    (s.data, s.zip) = (link.clone(), link.join("logs/EX-report-20261227-101500.zip"));
+    let server = serve(vec![taken(), answer("200 OK", "{}")]);
+    let sent = s.send(&server.url).unwrap();
+    assert_eq!(send::sent_reports(&s.data).unwrap(), [SentReport { at: send::sent_reports(&s.data).unwrap()[0].at, ..sent }]);
+    assert_eq!(send::delete(&http(), &server.url, &s.data, &s.zip).unwrap(), Deleted::Done);
+    for path in ["logs/../logs/EX-report-20261227-101500.zip", "../link/logs/EX-report-20261227-101500.zip"] {
+        assert!(link.join(path).exists());
+        let result = send::send(&http(), "http://127.0.0.1:1/", &s.data, &link.join(path), &Cancel::new(), &mut |_, _| {});
+        assert!(matches!(result, Err(Error::Refused(_))), "{path}: {result:?}");
+        assert!(matches!(send::delete(&http(), "http://127.0.0.1:1/", &s.data, &link.join(path)), Err(Error::Refused(_))));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_note_with_the_key_is_for_the_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let s = Setup::new(b"zip");
+    let note = s.data.join("logs/EX-report-20261227-101500.sent.json");
+    let mode = || fs::metadata(&note).unwrap().permissions().mode() & 0o777;
+    s.send("http://127.0.0.1:1/").unwrap_err();
+    assert_eq!(mode(), 0o600, "before the first answer");
+    fs::set_permissions(&note, fs::Permissions::from_mode(0o644)).unwrap();
+    s.send(&serve(vec![taken()]).url).unwrap();
+    assert_eq!(mode(), 0o600, "an older, open note is replaced");
+}
+
 #[test]
 fn codes_are_listed_for_30_days_newest_first() {
     let s = Setup::new(b"zip");

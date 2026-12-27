@@ -63,6 +63,8 @@ enum Kind {
 enum Open {
     Read,
     CreateNew,
+    /// Like `CreateNew`, readable by the owner only (mode 0600 on Unix).
+    CreatePrivate,
     Part { append: bool },
 }
 
@@ -289,13 +291,22 @@ impl Dir {
 
     /// [`Dir::write_atomic`] with a writer callback for content that is streamed; the callback gets the open temp file.
     pub fn write_atomic_with(&self, name: &str, fill: impl FnOnce(&mut File) -> Result<()>) -> Result<()> {
+        self.replace(name, Open::CreateNew, fill)
+    }
+
+    /// [`Dir::write_atomic`] for a secret: the file is never readable by other users, not even as a temp file.
+    pub fn write_atomic_private(&self, name: &str, bytes: &[u8]) -> Result<()> {
+        self.replace(name, Open::CreatePrivate, |file| file.write_all(bytes).map_err(Into::into))
+    }
+
+    fn replace(&self, name: &str, how: Open, fill: impl FnOnce(&mut File) -> Result<()>) -> Result<()> {
         let target = leaf(name)?;
         match self.kind(target)? {
             Some(Kind::Link) => return Err(link_error(name)),
             Some(Kind::Dir) => return Err(Error::Refused(format!("{name} is a folder"))),
             _ => {}
         }
-        let (temp, mut file) = self.create_temp(name)?;
+        let (temp, mut file) = self.create_temp(name, how)?;
         let result = (|| -> Result<()> {
             fill(&mut file)?;
             file.flush()?;
@@ -312,10 +323,10 @@ impl Dir {
         Ok(())
     }
 
-    fn create_temp(&self, name: &str) -> Result<(OsString, File)> {
+    fn create_temp(&self, name: &str, how: Open) -> Result<(OsString, File)> {
         for _ in 0..NAME_ATTEMPTS {
             let temp = OsString::from(format!(".{name}.{}.tmp", random_token()));
-            match self.open_file(&temp, Open::CreateNew) {
+            match self.open_file(&temp, how) {
                 Ok(file) => return Ok((temp, file)),
                 Err(Error::Io(e)) if e.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(e) => return Err(e),
