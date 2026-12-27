@@ -45,9 +45,19 @@ silent fallback.
 
 ### Online realm (optional)
 
-Two optional fields belong to the crash report: `links.reportChannel` is an `https://` page where players pass a report on
+Three optional fields belong to the crash report: `links.reportChannel` is an `https://` page where players pass a report on
 (a chat invite, never a webhook; without it the button is hidden), and `reportBase` is the first part of the file name
 (`<archiveBase>-report` by default). A launcher up to 1.1.4 refuses a brand file with these fields.
+
+`links.reportUpload` is the `https://` address, ending in `/`, that the Send button uploads a report to; without it there is
+no such button. It is the brand's own service, never a chat webhook, because everybody can read it in the launcher. A
+launcher up to 1.1.6 refuses a brand file with this field. The requests, both with `Authorization: Bearer <32 hex>`, a
+random key per report:
+
+| Request | Answer |
+| --- | --- |
+| `POST <reportUpload>` with the zip | `201` or, for a repeated upload, `200` with `{"code": "..."}` (4-32 of `A-Z`, `0-9`, `-`) |
+| `DELETE <reportUpload><code>` | `200` deleted, `202` being deleted, `404` unknown |
 
 A brand may add a `realm` section; without it Play is offline only and no realm control is shown.
 

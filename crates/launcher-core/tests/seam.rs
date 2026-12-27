@@ -55,6 +55,28 @@ fn minimal_brand_gets_defaults() {
 }
 
 #[test]
+fn a_report_upload_address_is_optional_and_must_be_our_own_https_service() {
+    let old = brand_with(|_| {}).unwrap();
+    assert!(old.links.report_upload.is_empty() && !serde_json::to_string(&old).unwrap().contains("reportUpload"));
+    let set = |link: &str| brand_with(|v| v["links"]["reportUpload"] = json!(link));
+    for link in ["https://dl.example.invalid/reports/", "http://127.0.0.1:8080/reports/"] {
+        assert_eq!(set(link).unwrap().links.report_upload, link);
+    }
+    for link in [
+        "http://dl.example.invalid/reports/",
+        "http://localhost/reports/",
+        "https://dl.example.invalid/reports",
+        "https://user:pw@dl.example.invalid/",
+        "https://dl.example.invalid/?a=/",
+        "https://chat.example.invalid/api/webhooks/1/x/",
+        "ftp://dl.example.invalid/",
+        "reports/",
+    ] {
+        assert_brand_err(set(link), "reportUpload");
+    }
+}
+
+#[test]
 fn a_report_channel_is_optional_and_must_be_an_open_page() {
     let old = example_brand();
     assert!(old.links.report_channel.is_empty());

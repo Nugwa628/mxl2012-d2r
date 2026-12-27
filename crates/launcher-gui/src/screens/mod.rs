@@ -15,7 +15,7 @@ pub use dialogs::{
 };
 pub use model::{
     describe_copy, format_bytes, format_stamp, Action, Dialog, HostUiState, LogLine, Model,
-    PendingAfterDrain, Progress, Tab, LOG_CAPACITY,
+    PendingAfterDrain, Progress, ReportTask, Tab, LOG_CAPACITY,
 };
 
 use egui::{Frame, RichText, Ui};

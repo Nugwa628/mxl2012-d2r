@@ -21,7 +21,7 @@ use node_supervisor::{
 };
 
 use crate::assets::{self, BrandTextures, EmbeddedBrandAssets};
-use crate::screens::{self, Action, Dialog, Model, PendingAfterDrain, Progress, Tab};
+use crate::screens::{self, Action, Dialog, Model, PendingAfterDrain, Progress, ReportTask, Tab};
 use crate::theme::{self, Tone};
 use crate::worker::{self, Backend, Command, Done, Msg, Op, Outcome, RealBackend, Worker};
 use crate::UiApp;
@@ -659,6 +659,22 @@ impl LauncherApp {
             Action::ShowReport(file) => {
                 self.start(Command::ShowFile(file));
             }
+            Action::SendReport(path) => {
+                if self.model.report_task.is_none() && !self.model.brand.links.report_upload.is_empty() {
+                    let progress = Progress::default();
+                    self.model.report_notice = None;
+                    self.model.report_task = Some(ReportTask::Sending { path: path.clone(), progress });
+                    self.worker.submit(Command::SendReport(path));
+                }
+            }
+            Action::StopReport => self.worker.stop_report(),
+            Action::DeleteReport(path) => {
+                if self.model.report_task.is_none() && !self.model.brand.links.report_upload.is_empty() {
+                    self.model.report_notice = None;
+                    self.model.report_task = Some(ReportTask::Deleting(path.clone()));
+                    self.worker.submit(Command::DeleteReport(path));
+                }
+            }
             Action::SetSite(site) => {
                 self.save_settings(|s| s.site = Some(site));
             }
@@ -908,13 +924,15 @@ impl LauncherApp {
                 m.push_log(Tone::Error, text.clone());
                 m.last_action_error = Some(text);
             }
+            Msg::Report(news) => m.report_news(news),
             Msg::Finished { op, outcome } => self.finished(op, outcome),
             Msg::Idle => {}
         }
     }
 
     fn close_after_play(&mut self) {
-        if self.model.settings.close_after_play && !self.node_supervisor.is_active() {
+        let sending = self.model.report_task.is_some();
+        if self.model.settings.close_after_play && !sending && !self.node_supervisor.is_active() {
             self.model.wants_close = true;
         }
     }
@@ -1252,6 +1270,8 @@ mod tests {
 
     use launcher_core::auth::{AuthValueSource, LinuxAuthSummary};
     use launcher_core::types::*;
+
+    use launcher_core::error::Error;
 
     use super::*;
     use crate::screens::LOG_CAPACITY;
@@ -3120,6 +3140,51 @@ mod tests {
         let (text, tone) = h.m().diagnostics_status.clone().unwrap();
         assert!(tone == Tone::Error && text.contains("Creating the report failed:"), "{text}");
         assert!(h.m().crash_question && h.m().dialog.is_none());
+    }
+
+    #[test]
+    fn a_report_is_sent_while_play_stays_free_and_can_be_stopped_and_deleted() {
+        let mut h = Harness::new();
+        let path = h.state.lock().unwrap().report.path.clone();
+        h.act(Action::SendReport(path.clone()));
+        assert!(h.m().report_task.is_none() && h.m().sent_reports.is_empty(), "no upload address, nothing is sent");
+
+        h.app.model.brand.links.report_upload = "https://example.invalid/reports/".into();
+        h.app.model.settings.close_after_play = true;
+        let (tx, rx) = std::sync::mpsc::channel();
+        h.state.lock().unwrap().send_gate = Some(rx);
+        h.app.apply(Action::SendReport(path.clone()));
+        h.app.apply(Action::SendReport(path.clone()));
+        h.app.apply(Action::DeleteReport(path.clone()));
+        assert!(matches!(h.m().report_task, Some(ReportTask::Sending { .. })));
+        assert_eq!((h.m().busy, h.m().play_blocked()), (None, None));
+        h.app.apply(Action::Play);
+        while !h.called("play") || h.m().busy.is_some() {
+            let msg = h.app.worker.recv_timeout(Duration::from_secs(10)).expect("Play must not wait for the upload");
+            h.app.handle(msg);
+        }
+        h.app.close_after_play();
+        assert!(!h.m().wants_close, "closing would break the upload off");
+        tx.send(()).unwrap();
+        h.settle();
+        assert_eq!(h.m().report_task, None);
+        assert_eq!(h.m().sent_report(&path).map(|r| r.code.as_str()), Some("EX-7KQ4-M2XD"));
+        assert_eq!(h.m().sent_reports.len(), 1);
+        assert!(h.log_has("EX-7KQ4-M2XD"));
+
+        h.state.lock().unwrap().send_problem = Some(Error::Http { status: 0, url: String::new(), message: String::new() });
+        h.act(Action::DeleteReport(path.clone()));
+        assert!(h.m().sent_report(&path).is_some() && h.log_has("The report was not deleted. The server could not be reached."));
+        h.act(Action::DeleteReport(path.clone()));
+        assert!(h.m().sent_reports.is_empty() && h.log_has("being deleted from our Discord"));
+
+        let (_tx, rx) = std::sync::mpsc::channel();
+        h.state.lock().unwrap().send_gate = Some(rx);
+        h.app.apply(Action::SendReport(path.clone()));
+        h.app.apply(Action::StopReport);
+        h.settle();
+        assert_eq!(h.m().report_task, None);
+        assert_eq!(h.m().report_notice.as_ref().map(|(p, _, tone)| (p, *tone)), Some((&path, Tone::Warn)));
     }
 
     #[test]

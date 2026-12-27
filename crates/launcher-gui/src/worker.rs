@@ -13,7 +13,9 @@ use launcher_core::datadir;
 use launcher_core::error::{Error, Result};
 use launcher_core::events::{Cancel, Event, Sink};
 use launcher_core::game_end::GameEnd;
+use launcher_core::http::Http;
 use launcher_core::report::CrashReport;
+use launcher_core::send::{self, Deleted, SentReport};
 use launcher_core::ops::{self, Launcher};
 use launcher_core::platform::{self, Platform};
 use launcher_core::types::{
@@ -39,6 +41,33 @@ pub trait SilentRunner: Send + Sync {
         datadir::client_settings_dir()
     }
     fn data_dir(&self) -> PathBuf;
+}
+
+/// Sends reports and takes them back on a thread of its own, so Play stays free during an upload.
+pub trait Courier: Send + Sync {
+    fn send(&self, report: &Path, cancel: &Cancel, progress: &mut dyn FnMut(u64, u64)) -> Result<SentReport>;
+    fn delete(&self, report: &Path) -> Result<Deleted>;
+    fn sent(&self) -> Result<Vec<SentReport>>;
+}
+
+struct RealCourier {
+    user_agent: String,
+    upload: String,
+    data_dir: PathBuf,
+}
+
+impl Courier for RealCourier {
+    fn send(&self, report: &Path, cancel: &Cancel, progress: &mut dyn FnMut(u64, u64)) -> Result<SentReport> {
+        send::send(&Http::new(&self.user_agent)?, &self.upload, &self.data_dir, report, cancel, progress)
+    }
+
+    fn delete(&self, report: &Path) -> Result<Deleted> {
+        send::delete(&Http::new(&self.user_agent)?, &self.upload, &self.data_dir, report)
+    }
+
+    fn sent(&self) -> Result<Vec<SentReport>> {
+        send::sent_reports(&self.data_dir)
+    }
 }
 
 /// What the worker needs from `ops::Launcher`; tests plug in a fake.
@@ -81,6 +110,10 @@ pub trait Backend: Send {
     /// One zip with the cleaned logs of the last crash, or of the newest run.
     fn create_report(&self, player_text: &str, about_crash: bool) -> Result<CrashReport>;
     fn silent_runner(&self) -> Option<Arc<dyn SilentRunner>> {
+        None
+    }
+    /// `None` when the brand has no upload address.
+    fn courier(&self) -> Option<Arc<dyn Courier>> {
         None
     }
     fn game_running(&self, install_dir: &Path) -> bool;
@@ -335,6 +368,17 @@ impl Backend for RealBackend {
         }))
     }
 
+    fn courier(&self) -> Option<Arc<dyn Courier>> {
+        let brand = self.launcher.brand();
+        (!brand.links.report_upload.is_empty()).then(|| {
+            Arc::new(RealCourier {
+                user_agent: brand.user_agent.clone(),
+                upload: brand.links.report_upload.clone(),
+                data_dir: self.data_dir.clone(),
+            }) as Arc<dyn Courier>
+        })
+    }
+
     fn create_report(&self, player_text: &str, about_crash: bool) -> Result<CrashReport> {
         self.launcher.create_report(player_text, about_crash)
     }
@@ -506,6 +550,8 @@ pub enum Command {
         player_text: String,
         about_crash: bool,
     },
+    SendReport(PathBuf),
+    DeleteReport(PathBuf),
 }
 
 impl Command {
@@ -532,7 +578,9 @@ impl Command {
             | Command::OpenFile(_)
             | Command::ShowFile(_)
             | Command::OpenLauncherLogs
-            | Command::OpenClientLogs => return None,
+            | Command::OpenClientLogs
+            | Command::SendReport(_)
+            | Command::DeleteReport(_) => return None,
         })
     }
 
@@ -578,6 +626,19 @@ pub enum Outcome {
     Failed(String),
 }
 
+/// News about a report on its way to or from the server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReportNews {
+    Progress { done: u64, total: u64 },
+    Sent(SentReport),
+    SendCancelled(PathBuf),
+    SendFailed(PathBuf, String),
+    Deleted(PathBuf, Deleted),
+    DeleteFailed(PathBuf, String),
+    /// Every report the server still has.
+    List(Vec<SentReport>),
+}
+
 /// Worker to UI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Msg {
@@ -593,6 +654,7 @@ pub enum Msg {
     GameEnded(GameEnd),
     /// A silent command failed.
     Notice(String),
+    Report(ReportNews),
     Finished {
         op: Op,
         outcome: Outcome,
@@ -628,6 +690,13 @@ fn refresh_status(backend: &dyn Backend, emit: Emit) {
     }
 }
 
+fn refresh_sent_reports(courier: &dyn Courier, emit: Emit) {
+    match courier.sent() {
+        Ok(sent) => emit(Msg::Report(ReportNews::List(sent))),
+        Err(e) => emit(Msg::Notice(format!("Cannot list the sent reports: {e}"))),
+    }
+}
+
 fn refresh_saves(backend: &dyn Backend, emit: Emit) {
     match backend.save_copies() {
         Ok(copies) => emit(Msg::SaveCopies(copies)),
@@ -656,6 +725,9 @@ fn run_command(
         Command::Refresh => {
             refresh_status(backend, emit);
             refresh_saves(backend, emit);
+            if let Some(courier) = backend.courier() {
+                refresh_sent_reports(courier.as_ref(), emit);
+            }
             Outcome::Done(Box::new(Done::Refreshed))
         }
         Command::PollGame(dir) => {
@@ -765,7 +837,28 @@ fn run_command(
             Err(Error::Cancelled) => Outcome::Cancelled,
             Err(e) => Outcome::Failed(e.to_string()),
         },
+        Command::SendReport(_) | Command::DeleteReport(_) => return None,
     })
+}
+
+fn execute_courier(courier: &dyn Courier, cmd: Command, cancel: &Cancel, emit: Emit) {
+    let news = match cmd {
+        Command::SendReport(path) => {
+            let mut progress = |done, total| emit(Msg::Report(ReportNews::Progress { done, total }));
+            match courier.send(&path, cancel, &mut progress) {
+                Ok(sent) => ReportNews::Sent(sent),
+                Err(Error::Cancelled) => ReportNews::SendCancelled(path),
+                Err(e) => ReportNews::SendFailed(path, send::problem_text(&e)),
+            }
+        }
+        Command::DeleteReport(path) => match courier.delete(&path) {
+            Ok(deleted) => ReportNews::Deleted(path, deleted),
+            Err(e) => ReportNews::DeleteFailed(path, send::problem_text(&e)),
+        },
+        _ => return,
+    };
+    emit(Msg::Report(news));
+    refresh_sent_reports(courier, emit);
 }
 
 fn execute_silent(runner: &dyn SilentRunner, cmd: Command, emit: Emit) {
@@ -827,6 +920,9 @@ type RepaintHook = Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>;
 pub struct Worker {
     jobs: Sender<Job>,
     silent_jobs: Option<Sender<SilentJob>>,
+    courier: Option<Arc<dyn Courier>>,
+    courier_cancel: Cancel,
+    msg_tx: Sender<Msg>,
     msgs: Receiver<Msg>,
     current: Option<Cancel>,
     in_flight: usize,
@@ -841,6 +937,8 @@ impl Worker {
         let (msg_tx, msgs) = mpsc::channel::<Msg>();
         let repaint: RepaintHook = Arc::new(Mutex::new(None));
         let silent_runner = backend.silent_runner();
+        let courier = backend.courier();
+        let courier_tx = msg_tx.clone();
 
         let (silent_jobs, silent_thread) = match silent_runner {
             Some(runner) => {
@@ -904,6 +1002,9 @@ impl Worker {
         Worker {
             jobs,
             silent_jobs,
+            courier,
+            courier_cancel: Cancel::new(),
+            msg_tx: courier_tx,
             msgs,
             current: None,
             in_flight: 0,
@@ -920,7 +1021,35 @@ impl Worker {
         }
     }
 
+    /// One report at a time: the UI offers the next one after this one's news.
+    fn submit_courier(&mut self, cmd: Command) {
+        let Some(courier) = self.courier.clone() else { return };
+        self.courier_cancel = Cancel::new();
+        let (cancel, tx, hook) = (self.courier_cancel.clone(), self.msg_tx.clone(), Arc::clone(&self.repaint));
+        let emit = move |msg: Msg| {
+            let _ = tx.send(msg);
+            if let Some(wake) = hook.lock().ok().and_then(|g| g.clone()) {
+                wake();
+            }
+        };
+        self.in_flight += 1;
+        std::thread::Builder::new()
+            .name("launcher-report".into())
+            .spawn(move || {
+                execute_courier(courier.as_ref(), cmd, &cancel, &emit);
+                emit(Msg::Idle);
+            })
+            .expect("spawn the launcher report thread");
+    }
+
+    pub fn stop_report(&self) {
+        self.courier_cancel.cancel();
+    }
+
     pub fn submit(&mut self, cmd: Command) {
+        if matches!(cmd, Command::SendReport(_) | Command::DeleteReport(_)) {
+            return self.submit_courier(cmd);
+        }
         if cmd.is_silent_shell() {
             if let Some(silent_jobs) = &self.silent_jobs {
                 self.in_flight += 1;
@@ -979,6 +1108,7 @@ impl Worker {
 impl Drop for Worker {
     fn drop(&mut self) {
         self.stop();
+        self.stop_report();
         let _ = self.jobs.send(Job::Shutdown);
         if let Some(silent_jobs) = &self.silent_jobs {
             let _ = silent_jobs.send(SilentJob::Shutdown);
@@ -1028,10 +1158,48 @@ pub(crate) mod fake {
         pub report_requests: Vec<(String, bool)>,
         pub shown_files: Vec<PathBuf>,
         pub report_gate: Option<Receiver<()>>,
+        pub sent: Vec<SentReport>,
+        /// The next upload waits for this or for its cancel.
+        pub send_gate: Option<Receiver<()>>,
+        pub send_problem: Option<Error>,
         pub block_install: bool,
         pub game_end: Option<GameEnd>,
         pub install_cancelled: bool,
         pub self_update_report: SelfUpdateReport,
+    }
+
+    struct FakeCourier {
+        state: Arc<Mutex<FakeState>>,
+    }
+
+    impl Courier for FakeCourier {
+        fn send(&self, report: &Path, cancel: &Cancel, progress: &mut dyn FnMut(u64, u64)) -> Result<SentReport> {
+            progress(1, 2);
+            let gate = self.state.lock().unwrap().send_gate.take();
+            while gate.as_ref().is_some_and(|g| g.recv_timeout(Duration::from_millis(5)) == Err(RecvTimeoutError::Timeout)) {
+                cancel.check()?;
+            }
+            let mut s = self.state.lock().unwrap();
+            if let Some(e) = s.send_problem.take() {
+                return Err(e);
+            }
+            let sent = SentReport { path: report.into(), code: "EX-7KQ4-M2XD".into(), at: std::time::SystemTime::now() };
+            s.sent.push(sent.clone());
+            Ok(sent)
+        }
+
+        fn delete(&self, report: &Path) -> Result<Deleted> {
+            let mut s = self.state.lock().unwrap();
+            if let Some(e) = s.send_problem.take() {
+                return Err(e);
+            }
+            s.sent.retain(|r| r.path != report);
+            Ok(Deleted::Soon)
+        }
+
+        fn sent(&self) -> Result<Vec<SentReport>> {
+            Ok(self.state.lock().unwrap().sent.clone())
+        }
     }
 
     pub struct FakeBackend {
@@ -1107,6 +1275,9 @@ pub(crate) mod fake {
             report_requests: Vec::new(),
             shown_files: Vec::new(),
             report_gate: None,
+            sent: Vec::new(),
+            send_gate: None,
+            send_problem: None,
             block_install: false,
             game_end: None,
             install_cancelled: false,
@@ -1411,6 +1582,10 @@ pub(crate) mod fake {
             Ok(report)
         }
 
+        fn courier(&self) -> Option<Arc<dyn Courier>> {
+            Some(Arc::new(FakeCourier { state: Arc::clone(&self.state) }))
+        }
+
         fn silent_runner(&self) -> Option<Arc<dyn SilentRunner>> {
             Some(Arc::new(FakeSilentRunner {
                 state: Arc::clone(&self.state),
@@ -1463,6 +1638,7 @@ mod tests {
                 Msg::Detection(_) => "detection",
                 Msg::Status(_) => "status",
                 Msg::SaveCopies(_) => "saves",
+                Msg::Report(ReportNews::List(_)) => "sent reports",
                 Msg::Finished {
                     op: Op::Refresh, ..
                 } => "finished",
@@ -1477,6 +1653,7 @@ mod tests {
                 "detection",
                 "status",
                 "saves",
+                "sent reports",
                 "finished",
                 "idle"
             ]

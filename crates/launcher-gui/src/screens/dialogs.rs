@@ -7,8 +7,9 @@ use egui::{
 
 use launcher_core::game_end::GameEnd;
 use launcher_core::report::{CrashReport, MAX_PLAYER_TEXT};
+use launcher_core::send::KEPT_DAYS;
 
-use super::{Action, Dialog, Model};
+use super::{Action, Dialog, Model, ReportTask};
 use crate::theme::{self, Tone};
 
 pub const RESTORE_TEXT: &str = "Your current saves will be copied first before restoring.";
@@ -29,7 +30,20 @@ pub const CRASH_QUESTION: &str = "The game crashed. Create a report?";
 pub const REPORT_TEXT_QUESTION: &str = "What were you doing when it happened?";
 pub const REPORT_PRIVACY_TEXT: &str = "The report is one zip file with the game's logs. Your user name, addresses, account \
     names and passwords are taken out. Nothing is sent: you decide who gets the file.";
+pub const REPORT_PRIVACY_SEND_TEXT: &str = "The report is one zip file with the game's logs. Your user name, addresses, \
+    account names and passwords are taken out. Nothing is sent until you press Send.";
 pub const REPORT_CHANNEL_TEXT: &str = "Drag this file into our Discord";
+pub const REPORT_CHANNEL_INSTEAD_TEXT: &str = "Or drag this file into our Discord yourself";
+
+/// What the player agrees to by pressing Send.
+pub fn send_consent_text() -> String {
+    format!(
+        "The file above is uploaded to our server and posted in a private Discord channel of the team. It holds the game's \
+         logs, your system and graphics card, and what you wrote. Names of your user, computer and accounts, addresses and \
+         passwords were taken out automatically, but something can slip through: press Open to check. Character names stay \
+         in. It is deleted after {KEPT_DAYS} days, or earlier if you press Delete."
+    )
+}
 
 /// What happened and what to do, or `None` after a normal exit.
 pub fn game_end_text(end: GameEnd, windows: bool) -> Option<String> {
@@ -195,7 +209,9 @@ fn report_modal(ctx: &egui::Context, title: &str, out: &mut Vec<Action>, add: im
 
 fn show_report_question(ctx: &egui::Context, m: &mut Model, out: &mut Vec<Action>) {
     report_modal(ctx, "Create a report", out, |ui, out| {
-        ui.label(RichText::new(REPORT_PRIVACY_TEXT).color(theme::PARCHMENT));
+        let can_send = !m.brand.links.report_upload.is_empty();
+        let text = if can_send { REPORT_PRIVACY_SEND_TEXT } else { REPORT_PRIVACY_TEXT };
+        ui.label(RichText::new(text).color(theme::PARCHMENT));
         ui.add_space(10.0);
         ui.label(RichText::new(format!("{REPORT_TEXT_QUESTION} (optional)")).color(theme::GOLD));
         ui.add(
@@ -217,6 +233,60 @@ fn show_report_question(ctx: &egui::Context, m: &mut Model, out: &mut Vec<Action
     });
 }
 
+/// The question, the progress or the result of sending this report.
+fn show_send(ui: &mut Ui, m: &Model, report: &CrashReport, out: &mut Vec<Action>) {
+    ui.separator();
+    ui.add_space(4.0);
+    let notice = m.report_notice.as_ref().filter(|(path, ..)| *path == report.path);
+    let mine = match &m.report_task {
+        Some(ReportTask::Sending { path, progress }) if *path == report.path => {
+            ui.label(RichText::new("Sending the report...").color(theme::PARCHMENT));
+            ui.horizontal(|ui| {
+                let bar = egui::ProgressBar::new(progress.fraction().unwrap_or(0.0)).desired_width(380.0).fill(theme::BRONZE);
+                ui.add(bar);
+                if ui.button("Cancel").clicked() {
+                    out.push(Action::StopReport);
+                }
+            });
+            true
+        }
+        Some(ReportTask::Deleting(path)) if *path == report.path => {
+            ui.label(RichText::new("Deleting the report...").color(theme::PARCHMENT));
+            true
+        }
+        _ => false,
+    };
+    if mine {
+        return;
+    }
+    if let Some((_, text, tone)) = notice {
+        ui.add(egui::Label::new(RichText::new(text).color(tone.color())).wrap());
+    }
+    let busy = m.report_task.is_some().then_some("another report is on its way");
+    if let Some(sent) = m.sent_report(&report.path) {
+        ui.label(RichText::new(format!("Sent. Your code: {}", sent.code)).color(theme::OK).size(16.0).strong());
+        let until = launcher_core::send::deleted_on(sent.at);
+        let text = format!(
+            "Tell us this code when you write to us about it. The report is deleted on {until}. The code stays in Settings \
+             until then."
+        );
+        ui.label(RichText::new(text).color(theme::MUTED));
+        if super::gated(ui, egui::Button::new("Delete this report"), busy, "Deleting") {
+            out.push(Action::DeleteReport(report.path.clone()));
+        }
+    } else {
+        if notice.is_none() {
+            let question = format!("Send this report to the {} team?", m.brand.display_name);
+            ui.label(RichText::new(question).color(theme::GOLD).strong());
+            ui.label(RichText::new(send_consent_text()).color(theme::PARCHMENT));
+        }
+        let label = if notice.is_some() { "Try again" } else { "Send" };
+        if notice.is_none_or(|(.., tone)| *tone != Tone::Ok) && super::gated(ui, theme::primary_button(label), busy, "Sending") {
+            out.push(Action::SendReport(report.path.clone()));
+        }
+    }
+}
+
 fn show_report(ctx: &egui::Context, m: &Model, report: &CrashReport, out: &mut Vec<Action>) {
     report_modal(ctx, "The report is ready", out, |ui, out| {
         let name = report.path.file_name().unwrap_or_default().to_string_lossy();
@@ -229,7 +299,7 @@ fn show_report(ctx: &egui::Context, m: &Model, report: &CrashReport, out: &mut V
         ui.label(RichText::new("What is in it:").color(theme::GOLD));
         ScrollArea::vertical()
             .id_salt("report_files")
-            .max_height(170.0)
+            .max_height(if m.brand.links.report_upload.is_empty() { 170.0 } else { 70.0 })
             .auto_shrink([false, true])
             .show(ui, |ui| {
                 for file in &report.files {
@@ -250,14 +320,23 @@ fn show_report(ctx: &egui::Context, m: &Model, report: &CrashReport, out: &mut V
                 out.push(Action::ShowReport(report.path.clone()));
             }
         });
+        if !m.brand.links.report_upload.is_empty() {
+            ui.add_space(6.0);
+            show_send(ui, m, report, out);
+        }
         let channel = &m.brand.links.report_channel;
-        if !channel.is_empty() {
+        if !channel.is_empty() && m.sent_report(&report.path).is_none() {
             ui.add_space(8.0);
             ui.separator();
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new(REPORT_CHANNEL_TEXT).color(theme::GOLD).strong());
-                if ui.add(theme::primary_button("Open Discord")).on_hover_text(channel).clicked() {
+                let (text, button) = if m.brand.links.report_upload.is_empty() {
+                    (RichText::new(REPORT_CHANNEL_TEXT).color(theme::GOLD).strong(), theme::primary_button("Open Discord"))
+                } else {
+                    (RichText::new(REPORT_CHANNEL_INSTEAD_TEXT).color(theme::MUTED), egui::Button::new("Open Discord"))
+                };
+                ui.label(text);
+                if ui.add(button).on_hover_text(channel).clicked() {
                     out.push(Action::OpenLink(channel.clone()));
                 }
             });
@@ -448,6 +527,50 @@ mod tests {
             click_dialog_button(&mut model, "Open Discord"),
             vec![Action::OpenLink("https://chat.example.invalid/x".into())]
         );
+    }
+
+    #[test]
+    fn send_is_offered_only_with_an_upload_address_and_follows_the_report() {
+        let mut model = Model::new(test_brand(), PathBuf::from("/data"), Instant::now());
+        let path = PathBuf::from("/data/logs/EX-report-20261225-101500.zip");
+        let report = CrashReport { path: path.clone(), size: 10, files: Vec::new(), left_out: Vec::new() };
+        model.dialog = Some(Dialog::ReportReady(report));
+        for label in ["Send", "Try again", "Delete this report"] {
+            assert!(find_dialog_button(&mut model, label).is_none(), "{label}");
+        }
+        model.dialog = Some(Dialog::ReportAsk);
+        assert!(find_dialog_button(&mut model, REPORT_PRIVACY_TEXT).is_some());
+
+        model.brand.links.report_upload = "https://example.invalid/reports/".into();
+        assert!(find_dialog_button(&mut model, REPORT_PRIVACY_SEND_TEXT).is_some());
+        let report = CrashReport { path: path.clone(), size: 10, files: Vec::new(), left_out: Vec::new() };
+        model.dialog = Some(Dialog::ReportReady(report));
+        assert!(find_dialog_button(&mut model, "Send this report to the Example Mod team?").is_some());
+        let consent = send_consent_text();
+        assert!(consent.contains("Character names stay in.") && consent.contains("after 30 days") && !consent.contains("  "));
+        assert!(find_dialog_button(&mut model, &consent).is_some());
+        assert_eq!(click_dialog_button(&mut model, "Send"), vec![Action::SendReport(path.clone())]);
+
+        let progress = crate::screens::Progress { done: 1, total: 2, ..Default::default() };
+        model.report_task = Some(ReportTask::Sending { path: path.clone(), progress });
+        assert_eq!(click_dialog_button(&mut model, "Cancel"), vec![Action::StopReport]);
+        assert!(find_dialog_button(&mut model, "Send").is_none());
+
+        model.report_news(crate::worker::ReportNews::SendFailed(path.clone(), "Too slow.".into()));
+        assert!(find_dialog_button(&mut model, "The report was not sent. Too slow.").is_some());
+        assert_eq!(click_dialog_button(&mut model, "Try again"), vec![Action::SendReport(path.clone())]);
+
+        model.report_notice = None;
+        let at = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_798_000_000);
+        model.sent_reports = vec![launcher_core::send::SentReport { path: path.clone(), code: "EX-AAAA".into(), at }];
+        assert!(find_dialog_button(&mut model, "Sent. Your code: EX-AAAA").is_some());
+        assert_eq!(click_dialog_button(&mut model, "Delete this report"), vec![Action::DeleteReport(path.clone())]);
+
+        model.report_task = Some(ReportTask::Deleting("/data/logs/other.zip".into()));
+        assert!(click_dialog_button(&mut model, "Delete this report").is_empty(), "one at a time");
+        model.report_news(crate::worker::ReportNews::Deleted(path, launcher_core::send::Deleted::Done));
+        assert!(find_dialog_button(&mut model, "The report was deleted.").is_some());
+        assert!(find_dialog_button(&mut model, "Send").is_none() && model.sent_reports.is_empty());
     }
 
     #[test]

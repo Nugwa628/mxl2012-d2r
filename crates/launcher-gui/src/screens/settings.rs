@@ -618,7 +618,31 @@ fn diagnostics_card(ui: &mut Ui, m: &Model, busy: Option<&str>, out: &mut Vec<Ac
             ui.add_space(4.0);
             ui.add(egui::Label::new(RichText::new(text).color(tone.color())).wrap());
         }
+        if !m.brand.links.report_upload.is_empty() {
+            sent_reports(ui, m, out);
+        }
     });
+}
+
+fn sent_reports(ui: &mut Ui, m: &Model, out: &mut Vec<Action>) {
+    if !m.sent_reports.is_empty() {
+        ui.add_space(6.0);
+        ui.label(RichText::new("Reports you sent, with the day they are deleted:").color(theme::TEXT));
+    }
+    let busy = m.report_task.is_some().then_some("another report is on its way");
+    for sent in &m.sent_reports {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(&sent.code).color(theme::PARCHMENT).monospace());
+            ui.label(RichText::new(launcher_core::send::deleted_on(sent.at)).color(theme::MUTED));
+            if gated(ui, egui::Button::new("Delete now"), busy, "Deleting") {
+                out.push(Action::DeleteReport(sent.path.clone()));
+            }
+        });
+    }
+    if let Some((_, text, tone)) = &m.report_notice {
+        ui.add_space(4.0);
+        ui.add(egui::Label::new(RichText::new(text).color(tone.color())).wrap());
+    }
 }
 
 fn about_card(ui: &mut Ui, m: &Model, out: &mut Vec<Action>) {
@@ -1173,6 +1197,22 @@ mod tests {
             click_settings_button(&mut model, "Open Folder"),
             vec![Action::OpenInstallFolder]
         );
+    }
+
+    #[test]
+    fn sent_reports_are_listed_with_their_code_and_can_be_deleted() {
+        let mut model = Model::new(test_brand(), PathBuf::from("/data"), Instant::now());
+        model.platform_is_windows = true;
+        model.status = Some(test_status(PathBuf::from("/install")));
+        model.sync_edits();
+        let at = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_798_000_000);
+        let path = PathBuf::from("/data/logs/EX-report-20261223-120000.zip");
+        model.sent_reports = vec![launcher_core::send::SentReport { path: path.clone(), code: "EX-7KQ4-M2XD".into(), at }];
+        assert!(!has_text(&render_settings(&mut model).0, "EX-7KQ4-M2XD"), "no upload address, no list");
+        model.brand.links.report_upload = "https://example.invalid/reports/".into();
+        let (texts, _) = render_settings(&mut model);
+        assert!(has_text(&texts, "EX-7KQ4-M2XD") && has_text(&texts, "2027-01-22"), "{texts:?}");
+        assert_eq!(click_settings_button(&mut model, "Delete now"), vec![Action::DeleteReport(path)]);
     }
 
     #[test]

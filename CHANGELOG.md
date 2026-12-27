@@ -2,6 +2,14 @@
 
 Versions of the launcher, the command line and the standalone game server, which share one version number.
 
+## Unreleased
+
+- New "Send" button when a crash report is ready. It uploads exactly the zip on disk to the brand's own server and shows a
+  code for it. Nothing is sent before the click, and Play stays free during the upload. "Try again" after a problem never
+  makes a second copy.
+- "Delete this report" takes it back. The codes of sent reports stay in Settings under "Diagnostics & Logs" for 30 days.
+- New optional brand field `links.reportUpload`, the upload address. Without it there is no Send button.
+
 ## 1.1.6
 
 - Linux: Play no longer asks for the drive serial when the Wine prefix has no `.windows-serial` file. The launcher then uses
