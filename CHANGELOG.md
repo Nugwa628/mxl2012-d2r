@@ -2,7 +2,7 @@
 
 Versions of the launcher, the command line and the standalone game server, which share one version number.
 
-## Unreleased
+## 1.1.7
 
 - New "Send" button when a crash report is ready. It uploads exactly the zip on disk to the brand's own server and shows a
   code for it. Nothing is sent before the click, and Play stays free during the upload. "Try again" after a problem never
