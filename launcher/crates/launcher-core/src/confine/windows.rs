@@ -141,7 +141,7 @@ impl Dir {
         let mut options = OpenOptions::new();
         match how {
             Open::Read => options.read(true),
-            Open::CreateNew => options.write(true).create_new(true),
+            Open::CreateNew | Open::CreatePrivate => options.write(true).create_new(true),
             Open::Part { append: true } => options.append(true).create(true),
             Open::Part { append: false } => options.write(true).create(true),
         };

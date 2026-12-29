@@ -9,6 +9,7 @@ use launcher_core::brand::Brand;
 use launcher_core::game_end::GameEnd;
 use launcher_core::ops;
 use launcher_core::report::CrashReport;
+use launcher_core::send::{Deleted, SentReport};
 use launcher_core::types::{
     Detection, HostNodeSettings, InstallRequest, PlayMode, RunnerChoice, SaveCopy, Settings,
     Status, TransportVia,
@@ -19,7 +20,7 @@ use node_supervisor::{
 };
 
 use crate::theme::Tone;
-use crate::worker::Op;
+use crate::worker::{Op, ReportNews};
 
 /// The log panel keeps this many lines.
 pub const LOG_CAPACITY: usize = 200;
@@ -194,6 +195,16 @@ impl Progress {
     }
 }
 
+pub const SEND_STOPPED_TEXT: &str =
+    "Stopped. If the upload was already complete, the report may have arrived: Try again then shows its code.";
+
+/// What is under way for a report; one at a time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReportTask {
+    Sending { path: PathBuf, progress: Progress },
+    Deleting(PathBuf),
+}
+
 /// A modal confirmation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Dialog {
@@ -242,6 +253,9 @@ pub enum Action {
     CreateReport,
     OpenReport(PathBuf),
     ShowReport(PathBuf),
+    SendReport(PathBuf),
+    StopReport,
+    DeleteReport(PathBuf),
     SetSite(String),
     SetChannel(String),
     SetVia(TransportVia),
@@ -302,6 +316,9 @@ impl std::fmt::Debug for Action {
             Self::CreateReport => f.write_str("CreateReport"),
             Self::OpenReport(v) => f.debug_tuple("OpenReport").field(v).finish(),
             Self::ShowReport(v) => f.debug_tuple("ShowReport").field(v).finish(),
+            Self::SendReport(v) => f.debug_tuple("SendReport").field(v).finish(),
+            Self::StopReport => f.write_str("StopReport"),
+            Self::DeleteReport(v) => f.debug_tuple("DeleteReport").field(v).finish(),
             Self::SetSite(v) => f.debug_tuple("SetSite").field(v).finish(),
             Self::SetChannel(v) => f.debug_tuple("SetChannel").field(v).finish(),
             Self::SetVia(v) => f.debug_tuple("SetVia").field(v).finish(),
@@ -373,6 +390,11 @@ pub struct Model {
     pub crash_question: bool,
     /// What the player was doing, for the report.
     pub report_text: String,
+    pub report_task: Option<ReportTask>,
+    /// How sending or deleting that report last ended, unless it was sent.
+    pub report_notice: Option<(PathBuf, String, Tone)>,
+    /// The reports the server still has, newest first.
+    pub sent_reports: Vec<SentReport>,
 }
 
 impl Model {
@@ -410,6 +432,9 @@ impl Model {
             play_problem: None,
             crash_question: false,
             report_text: String::new(),
+            report_task: None,
+            report_notice: None,
+            sent_reports: Vec::new(),
         }
     }
 
@@ -421,6 +446,48 @@ impl Model {
             tone,
             text: text.into(),
         });
+    }
+
+    /// The server's copy of the report at `path`.
+    pub fn sent_report(&self, path: &std::path::Path) -> Option<&SentReport> {
+        self.sent_reports.iter().find(|r| r.path == path)
+    }
+
+    pub fn report_news(&mut self, news: ReportNews) {
+        let (path, tone, text) = match news {
+            ReportNews::Progress { done, total } => {
+                if let Some(ReportTask::Sending { progress, .. }) = &mut self.report_task {
+                    (progress.done, progress.total) = (done, total);
+                }
+                return;
+            }
+            ReportNews::List(sent) => {
+                self.sent_reports = sent;
+                return;
+            }
+            ReportNews::Sent(sent) => {
+                self.report_task = None;
+                self.push_log(Tone::Ok, format!("Sent the report. Its code: {}", sent.code));
+                self.sent_reports.retain(|r| r.path != sent.path);
+                self.sent_reports.insert(0, sent);
+                return;
+            }
+            ReportNews::SendCancelled(path) => (path, Tone::Warn, SEND_STOPPED_TEXT.to_string()),
+            ReportNews::SendFailed(path, why) => (path, Tone::Error, format!("The report was not sent. {why}")),
+            ReportNews::DeleteFailed(path, why) => (path, Tone::Error, format!("The report was not deleted. {why}")),
+            ReportNews::Deleted(path, deleted) => {
+                self.sent_reports.retain(|r| r.path != path);
+                let text = match deleted {
+                    Deleted::Done => "The report was deleted.",
+                    Deleted::Soon => "The report is being deleted from our Discord.",
+                    Deleted::Unknown => "The report is no longer on our server.",
+                };
+                (path, Tone::Ok, text.to_string())
+            }
+        };
+        self.report_task = None;
+        self.push_log(tone, text.clone());
+        self.report_notice = Some((path, text, tone));
     }
 
     pub fn is_busy(&self) -> bool {

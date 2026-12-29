@@ -28,6 +28,7 @@ pub mod machine;
 pub mod redact;
 pub mod report;
 pub mod saves;
+pub mod send;
 pub mod state;
 
 pub mod detect;

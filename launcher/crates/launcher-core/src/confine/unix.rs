@@ -176,11 +176,12 @@ impl Dir {
         let flags = libc::O_NOFOLLOW
             | match how {
                 Open::Read => libc::O_RDONLY,
-                Open::CreateNew => libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL,
+                Open::CreateNew | Open::CreatePrivate => libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL,
                 Open::Part { append: true } => libc::O_WRONLY | libc::O_CREAT | libc::O_APPEND,
                 Open::Part { append: false } => libc::O_WRONLY | libc::O_CREAT,
             };
-        let fd = match openat(self.fd.as_raw_fd(), &cstring(name)?, flags, 0o644) {
+        let mode = if matches!(how, Open::CreatePrivate) { 0o600 } else { 0o644 };
+        let fd = match openat(self.fd.as_raw_fd(), &cstring(name)?, flags, mode) {
             Ok(fd) => fd,
             Err(e) if e.raw_os_error() == Some(libc::ELOOP) => return Err(link_error(&name.to_string_lossy())),
             Err(e) => return Err(e.into()),

@@ -7,7 +7,7 @@ members = ["crates/launcher-core", "crates/launcher-cli", "crates/launcher-gui",
 unused_dependencies = "allow"
 
 [workspace.package]
-version = "1.1.6"
+version = "1.1.7"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 publish = false
@@ -48,6 +48,7 @@ windows-sys = { version = "=0.61.2", features = [
     "Win32_System_Registry",
     "Win32_System_LibraryLoader",
     "Win32_System_SystemInformation",
+    "Win32_Security_Cryptography",
 ] }
 libc = "=0.2.191"
 tempfile = "=3.27.0"

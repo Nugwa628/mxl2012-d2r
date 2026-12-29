@@ -175,6 +175,9 @@ pub struct BrandLinks {
     /// Where a player drops a crash report, for example a chat invite; without it there is no such button.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub report_channel: String,
+    /// Where the launcher uploads a crash report when the player presses Send; without it there is no such button.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub report_upload: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -283,6 +286,9 @@ impl Brand {
         if !self.links.report_channel.is_empty() {
             check_report_channel(&self.links.report_channel)?;
         }
+        if !self.links.report_upload.is_empty() {
+            check_report_upload(&self.links.report_upload)?;
+        }
         if self.data_folder.eq_ignore_ascii_case(&self.install_folder) {
             return bad("dataFolder and installFolder must differ".to_string());
         }
@@ -356,6 +362,23 @@ fn check_report_channel(link: &str) -> Result<()> {
     }
     if url.path().to_ascii_lowercase().contains("/webhooks") {
         return Err(Error::Brand("links.reportChannel must not be a webhook".to_string()));
+    }
+    Ok(())
+}
+
+/// Every launcher carries this address, so it is our own service and never a webhook; `http://` only for this PC.
+fn check_report_upload(link: &str) -> Result<()> {
+    let bad = |why: &str| Err(Error::Brand(format!("links.reportUpload {why}")));
+    let url = url::Url::parse(link).map_err(|e| Error::Brand(format!("links.reportUpload: {e}")))?;
+    let secure = url.scheme() == "https" || crate::http::is_plain_local(&url);
+    if !secure || !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.fragment().is_some() {
+        return bad("must be a plain https:// address");
+    }
+    if !url.path().ends_with('/') {
+        return bad("must end with '/'");
+    }
+    if url.path().to_ascii_lowercase().contains("/webhooks") {
+        return bad("must not be a webhook");
     }
     Ok(())
 }
