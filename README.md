@@ -184,6 +184,10 @@ The open-source Rust feature mods included in this release are MIT-licensed; whe
 D2RLoader plugins, those credits are listed above. The launcher font Cinzel Decorative is under the SIL Open Font
 License 1.1 (`brand/res/OFL-CinzelDecorative.txt`).
 
+### Classic Warlock
+
+Special thanks to **Legbreak** ([CaptainLegbreak](https://github.com/CaptainLegbreak)) for the Warlock / Reign of the Warlock backport reference work ([Iblis-2R](https://github.com/CaptainLegbreak/Iblis-2R) / [Iblis-2R-Debug](https://github.com/CaptainLegbreak/Iblis-2R-Debug)) that the classic Warlock work builds on. `Iblis-2R` and `Iblis-2R-Debug` are used strictly as a read-only reference for Reign of the Warlock rules, formulas, timing, and UI behavior; no Iblis-2R code is included.
+
 ## License
 
 The code, scripts and documentation in this repository (outside `launcher/`) are released under the
