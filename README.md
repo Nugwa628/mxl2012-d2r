@@ -186,7 +186,14 @@ License 1.1 (`brand/res/OFL-CinzelDecorative.txt`).
 
 ### Classic Warlock
 
-Special thanks to **Legbreak** ([CaptainLegbreak](https://github.com/CaptainLegbreak)) for the Warlock / Reign of the Warlock backport reference work ([Iblis-2R](https://github.com/CaptainLegbreak/Iblis-2R) / [Iblis-2R-Debug](https://github.com/CaptainLegbreak/Iblis-2R-Debug)) that the classic Warlock work builds on. `Iblis-2R` and `Iblis-2R-Debug` are used strictly as a read-only reference for Reign of the Warlock rules, formulas, timing, and UI behavior; no Iblis-2R code is included.
+Classic 1.14d Warlock client support and open-source Classic Warlock art assets (excluding Blizzard-owned files) draw on
+work by **Legbreak** ([CaptainLegbreak](https://github.com/CaptainLegbreak)):
+[Iblis-Engine](https://github.com/CaptainLegbreak/Iblis-Engine) (GPL-3.0) and
+[Iblis-2R-Debug](https://github.com/CaptainLegbreak/Iblis-2R-Debug) (MIT) in
+[`mxl2012-classic`](https://github.com/Nugwa628/mxl2012-classic). His
+[Iblis-2R](https://github.com/CaptainLegbreak/Iblis-2R) and `Iblis-2R-Debug` repositories also served as a read-only
+reference for Reign of the Warlock rules, formulas, timing, and UI behavior; no Iblis code is included in this
+repository.
 
 ## License
 
